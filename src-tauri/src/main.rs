@@ -3316,7 +3316,7 @@ static TRAY_DBL: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// 트레이 한 번 클릭: 오피스가 앞에 있으면 닫고(트레이에 있을 땐 3D 가 돌지 않게 창을 없앰), 아니면 앞으로.
 ///
-/// 직전 더블클릭(`TRAY_DBL`)이 600ms 안이면 무시한다. 그 외에는 `panel_in_front`(직전 포커스 상실 포함)로 판단해 앞에 있으면 창을 닫고, 아니면 `show_panel` 한다.
+/// 직전 더블클릭(`TRAY_DBL`)이 600ms 안이면 무시한다. macOS 는 방금(`PANEL_SHOWN` 600ms 안) 띄운 직후의 클릭도 무시한다. 그 외에는 `panel_in_front`(직전 포커스 상실 포함)로 판단해 앞에 있으면 창을 닫고, 아니면 `show_panel` 한다.
 ///
 /// # 인자
 /// - `app`: 앱 핸들
@@ -3327,7 +3327,28 @@ fn toggle_panel(app: &AppHandle) {
     if TRAY_DBL.lock().unwrap().is_some_and(|t| t.elapsed() < Duration::from_millis(600)) {
         return;
     }
-    if panel_in_front(app, true) {
+    // macOS: tray-icon 은 DoubleClick 을 보내지 않고(Windows 전용) 한 번 클릭 두 번으로 보낸다.
+    // 그대로 두면 더블클릭의 둘째 클릭이 방금 연 오피스를 "앞에 있음"(PANEL_SHOWN 유예)으로 보고 바로 닫는다 —
+    // Dock·Cmd+Tab 이 없어 트레이가 유일한 입구인데, 더블클릭하면 매번 떴다가 사라지던 것.
+    #[cfg(target_os = "macos")]
+    if PANEL_SHOWN.lock().unwrap().is_some_and(|t| t.elapsed() < PANEL_BLUR_GRACE) {
+        log::debug!("트레이 클릭 무시: 방금 오피스를 띄움(더블클릭의 둘째 클릭)");
+        return;
+    }
+    let front = panel_in_front(app, true);
+    if let Some(w) = app.get_webview_window(office::LABEL) {
+        log::debug!(
+            "트레이 클릭 판단: 앞에 있음 {front} (보임 {:?}, 최소화 {:?}, 포커스 {:?}, 전체 화면 {:?}, 항상 위 {}, 표시 후 {:?}ms, 포커스 잃은 뒤 {:?}ms)",
+            w.is_visible().ok(),
+            w.is_minimized().ok(),
+            w.is_focused().ok(),
+            w.is_fullscreen().ok(),
+            PANEL_ON_TOP.load(std::sync::atomic::Ordering::Relaxed),
+            PANEL_SHOWN.lock().unwrap().map(|t| t.elapsed().as_millis()),
+            PANEL_BLUR.lock().unwrap().map(|t| t.elapsed().as_millis()),
+        );
+    }
+    if front {
         if let Some(w) = app.get_webview_window(office::LABEL) {
             let _ = w.close();
         }
@@ -3674,6 +3695,7 @@ fn main() {
             // 창 닫기 → 종료 대신 숨김(트레이 상주).
             // 관리 창 포커스 변화 → 앞에 있는지가 바뀌므로 알림 창 표시 다시 판단(항상 위가 꺼져 있을 때 의미 있음).
             WindowEvent::Focused(focused) if win.label() == office::LABEL => {
+                log::debug!("오피스 창 포커스 {focused}");
                 if !focused {
                     *PANEL_BLUR.lock().unwrap() = Some(Instant::now());
                 }
