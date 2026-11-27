@@ -3,7 +3,7 @@
  * 시연용 가짜 일과와 요청 이벤트. (임시) 나중에 Rust office 모듈이 보내는 지시로 대체한다.
  * 평소: 일 → 책장 → 토의 → 커피 → 휴식 → 산책을 섞는다.
  * 요청: 권한(결재 줄) · 질문(팻말) · 완료(상자 배달) · 오류(연기). 사용자가 누르면 카드가 열리고 응답한다.
- * 공개 API: start(office, cats, boss, ui, opts) → { tick, click, clickDesk, state, queue, agents, add, setBusy, remove, syncPermits, autoPermit, grab, drop }.
+ * 공개 API: start(office, cats, boss, ui, opts) → { tick, click, clickDesk, state, queue, agents, add, setBusy, remove, syncPermits, autoPermit, grab, drop, setTeam }.
  * opts.live 면 실제 세션 모드: 가짜 요청 없이 고양이가 add/remove 로 들고 나고, setBusy 로 일/휴식이 정해지며, syncPermits·autoPermit 이 앱의 권한 요청을 결재 줄·팻말로 보여 준다.
  * 시간 단위는 초, 거리·좌표는 m (월드 x·z 가 바닥), 각도는 라디안.
  *
@@ -317,7 +317,7 @@ const OfficeDemo = (() => {
      * @param {string} kind 자리 종류
      * @returns {Spot[]}
      */
-    function free(kind) { return office.byKind(kind).filter((s) => !s.taken); }
+    function free(kind) { return office.byKind(kind).filter((s) => !s.taken && !s.team); } // 팀 채팅이 맡아 둔 회의실 자리(s.team)는 비어 있어도 내주지 않는다
     /**
      * 일꾼을 자리로 보낸다: (앉아 있었다면) 일어나기 → 걷기 → 자리 앞에서 앉기(의자 빼고 앉아 당기기).
      * 머무는 시간(stay)은 앉은 뒤부터 센다.
@@ -427,7 +427,7 @@ const OfficeDemo = (() => {
       const token = (a.token = (a.token || 0) + 1);
       timer(DROP_STAY, () => {
         if (token !== a.token || a.held || a.alert || a.leaving) return; // 그사이 다른 지시가 왔다
-        goTo(a, a.desk, rnd(20, 45));
+        goTo(a, home(a), a.team ? Infinity : rnd(20, 45));
       });
     }
     /**
@@ -463,6 +463,52 @@ const OfficeDemo = (() => {
     }
 
     /**
+     * 일꾼의 일터: 팀 채팅 중이면 회의실에 맡아 둔 자리(a.team), 아니면 제 책상.
+     * @param {Agent} a 일꾼
+     * @returns {Spot}
+     */
+    const home = (a) => a.team || a.desk;
+    /**
+     * 팀 채팅 연출: ids 의 고양이들을 한 회의실(같은 s.room 의 meeting 자리)에 모아 앉히고 방이 끝날 때까지 머물게 한다. null 이면 끝 — 모두 제 책상으로.
+     * 여러 번 불러도 된다(참가 고양이가 나중에 출근하거나 열쇠가 바뀔 때): 이미 앉힌 고양이는 그대로 두고 새로 온 고양이만 같은 방의 남은 자리에 앉힌다.
+     * 자리는 s.team(고양이 id)으로 맡아 두어 free() 가 다른 고양이에게 내주지 않는다(결재 줄에 다녀오는 사이에도). 실제 이동은 tick 이 한다(내려오는 중인 고양이는 착지 뒤).
+     * @param {?string[]} ids 참가 고양이 id 들 (null·빈 배열 = 팀 채팅 끝)
+     * @returns {boolean} 모두 앉힐 자리를 맡았으면 true (한 방에 자리가 모자라 못 앉힌 고양이가 있으면 false — 그 고양이는 제 책상에서 일한다)
+     * @see home, work
+     */
+    function setTeam(ids) {
+      const want = new Set(ids || []);
+      for (const a of agents) {
+        if (a.team && !want.has(a.cat.id)) { // 방에서 빠짐: 자리를 내놓고 제 책상으로
+          a.team.team = null; a.team = null;
+          if (!a.alert && !a.held && !a.leaving && !a.cat.landing && !a.reacting) work(a);
+        }
+      }
+      if (!want.size) return true;
+      const mine = agents.filter((a) => want.has(a.cat.id) && !a.leaving);
+      const seated = mine.find((a) => a.team);
+      const open = (s) => !s.team && (!s.taken || want.has(s.taken)); // 빈 자리, 또는 참가 고양이가 마침 앉아 있는 자리
+      let room = seated ? seated.team.room : null;
+      if (!room) {
+        const rooms = {};
+        for (const s of office.byKind('meeting')) if (open(s)) (rooms[s.room] = rooms[s.room] || []).push(s);
+        const fit = Object.entries(rooms).filter(([, r]) => r.length >= want.size).sort((x, y) => y[1].length - x[1].length);
+        if (!fit.length) return false;
+        room = fit[0][0];
+      }
+      let ok = true;
+      for (const a of mine) {
+        if (a.team) continue;
+        // 마주 보게: 남쪽 줄·북쪽 줄을 번갈아 채운다 (자리 id meet-<방>-s0, n0, s1 …)
+        const seatRank = (sp) => { const m = /-([sn])(\d+)$/.exec(String(sp.id || '')); return m ? Number(m[2]) * 2 + (m[1] === 'n' ? 1 : 0) : 99; };
+        const seats = office.byKind('meeting').filter((s) => s.room === room && open(s)).sort((x, y) => seatRank(x) - seatRank(y));
+        const s = seats[0];
+        if (!s) { ok = false; continue; }
+        s.team = a.cat.id; a.team = s;
+      }
+      return ok;
+    }
+    /**
      * 일꾼을 제 책상으로 보내 일하게 한다 (20~45초 머문 뒤 다음 일과).
      * 실시간 모드에서 세션이 일을 시작했으면 걷는 속도를 1.8배로 서둘러 자리로 간다.
      * @param {Agent} a 일꾼
@@ -474,7 +520,7 @@ const OfficeDemo = (() => {
       a.what = 'work';
       // 실제 세션이 일을 시작했으면 자리로 서둘러 간다 (밖에 있다가도 빨리 돌아오게)
       a.cat.hurry = opts.live && a.liveBusy ? 1.8 : 1;
-      goTo(a, a.desk, rnd(20, 45), () => { a.cat.hurry = 1; });
+      goTo(a, home(a), a.team ? Infinity : rnd(20, 45), () => { a.cat.hurry = 1; }); // 팀 채팅 중이면 회의실 제 자리가 일터
     }
 
     /**
@@ -520,7 +566,7 @@ const OfficeDemo = (() => {
        * @returns {boolean} 회의를 시작했으면 true
        */
       ['meeting', 1.2, (a) => {
-        const mates = agents.filter((b) => b !== a && !b.alert && !b.busy && b.what === 'work').slice(0, 2 + Math.floor(Math.random() * 2));
+        const mates = agents.filter((b) => b !== a && !b.team && !b.alert && !b.busy && b.what === 'work').slice(0, 2 + Math.floor(Math.random() * 2));
         // 한 회의실에 다 같이 앉을 수 있는 방을 고른다
         const rooms = {};
         for (const s of free('meeting')) (rooms[s.room] = rooms[s.room] || []).push(s);
@@ -664,6 +710,7 @@ const OfficeDemo = (() => {
      * @see work
      */
     function chooseNext(a) {
+      if (a.team) { work(a); return; } // 팀 채팅 중: 놀러 가지 않고 회의실 자리로
       if (opts.live && a.liveBusy) { work(a); return; } // 바쁜 세션은 놀러 가지 않는다
       const live = opts.live && !a.liveBusy;
       const list = live ? REST : ACTS, sum = live ? restTotal : total;
@@ -852,7 +899,7 @@ const OfficeDemo = (() => {
      * @see work
      */
     function settle(a) {
-      if (a.at === a.desk && !a.busy) { a.what = 'work'; a.until = rnd(20, 45); OfficeCat.setAct(a.cat, 'type'); return; }
+      if (a.at === home(a) && !a.busy) { a.what = 'work'; a.until = rnd(20, 45); OfficeCat.setAct(a.cat, 'type'); return; }
       work(a);
     }
     /**
@@ -1141,6 +1188,16 @@ const OfficeDemo = (() => {
       for (const a of agents) {
         if (a.cat.landing || a.leaving) continue; // 내려오는 중 · 퇴근 중
         if (a.autoN) drainAuto(a); // 쌓인 자동 허용: 왕복 간격이 지났고 한가하면 대표에게
+        if (a.team && !a.alert && !a.held && !a.reacting) {
+          // 팀 채팅 중: 회의실 제 자리에 앉아 머문다(답변 중이면 타자, 아니면 이야기). 다른 일과·무작위 회의에 끌려가지 않는다
+          if (a.what !== 'work' || (!a.busy && a.at !== a.team)) { work(a); continue; }
+          if (!a.busy) {
+            a.until = Infinity;
+            const want = a.liveBusy ? 'type' : 'talk';
+            if (a.cat.act !== want && ['type', 'talk', 'idle'].includes(a.cat.act)) OfficeCat.setAct(a.cat, want);
+          }
+          continue;
+        }
         if (opts.live && !a.alert) {
           // 바쁜 세션은 책상에서 계속 타자, 쉬면 일과를 고른다
           if (a.liveBusy && a.what !== 'work') { work(a); continue; }
@@ -1223,6 +1280,7 @@ const OfficeDemo = (() => {
       const id = p === 'claude' ? `L:${sid}` : `P:${p}:${sid}`;
       const a = agents.find((x) => x.cat.id === id);
       if (!a || a.leaving) { addPoints(1, t('office.demo.why.done')); return; } // 고양이가 없으면(빈 책상 없음 등) 간식만
+      if (a.team) { addPoints(1, t('office.demo.why.done'), a); return; } // 팀 채팅 중: 답변마다 대표에게 다녀오지 않고 회의실에 머문다 (간식만)
       const now = performance.now();
       a.donePending = false; // 조회로 기다리던 완료 판정은 이 이벤트로 대신
       if (a.reportAt != null && now - a.reportAt < REPORT_GAP_MS) return;
@@ -1330,6 +1388,7 @@ const OfficeDemo = (() => {
       if (a.alert) { leaveQueue(a); a.alert = null; OfficeCat.setSignal(a.cat, null); a.cat.signalText = null; OfficeCat.setProp(a.cat, null); }
       a.autoN = 0;
       if (owed) addPoints(owed, t('office.demo.why.auto'), a);
+      if (a.team) { a.team.team = null; a.team = null; } // 맡아 둔 회의실 자리를 내놓는다
       a.leaving = true;
       /**
        * 퇴근 마무리: 일꾼을 목록·줄·자리에서 빼고 gone 을 부른다.
@@ -1560,7 +1619,7 @@ const OfficeDemo = (() => {
       a.what = name;
       return act[2](a);
     }
-    return { tick, click, clickDesk, state, queue, agents, add, setBusy, remove, syncPermits, autoPermit, giveTreats, markDone, turnDone, grab, drop, levelOf, feed, balance, startAct };
+    return { tick, click, clickDesk, state, queue, agents, add, setBusy, remove, syncPermits, autoPermit, giveTreats, markDone, turnDone, grab, drop, levelOf, feed, balance, startAct, setTeam };
   }
 
   return { start };
