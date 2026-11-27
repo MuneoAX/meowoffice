@@ -4,6 +4,7 @@
   display: flex; flex-direction: column; border-radius: 18px; overflow: hidden; background: var(--card); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
   border: 1px solid rgba(255, 255, 255, 0.6); box-shadow: 0 8px 28px rgba(30, 40, 80, 0.14); font-size: 13.5px; }
 .chat-dock[hidden], .chat-form[hidden], .chat-cost[hidden], .chat-older[hidden], .chat-latest[hidden], .chat-menu[hidden], .chat-info[hidden], .chat-pane[hidden] { display: none; }
+.chat-head[hidden], .chat-tabs[hidden], .team-view[hidden] { display: none !important; }
 .chat-head { display: flex; align-items: center; gap: 8px; padding: 14px 14px 8px 18px; min-height: 28px; }
 .chat-logo .pv-logo { width: 22px; height: 22px; display: inline-block; vertical-align: middle; }
 .chat-name { font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 130px; }
@@ -157,3 +158,35 @@
 .chat-dock.resizing, .wg.sel.resizing { user-select: none; transition: none; }
 .chat-dock.dragging { z-index: 6; box-shadow: 0 14px 38px rgba(60, 40, 140, 0.22); user-select: none; transition: none; }
 .chat-dock.dragging.bad { outline: 2px dashed rgba(229, 83, 75, 0.55); outline-offset: 2px; }
+
+/* ── 팀 채팅방 (team.js): 같은 도크 안에 얹는 방 화면. 말풍선·도구·결재 줄은 1:1 과 같은 .chat-* 를 쓴다 ── */
+.team-view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.team-head { display: flex; align-items: center; gap: 8px; padding: 14px 14px 6px 18px; min-height: 28px; cursor: grab; touch-action: none; }
+.team-title { font-size: 15px; font-weight: 700; white-space: nowrap; }
+.team-parts { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 14px 8px 18px; border-bottom: 1px solid var(--line); }
+.team-part { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px 3px 5px; border-radius: 12px; background: rgba(31, 36, 48, 0.06); font-size: 11.5px; font-weight: 600; color: #4a5162; }
+.team-part .pv-logo, .chat-spk .pv-logo, .team-row .pv-logo { width: 16px; height: 16px; display: inline-block; flex: none; }
+.team-part.on { background: var(--pri-soft); color: var(--pri); }
+.team-part.bad { opacity: 0.5; text-decoration: line-through; }
+.chat-spk { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; color: #4a5162; }
+.chat-spk b { font-weight: 700; }
+.chat-spk small { font-size: 11px; color: var(--sub); }
+.team-status { display: flex; align-items: center; gap: 8px; padding: 4px 16px; font-size: 12px; color: var(--pri); font-weight: 600; }
+.team-status[hidden] { display: none; }
+.team-status::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--pri); animation: chat-blink 1s steps(2, start) infinite; }
+/* 팀 채팅 단추: '새 대화' 옆 같은 줄. 위치(left)는 office.js 가 새 대화 단추 폭에 맞춘다 */
+.team-btn { position: absolute; top: 22px; left: 150px; height: 42px; padding: 0 16px; display: inline-flex; align-items: center; gap: 7px; border: 0; border-radius: 21px; cursor: pointer; pointer-events: auto;
+  background: rgba(255, 255, 255, 0.92); color: #5a48c8; font: 700 13.5px/1 var(--font); box-shadow: 0 6px 18px rgba(60, 50, 140, 0.16); transition: filter 0.12s ease, transform 0.12s ease; }
+.team-btn:hover { filter: brightness(1.03); transform: translateY(-1px); }
+.team-btn.on { background: linear-gradient(135deg, #8b6dff 0%, #5b8cff 100%); color: #fff; }
+.team-btn.on::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: #7dffb0; }
+/* 팀 채팅 만들기 창: 참가자 줄 */
+.team-rows { display: flex; flex-direction: column; gap: 6px; max-height: 240px; overflow-y: auto; }
+.team-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 7px 10px; border-radius: 12px; border: 1px solid var(--line); background: #fff; cursor: pointer; font-size: 12.5px; text-align: left; width: 100%; font-family: var(--font); color: var(--ink); }
+.team-row.on { border-color: var(--pri); background: var(--pri-soft); }
+.team-row.dis { opacity: 0.5; cursor: default; }
+.team-row b { font-weight: 700; }
+.team-row small { color: var(--sub); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+.team-row .team-ck { width: 16px; height: 16px; border-radius: 5px; border: 1.5px solid #b9bdd0; flex: none; display: grid; place-items: center; font-size: 11px; color: #fff; }
+.team-row.on .team-ck { background: var(--pri); border-color: var(--pri); }
+.team-how { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; width: 100%; padding-left: 24px; font-size: 11.5px; color: #7a5412; }

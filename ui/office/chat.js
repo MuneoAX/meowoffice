@@ -5,7 +5,9 @@
  * "chat" 이벤트 {key, seq, ev} 로 이어 그린다. ev.t 는 snake_case 종류(state·rekey·user_message·turn_start·delta·message·tool_start·tool_end·approval·approval_done·usage·turn_end·notice).
  * 보안: 모델 출력은 전부 글자로만 그린다(md.js 는 innerHTML 을 쓰지 않음). 대화 본문을 log_ui·console 로 보내지 않는다(오류는 종류만).
  * Tauri 명령: chat_services · chat_sessions · chat_open · chat_history · chat_new · chat_send · chat_interrupt · chat_fork · chat_takeover · chat_close · pick_folder · answer_permit · get_permits · get_config · claude_login · provider_login · open_url.
- * 공개 API: OfficeChat.{ init(stage, opts), show(key), hide(), isOpen(), setInfo(c, bodyHtml, extra), onEvent(payload), openNew() }.
+ * 공개 API: OfficeChat.{ init(stage, opts), show(key), hide(), isOpen(), setInfo(c, bodyHtml, extra), onEvent(payload), openNew(), kit, mountExtra(el, onHide), showExtra(), extraOpen() }.
+ * 공통화(설계서 9장): 항목 그리기(말풍선·마크다운·도구·결재 줄)는 kit 로 내보내 팀 채팅방(team.js)이 같이 쓴다. 항목의 speaker{service, name, sub} 는 말한 이 —
+ * 1:1 대화에서는 비워 두고(한 명), 방에서는 kind 'speaker' 항목이 말한 이 머리(서비스 로고 + 이름)를 그린다. 방 화면은 mountExtra 로 같은 도크 안에 얹는다.
  *
  * @typedef {Object} ChatOpts
  * @property {HTMLElement} widgets 도크를 붙일 #widgets
@@ -141,6 +143,12 @@ const OfficeChat = (() => {
       e.append(sm, it.detEl, it.resEl); paintTool(it);
     } else if (it.kind === 'perm') {
       e = el('div', 'chat-perm'); paintPerm(it, e);
+    } else if (it.kind === 'speaker') { // 말한 이 머리 (팀 채팅방): 서비스 로고 + 이름 + 덧붙임(서비스 이름 등)
+      const sp = it.speaker || {};
+      e = el('div', 'chat-spk');
+      const lg = el('i', 'pv-logo pv-' + String(sp.provider || sp.service || 'claude').replace(/[^a-z]/g, '')); lg.setAttribute('aria-hidden', 'true');
+      e.append(lg, el('b', '', sp.name || ''));
+      if (sp.sub) e.appendChild(el('small', '', sp.sub));
     } else {
       e = el('div', 'chat-note', it.text);
     }
@@ -231,7 +239,7 @@ const OfficeChat = (() => {
   async function answerPermit(it, allow, answers) {
     if (it.answering) return;
     it.answering = true; if (it.el) paintPerm(it, it.el);
-    try { await o.invoke('answer_permit', { id: it.permit, allow, answers: answers || null }); } catch (e) { o.toast(tr('chat.perm.gone')); dropItem(S.get(cur), it); }
+    try { await o.invoke('answer_permit', { id: it.permit, allow, answers: answers || null }); } catch (e) { o.toast(tr('chat.perm.gone')); if (it.onGone) it.onGone(); else dropItem(S.get(cur), it); } // 방(team.js)의 결재 줄은 onGone 으로 제 목록에서 치운다
   }
   /**
    * 결재 항목의 내용(도구·명령·질문)을 get_permits 에서 찾아 채운다.
@@ -805,6 +813,7 @@ const OfficeChat = (() => {
    */
   function show(key, forceTab) {
     if (!o || !key) return;
+    closeExtra();
     const same = cur === key && !dock.hidden;
     if (!same) { saveDraft(); cur = key; lastInfoHtml = ''; if (!curInfo || curInfo.c.id !== key) curInfo = null; infoEl.replaceChildren(); }
     dock.hidden = false;
@@ -821,10 +830,41 @@ const OfficeChat = (() => {
    */
   function hide() {
     if (!dock) return;
+    closeExtra();
     saveDraft(); dock.hidden = true; menuEl.hidden = true; cur = null; curInfo = null;
     clearInterval(pollTimer); setDockVar(false);
   }
   const isOpen = () => !!dock && !dock.hidden;
+
+  // ── 도크에 얹는 다른 화면 (팀 채팅방) ─────────────────────
+  let extraEl = null, extraHide = null;
+  /**
+   * 도크 안에 다른 화면(팀 채팅방)을 얹을 자리를 만든다. 보일 때는 1:1 머리·탭·본문을 숨기고 이 요소만 보인다(도크 틀·끌기·높이 조절·겹침 재배치는 그대로 같이 쓴다).
+   * @param {HTMLElement} elm 얹을 요소 (머리는 <header> 로 두면 panel.js 끌기가 그대로 먹는다)
+   * @param {function():void} [onHide] 이 화면이 가려질 때(고양이를 골라 1:1 로 바뀌거나 도크가 닫힐 때) 부를 콜백
+   * @returns {void}
+   */
+  function mountExtra(elm, onHide) { extraEl = elm; extraHide = onHide || null; elm.hidden = true; if (dock) dock.appendChild(elm); }
+  /**
+   * 얹은 화면을 보인다 (1:1 대화는 가린다).
+   * @returns {void}
+   */
+  function showExtra() {
+    if (!dock || !extraEl) return;
+    saveDraft(); cur = null; curInfo = null; menuEl.hidden = true; clearInterval(pollTimer);
+    for (const x of [headEl, tabsEl, infoEl, paneEl]) x.hidden = true;
+    extraEl.hidden = false; dock.hidden = false; setDockVar(true);
+  }
+  /**
+   * 얹은 화면을 가리고 1:1 머리·탭을 되돌린다 (본문은 setTab 이 맞춘다).
+   * @returns {void}
+   */
+  function closeExtra() {
+    if (!extraEl || extraEl.hidden) return;
+    extraEl.hidden = true; headEl.hidden = false; tabsEl.hidden = false;
+    if (extraHide) extraHide();
+  }
+  const extraOpen = () => !!extraEl && !extraEl.hidden && !dock.hidden;
   /**
    * 패널이 만든 '정보' 탭 본문을 받는다.
    * @param {PanelCat} c 고른 고양이
@@ -1125,5 +1165,7 @@ const OfficeChat = (() => {
     });
   }
 
-  return { init, show, hide, isOpen, setInfo, onEvent, openNew };
+  /** 항목 그리기 공통 도구 (팀 채팅방 team.js 가 같은 말풍선·마크다운·도구·결재 줄을 쓴다). */
+  const kit = { el, build, paintAsst, paintTool, paintPerm, fillPerm, svcOf, kindOf, errText, isBusyState: (st) => BUSY.has(st) };
+  return { init, show, hide, isOpen, setInfo, onEvent, openNew, kit, mountExtra, showExtra, extraOpen };
 })();
