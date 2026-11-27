@@ -61,6 +61,12 @@
 .md-code { position: relative; margin: 0 0 8px; }
 .md-code pre { margin: 0; padding: 10px 12px; border-radius: 10px; background: #1f2430; color: #e6e9f2; overflow-x: auto; font: 12px/1.5 "Cascadia Mono", Consolas, monospace; }
 .md-code code { background: none; padding: 0; color: inherit; }
+/* 표: 말풍선 폭을 넘으면 표 안에서만 가로 스크롤 */
+.md-table { max-width: 100%; overflow-x: auto; margin: 0 0 8px; }
+.md-table table { border-collapse: collapse; font-size: 12.5px; line-height: 1.45; }
+.md-table th, .md-table td { border: 1px solid rgba(120, 120, 140, 0.28); padding: 5px 9px; text-align: left; vertical-align: top; }
+.md-table th { background: rgba(120, 120, 140, 0.1); font-weight: 600; white-space: nowrap; }
+.md-table tbody tr:nth-child(even) td { background: rgba(120, 120, 140, 0.04); }
 .md-copy { position: absolute; top: 6px; right: 6px; border: 0; border-radius: 8px; padding: 3px 8px; background: rgba(255, 255, 255, 0.16); color: #e6e9f2; font: 600 11px/1.2 var(--font); cursor: pointer; }
 .md-copy:hover { background: rgba(255, 255, 255, 0.3); }
 .chat-tool { border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, 0.6); font-size: 12px; }

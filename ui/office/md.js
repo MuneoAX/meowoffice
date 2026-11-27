@@ -1,8 +1,8 @@
 /**
  * @file 채팅 답변용 최소 마크다운 렌더러 (MeowMd). 모델 출력은 신뢰할 수 없는 입력이므로 innerHTML 을 쓰지 않고
  * createElement/textContent 로만 조립한다. 원시 HTML 은 글자로 보이고, 링크는 http/https 만 <a> 가 되며 클릭은 open_url 로 연다.
- * 지원: 코드 펜스(닫히지 않은 펜스도 코드로), # ~ ### 제목, 목록(-, *, +, 1.), 인용(>), 구분선, 문단, 인라인(`코드`, **굵게**, *기울임*, [글](주소)).
- * 그림 문법(![..](..))은 "그림: 주소" 글자로만. 표·구문 강조는 2단계.
+ * 지원: 코드 펜스(닫히지 않은 펜스도 코드로), # ~ ###### 제목, 목록(-, *, +, 1. — 번호 목록은 시작 번호 유지), 인용(>), 구분선, 표(| 머리 | … | + |---| 구분 줄, 칸 정렬 :--:), 문단,
+ * 인라인(`코드`, **굵게**, *기울임*, ~~취소선~~, [글](주소)). 그림 문법(![..](..))은 "그림: 주소" 글자로만. 구문 강조는 하지 않는다.
  * 공개 API: MeowMd.render(text, opts) → DocumentFragment.
  */
 'use strict';
@@ -36,7 +36,7 @@ const MeowMd = (() => {
     else window.open(url, '_blank', 'noopener');
   }
 
-  const INLINE = /!\[([^\]]*)\]\(([^)\s]+)\)|`([^`\n]+)`|\*\*([^*\n]+?)\*\*|\*([^*\s][^*\n]*?)\*|\[([^\]\n]+)\]\(([^)\s]+)\)/;
+  const INLINE = /!\[([^\]]*)\]\(([^)\s]+)\)|`([^`\n]+)`|\*\*([^*\n]+?)\*\*|\*([^*\s][^*\n]*?)\*|\[([^\]\n]+)\]\(([^)\s]+)\)|~~([^~\n]+?)~~/;
 
   /**
    * 인라인 마크다운을 부모에 붙인다.
@@ -58,6 +58,8 @@ const MeowMd = (() => {
         const b = document.createElement('strong'); inline(b, m[4]); parent.appendChild(b);
       } else if (m[5] !== undefined) {
         const i = document.createElement('em'); inline(i, m[5]); parent.appendChild(i);
+      } else if (m[8] !== undefined) {
+        const d = document.createElement('del'); inline(d, m[8]); parent.appendChild(d);
       } else if (safeUrl(m[7])) {
         const a = document.createElement('a');
         // href 를 달지 않는다: 가운데 클릭·끌기로 웹뷰가 직접 이동하는 길을 막고, 열기는 open_url 로만 (설계서 7.4)
@@ -105,6 +107,51 @@ const MeowMd = (() => {
   }
 
   /**
+   * 표 한 줄을 칸들로 나눈다: 앞뒤 | 를 떼고 | 로 가른다(`코드` 안의 | 와 \| 는 칸 구분이 아님).
+   * @param {string} ln 표 줄
+   * @returns {string[]} 칸 글들
+   */
+  function cells(ln) {
+    let t = ln.trim();
+    if (t.startsWith('|')) t = t.slice(1);
+    if (t.endsWith('|') && !t.endsWith('\\|')) t = t.slice(0, -1);
+    const out = []; let cur = ''; let code = false;
+    for (let k = 0; k < t.length; k++) {
+      const ch = t[k];
+      if (ch === '\\' && t[k + 1] === '|') { cur += '|'; k++; continue; }
+      if (ch === '`') code = !code;
+      if (ch === '|' && !code) { out.push(cur.trim()); cur = ''; continue; }
+      cur += ch;
+    }
+    out.push(cur.trim());
+    return out;
+  }
+  /** 표 구분 줄(|---|:--:|)인지 */
+  const isSep = (ln) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(ln) && ln.includes('-');
+  /**
+   * 표 만들기(가로로 넘치면 그 안에서만 스크롤).
+   * @param {string[]} head 머리 칸
+   * @param {string[]} aligns 칸 정렬 ('left'|'center'|'right'|'')
+   * @param {string[][]} rows 본문 줄들
+   * @returns {HTMLElement}
+   */
+  function table(head, aligns, rows) {
+    const wrap = document.createElement('div'); wrap.className = 'md-table';
+    const tb = document.createElement('table');
+    const tr0 = document.createElement('tr');
+    head.forEach((h, k) => { const th = document.createElement('th'); if (aligns[k]) th.style.textAlign = aligns[k]; inline(th, h); tr0.appendChild(th); });
+    const thead = document.createElement('thead'); thead.appendChild(tr0); tb.appendChild(thead);
+    const tbody = document.createElement('tbody');
+    for (const r of rows) {
+      const trr = document.createElement('tr');
+      head.forEach((_, k) => { const td = document.createElement('td'); if (aligns[k]) td.style.textAlign = aligns[k]; inline(td, r[k] || ''); trr.appendChild(td); });
+      tbody.appendChild(trr);
+    }
+    tb.appendChild(tbody); wrap.appendChild(tb);
+    return wrap;
+  }
+
+  /**
    * 마크다운 글을 DocumentFragment 로 그린다.
    * 코드 펜스를 먼저 떼어 낸 뒤 줄 단위로 블록(제목·목록·인용·구분선·문단)을 만들고 각 글에 인라인 규칙을 적용한다.
    * 스트리밍 중 닫히지 않은 펜스는 끝까지를 코드 블록으로 본다.
@@ -133,8 +180,20 @@ const MeowMd = (() => {
         continue;
       }
       if (!ln.trim()) { flush(); i++; continue; }
-      const h = /^(#{1,3})\s+(.*)$/.exec(ln);
-      if (h) { flush(); const e = document.createElement('h' + (h[1].length + 2)); inline(e, h[2]); frag.appendChild(e); i++; continue; }
+      const h = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(ln);
+      // ####~###### 는 ### 과 같은 크기(너무 작아지지 않게)
+      if (h) { flush(); const e = document.createElement('h' + Math.min(5, h[1].length + 2)); inline(e, h[2]); frag.appendChild(e); i++; continue; }
+      // 표: 머리 줄 다음이 구분 줄(|---|)
+      if (ln.includes('|') && i + 1 < src.length && isSep(src[i + 1])) {
+        flush();
+        const head = cells(ln);
+        const aligns = cells(src[i + 1]).map((c) => (/^:-+:$/.test(c) ? 'center' : /-:$/.test(c) ? 'right' : /^:-/.test(c) ? 'left' : ''));
+        i += 2;
+        const rows = [];
+        while (i < src.length && src[i].trim() && src[i].includes('|')) { rows.push(cells(src[i])); i++; }
+        frag.appendChild(table(head, aligns, rows));
+        continue;
+      }
       if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(ln)) { flush(); frag.appendChild(document.createElement('hr')); i++; continue; }
       if (/^\s*>/.test(ln)) {
         flush();
@@ -148,6 +207,7 @@ const MeowMd = (() => {
         flush();
         const ordered = /\d/.test(li[1]);
         const list = document.createElement(ordered ? 'ol' : 'ul');
+        if (ordered) { const n = parseInt(li[1], 10); if (n > 1) list.start = n; } // '2. …' 로 시작하면 2부터
         while (i < src.length) {
           const m = /^\s*([-*+]|\d+[.)])\s+(.*)$/.exec(src[i]);
           if (!m || /\d/.test(m[1]) !== ordered) break;
