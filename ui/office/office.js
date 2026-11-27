@@ -990,7 +990,8 @@
    * @see OfficeStatus.of
    */
   function statusInfo(a) {
-    return { doing: a.what, atDesk: a.at === a.desk, alert: a.alert && a.alert.kind, leaving: !!a.leaving, landing: !!a.cat.landing };
+    const team = !!a.team && a.what === 'work'; // 팀 채팅 중: 회의실에 모여 일한다 → '회의' 로 보인다
+    return { doing: team ? 'meeting' : a.what, atDesk: a.at === a.desk, alert: a.alert && a.alert.kind, leaving: !!a.leaving, landing: !!a.cat.landing };
   }
   /**
    * 동전들을 고양이 머리 위에 놓고 돌리기, 상태 알약 문구 맞추기.
@@ -1817,7 +1818,10 @@
       else demo.setBusy(k, info.busy, info, true); // 채팅 세션은 완료를 turn_done 으로만 센다
       live.sessions.set(k, info);
     }
+    if (teamKeys) demo.setTeam(teamKeys); // 팀 채팅 중: 방금 출근한 참가 고양이도 회의실로 (이미 앉은 고양이는 그대로)
   }
+  // 팀 채팅(team.js) 참가 세션 열쇠들 — 방이 있는 동안 그 고양이들은 한 회의실에 모여 앉는다 (없으면 null)
+  let teamKeys = null;
   let chatRefreshTimer = 0;
   /**
    * 채팅 세션 목록을 곧(0.3초 뒤 한 번) 다시 읽는다 (상태 이벤트가 몰려도 한 번만).
@@ -1925,8 +1929,26 @@
       onChanged: () => chatRefreshSoon(),
       openTarget: (k) => { const info = live.sessions.get(k); if (info && info.open) openTarget(info.open); },
     });
+    // 팀 채팅방(회의실): 같은 도크에 얹는 방 화면. 참가 고양이는 demo.setTeam 으로 한 회의실에 모은다
+    OfficeTeam.init({
+      widgets: document.getElementById('widgets'),
+      invoke: window.__TAURI__.core.invoke,
+      toast: (m) => ui.toast(m),
+      sessions: () => demo.agents.filter((a) => !a.leaving && /^(L:|P:chatgpt:)/.test(a.cat.id)).map((a) => {
+        const info = live.sessions.get(a.cat.id) || {};
+        return { key: a.cat.id, service: a.cat.id.startsWith('L:') ? 'claude' : 'codex', name: CatModel.breedName(a.cat.breed), title: info.title || '', project: info.project || '' };
+      }),
+      nameOf: (key) => { const c = all.find((x) => x.id === key); return CatModel.breedName(c ? c.breed : breedFor(key)); },
+      recentFolders,
+      onCreated: () => pollChat(),
+      onStage: (keys) => { teamKeys = keys && keys.length ? keys.slice() : null; return demo.setTeam(teamKeys); },
+      onRekey: (from, to) => { setCatPick(to, breedFor(from)); chatRefreshSoon(); }, // 열쇠가 바뀌어도 같은 고양이(이름)로
+      onActive: () => { if (window.__teamBtnPaint) window.__teamBtnPaint(); },
+      onShow: () => clearSelection(),
+    });
     if (ev) ev.listen('chat', (e) => {
       const p = e.payload;
+      OfficeTeam.onEvent(p);
       OfficeChat.onEvent(p);
       const t0 = p && p.ev && p.ev.t;
       if (t0 === 'state' || t0 === 'rekey' || t0 === 'turn_end') chatRefreshSoon();
@@ -2179,6 +2201,19 @@
         nb.onclick = () => OfficeChat.openNew();
         window.addEventListener('meow-lang', paintNb);
         document.getElementById('widgets').appendChild(nb);
+        // '팀 채팅' 단추: 새 대화 단추 바로 옆. 방이 없으면 만들기 창, 있으면 그 방을 연다(방이 있는 동안 색으로 표시)
+        const tb = document.createElement('button');
+        tb.className = 'team-btn';
+        const paintTb = () => {
+          const on = OfficeTeam.active();
+          tb.textContent = t(on ? 'team.open.on' : 'team.open'); tb.title = t('team.title'); tb.classList.toggle('on', on);
+          tb.style.left = (nb.offsetLeft + nb.offsetWidth + 10) + 'px';
+        };
+        tb.onclick = () => OfficeTeam.open();
+        window.addEventListener('meow-lang', () => requestAnimationFrame(paintTb));
+        window.__teamBtnPaint = paintTb;
+        document.getElementById('widgets').appendChild(tb);
+        paintTb(); requestAnimationFrame(paintTb);
       }
       bar.insertBefore(help, bar.querySelector('#fsBtn')); bar.insertBefore(gear, bar.querySelector('#fsBtn')); bar.appendChild(helpMenu);
     }
