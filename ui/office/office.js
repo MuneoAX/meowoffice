@@ -2059,22 +2059,27 @@
 
   // 전체 화면: F11 또는 오른쪽 위 버튼. Esc 로 나감. 앱 창(Tauri)이면 창 자체를, 브라우저면 페이지를 전체 화면으로.
   const tauriWin = window.__TAURI__ && window.__TAURI__.window ? window.__TAURI__.window.getCurrentWindow() : null;
+  // macOS: 앱이 Dock 없는(Accessory) 앱이라 창이 "전체 화면 가능"으로 잡히지 않아 setFullscreen(toggleFullScreen)이 아무 일도 하지 않는다.
+  // 새 Space 를 만들지 않는 simple fullscreen 을 쓴다(isFullscreen 은 이 모드를 모르므로 상태는 여기서 기억).
+  const macSimpleFs = !!tauriWin && /Mac/.test(navigator.platform || navigator.userAgent);
+  let simpleFsOn = false;
   /**
    * 지금 전체 화면인지.
-   * 앱 창이면 창 상태, 브라우저면 fullscreenElement 로 본다.
+   * 앱 창이면 창 상태(macOS 는 simple fullscreen 상태), 브라우저면 fullscreenElement 로 본다.
    * @returns {Promise<boolean>}
    */
-  const isFull = async () => (tauriWin ? tauriWin.isFullscreen() : !!document.fullscreenElement);
+  const isFull = async () => (macSimpleFs ? simpleFsOn : tauriWin ? tauriWin.isFullscreen() : !!document.fullscreenElement);
   /**
    * 전체 화면 켜고 끄기.
-   * 앱 창이면 창을, 브라우저면 페이지를 전환한다. 실패하면 경고만 하고, 단추 아이콘·툴팁을 현재 상태에 맞춘다.
+   * 앱 창이면 창을(macOS 는 simple fullscreen), 브라우저면 페이지를 전환한다. 실패하면 경고만 하고, 단추 아이콘·툴팁을 현재 상태에 맞춘다.
    * @param {boolean} on 켜기 여부
    * @returns {Promise<void>}
    * @see isFull
    */
   const setFull = async (on) => {
     try {
-      if (tauriWin) await tauriWin.setFullscreen(on);
+      if (macSimpleFs) { await tauriWin.setSimpleFullscreen(on); simpleFsOn = on; }
+      else if (tauriWin) await tauriWin.setFullscreen(on);
       else if (on) await document.documentElement.requestFullscreen();
       else if (document.fullscreenElement) await document.exitFullscreen();
     } catch (e) { console.warn('전체 화면 전환 실패', e); }
