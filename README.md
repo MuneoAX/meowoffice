@@ -62,7 +62,7 @@ Other versions: [all releases](https://github.com/MuneoAX/meowoffice/releases). 
 Download from the [latest release](https://github.com/MuneoAX/meowoffice/releases/latest) ([all releases](https://github.com/MuneoAX/meowoffice/releases)).
 
 - Windows: `*-setup.exe` (not code-signed — if SmartScreen appears, click "More info → Run anyway")
-- macOS: `*.dmg` (not notarized — the first time, **right-click → Open** in Finder)
+- macOS: `*.dmg` (not notarized, so the first launch is blocked — try opening it once, then click **Open Anyway** at the bottom of **System Settings › Privacy & Security**. On macOS 14 and earlier, right-click → Open in Finder also works)
 
 To see usage, each service's CLI must be **signed in with your own account** (Claude Code: `claude` → `/login`, Codex: `codex login`).
 The app has no login of its own. Updates install automatically from the app.
