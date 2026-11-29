@@ -2874,12 +2874,21 @@ async fn install_update(app: AppHandle) -> Result<(), String> {
     if running > 0 {
         #[cfg(any(windows, target_os = "macos"))]
         {
-            let ok = rfd::AsyncMessageDialog::new()
+            let dlg = rfd::AsyncMessageDialog::new()
                 .set_title(i18n::t("update.dialog.title"))
                 .set_description(i18n::tf("update.dialog.running", &[("n", &running.to_string())]))
-                .set_buttons(rfd::MessageButtons::YesNo)
-                .show()
-                .await;
+                .set_buttons(rfd::MessageButtons::YesNo);
+            // macOS: Dock 없는(Accessory) 앱의 부모 없는 창은 다른 앱 뒤에 뜰 수 있다 → 보이는 오피스 창에 시트로 붙인다.
+            #[cfg(target_os = "macos")]
+            let dlg = {
+                let office = app.get_webview_window(office::LABEL).filter(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(true));
+                log::debug!("업데이트 확인 창 부모: 오피스 {}", office.is_some());
+                match office {
+                    Some(w) => dlg.set_parent(&w),
+                    None => dlg,
+                }
+            };
+            let ok = dlg.show().await;
             if ok != rfd::MessageDialogResult::Yes {
                 return Err(i18n::t("update.cancelled").into());
             }
