@@ -2560,7 +2560,7 @@ fn get_config(app: AppHandle) -> Cfg {
 /// 운영체제 표시 이름(Windows 는 빌드 번호로 10/11 구분).
 ///
 /// Windows 는 `cmd /C ver` 출력(창 없이 실행)에서 빌드 번호를 읽어 22000 이상이면 "Windows 11", 미만이면 "Windows 10" 으로 표시하고,
-/// 읽지 못하면 "Windows". 그 외 OS 는 `std::env::consts::OS`.
+/// 읽지 못하면 "Windows". macOS 는 `sw_vers -productVersion` 으로 "macOS 15.5"(못 읽으면 "macOS"). 그 외 OS 는 `std::env::consts::OS`.
 ///
 /// # 반환
 /// "Windows 11 (빌드 N)" 형태 등의 문자열.
@@ -2588,6 +2588,17 @@ fn os_name_uncached() -> String {
             Some(b) => i18n::tf("os.win10", &[("b", &b.to_string())]),
             None => "Windows".into(),
         };
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let ver = std::process::Command::new("/usr/bin/sw_vers")
+            .arg("-productVersion")
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .filter(|v| !v.is_empty());
+        log::debug!("macOS 버전: {ver:?}");
+        return ver.map_or_else(|| "macOS".into(), |v| format!("macOS {v}"));
     }
     #[allow(unreachable_code)]
     std::env::consts::OS.into()
