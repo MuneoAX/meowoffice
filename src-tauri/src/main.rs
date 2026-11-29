@@ -53,6 +53,8 @@ mod remotelog;
 mod runner;
 mod runner_claude;
 mod runner_codex;
+#[cfg(target_os = "macos")]
+mod shellpath;
 mod sysstat;
 mod tray;
 mod update;
@@ -3423,6 +3425,9 @@ fn main() {
         std::process::exit(relay::run(&args[1..]));
     }
     applog::init();
+    // 스레드를 띄우기 전에(set_var 경쟁 방지) 로그인 셸 PATH 를 합쳐, claude·codex·gemini 찾기와 그 자식이 모두 같은 PATH 를 쓰게 한다.
+    #[cfg(target_os = "macos")]
+    shellpath::fix();
     // 기동 시 자동시작 자가 치유.
     let mut loaded = config::load();
     i18n::init(&loaded.config.lang); // 시작 언어(화면이 뜨면 `set_lang` 으로 다시 알려 줌)
