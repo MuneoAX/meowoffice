@@ -421,15 +421,15 @@
   const typing = (e) => { const t = (e.composedPath && e.composedPath()[0]) || e.target; return t && /INPUT|TEXTAREA|SELECT/.test(t.tagName); };
   /**
    * Q · E 로 카메라를 45도씩 돌리기.
-   * 입력 중이 아니면 spinTo 목표 각도를 45도 더해 두고, 렌더 전 처리에서 부드럽게 따라간다.
+   * 입력 중이 아니면(⌘ 조합 제외) 자판 위치(e.code) 로 보고 spinTo 목표 각도를 45도 더해 두고, 렌더 전 처리에서 부드럽게 따라간다.
    * @param {KeyboardEvent} e 키 이벤트
    * @returns {void}
    * @see typing
    */
   window.addEventListener('keydown', (e) => {
-    if (typing(e)) return;
-    const k = e.key.toLowerCase();
-    if (k === 'q' || k === 'e') spinTo = (spinTo ?? camera.alpha) + (k === 'q' ? 1 : -1) * Math.PI / 4;
+    if (typing(e) || e.metaKey) return; // ⌘Q·⌘E 는 macOS 단축키
+    // e.key 는 한글 입력 상태면 'ㅂ'·'ㄷ' 이라 자판 위치(e.code)로 본다
+    if (e.code === 'KeyQ' || e.code === 'KeyE') spinTo = (spinTo ?? camera.alpha) + (e.code === 'KeyQ' ? 1 : -1) * Math.PI / 4;
   });
   scene.onBeforeRenderObservable.add(() => {
     if (spinTo == null) return;
