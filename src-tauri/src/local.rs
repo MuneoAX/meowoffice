@@ -919,7 +919,7 @@ fn proc_start_matches(_pid: u32, _proc_start: &serde_json::Value) -> bool {
 /// # 반환
 /// 살아 있으면 true.
 #[cfg(windows)]
-fn pid_alive(pid: u32) -> bool {
+pub(crate) fn pid_alive(pid: u32) -> bool {
     use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
     use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
     if pid == 0 {
@@ -947,7 +947,7 @@ fn pid_alive(pid: u32) -> bool {
 /// # 반환
 /// 살아 있으면 true.
 #[cfg(unix)]
-fn pid_alive(pid: u32) -> bool {
+pub(crate) fn pid_alive(pid: u32) -> bool {
     // 시그널 0: 존재 확인만. EPERM 은 다른 사용자의 살아 있는 프로세스.
     pid != 0 && (unsafe { libc::kill(pid as libc::pid_t, 0) } == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM))
 }
@@ -956,6 +956,21 @@ fn pid_alive(pid: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 내 pid 는 살아 있고, pid 0·끝나서 거둔 자식의 pid 는 아니다.
+    #[test]
+    fn pid_alive_self_and_missing() {
+        assert!(pid_alive(std::process::id()));
+        assert!(!pid_alive(0));
+        let mut c = std::process::Command::new(if cfg!(windows) { "cmd" } else { "true" });
+        if cfg!(windows) {
+            c.args(["/C", "exit"]);
+        }
+        let mut child = c.spawn().unwrap();
+        let pid = child.id();
+        child.wait().unwrap();
+        assert!(!pid_alive(pid));
+    }
 
     /// 실 데이터 스모크: cargo test -- --ignored --nocapture
     #[test]

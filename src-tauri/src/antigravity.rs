@@ -1,7 +1,7 @@
 //! Google Antigravity 상태 → providers::Snapshot.
 //! 자료:
 //!   - ~/.gemini/antigravity            (daemon/hub_<포트>.json, conversation_summaries.db, conversations, brain)
-//!   - %LOCALAPPDATA%\Programs\Antigravity (설치 여부)
+//!   - %LOCALAPPDATA%\Programs\Antigravity, macOS 는 (~)/Applications/Antigravity.app (설치 여부)
 //!   - %APPDATA%\Antigravity\app_storage.json (마지막 로그인 계정 이름)
 //!   - 윈도우 자격 증명 관리자 항목 `gemini:antigravity` (로그인 여부 — 존재만 확인, 내용은 읽지 않음)
 //!   - 실행 중인 language server 의 로컬 HTTP(Connect JSON) API: GetUserStatus(계정·요금제·모델별 쿼터),
@@ -52,15 +52,23 @@ fn data_dir() -> Option<PathBuf> {
     directories::BaseDirs::new().map(|b| b.home_dir().join(".gemini").join("antigravity"))
 }
 
-/// Antigravity 설치 폴더(%LOCALAPPDATA%/Programs/Antigravity) 위치를 구한다.
+/// Antigravity 설치 폴더 위치를 구한다. Windows 는 %LOCALAPPDATA%/Programs/Antigravity, macOS 는 /Applications 또는 ~/Applications 의 Antigravity.app.
 ///
 /// # 반환
-/// 폴더 경로. 알 수 없으면 None.
+/// 폴더 경로. 알 수 없으면 None (macOS 는 있는 쪽, 둘 다 없으면 None).
 ///
 /// # 참조
 /// `snapshot` 이 설치 여부 판정에 사용.
 fn app_dir() -> Option<PathBuf> {
-    directories::BaseDirs::new().map(|b| b.data_local_dir().join("Programs").join("Antigravity"))
+    #[cfg(target_os = "macos")]
+    {
+        let home = directories::BaseDirs::new().map(|b| b.home_dir().join("Applications"));
+        [Some(PathBuf::from("/Applications")), home].into_iter().flatten().map(|d| d.join("Antigravity.app")).find(|p| p.is_dir())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        directories::BaseDirs::new().map(|b| b.data_local_dir().join("Programs").join("Antigravity"))
+    }
 }
 
 /// app_storage.json(%APPDATA%/Antigravity) 위치를 구한다.
@@ -169,42 +177,6 @@ struct Hub {
     csrf: String,
 }
 
-/// 프로세스가 살아 있는지 확인한다 (hub 파일은 비정상 종료 시 남을 수 있음).
-///
-/// Windows 에서는 `OpenProcess`(제한 조회) 후 종료 코드가 STILL_ACTIVE(259) 인지 본다. 다른 OS 는 항상 false.
-///
-/// # 인자
-/// - `pid`: 프로세스 id
-///
-/// # 반환
-/// 살아 있으면 true.
-///
-/// # 참조
-/// `find_hubs` 가 `parse_hub` 의 판정 함수로 넘긴다.
-fn pid_alive(pid: u32) -> bool {
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::Foundation::CloseHandle;
-        use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
-        // SAFETY: 핸들을 열고 바로 닫는 단순 조회
-        unsafe {
-            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-            if h.is_null() {
-                return false;
-            }
-            let mut code = 0u32;
-            let ok = GetExitCodeProcess(h, &mut code) != 0;
-            CloseHandle(h);
-            ok && code == 259 // STILL_ACTIVE
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = pid;
-        false
-    }
-}
-
 /// daemon/hub_*.json 에서 살아 있는 언어 서버 접속 정보를 모은다.
 ///
 /// 이름이 "hub_" 로 시작하는 파일을 수정 시각 최근순으로 정렬해 `parse_hub` 로 해석하고, 최대 4개를 돌려준다.
@@ -225,7 +197,8 @@ fn find_hubs(dir: &Path) -> Vec<Hub> {
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
         .collect();
     files.sort_by_key(|f| std::cmp::Reverse(f.0));
-    files.into_iter().filter_map(|(_, p)| parse_hub(&std::fs::read_to_string(&p).ok()?, pid_alive)).take(4).collect()
+    // hub 파일은 비정상 종료 시 남을 수 있어 pid 가 살아 있는 것만(Windows·Unix 공용 판정).
+    files.into_iter().filter_map(|(_, p)| parse_hub(&std::fs::read_to_string(&p).ok()?, crate::local::pid_alive)).take(4).collect()
 }
 
 /// hub 파일 JSON 을 `Hub` 로 해석한다.
