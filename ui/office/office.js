@@ -276,7 +276,8 @@
   scene.skipPointerMovePicking = true;
   scene.autoClear = true;
 
-  // 카메라: 비스듬히 내려다보는 시점. 휠 = 확대·축소, 왼쪽 끌기 = 평면 이동, 오른쪽 끌기(또는 Shift+끌기) = 돌리기, Q/E = 45° 돌리기.
+  // 카메라: 비스듬히 내려다보는 시점. 휠 = 확대·축소, 왼쪽 끌기 = 평면 이동, 오른쪽 끌기(또는 Shift+끌기, macOS Control+끌기) = 돌리기, Q/E = 45° 돌리기.
+  // macOS 트랙패드: 핀치 = 확대·축소(WebKit gesture 이벤트), 두 손가락 스크롤은 휠보다 약하게.
   const camera = new BABYLON.ArcRotateCamera('cam', -Math.PI * 0.68, 0.78, 30, new BABYLON.Vector3(0, 0, 0), scene);
   camera.fov = 0.5;
   camera.minZ = 0.1;
@@ -287,6 +288,20 @@
   camera.inputs.removeByType('ArcRotateCameraPointersInput');
   camera.inputs.removeByType('ArcRotateCameraKeyboardMoveInput');
   camera.attachControl(canvas, true);
+  if (I18N.mac) {
+    let pinch = null; // 핀치 시작 때 반지름 (WebKit 은 핀치를 ctrl+휠이 아니라 gesture* 로 보내고, scale 은 시작 대비 배율)
+    canvas.addEventListener('gesturestart', (e) => { e.preventDefault(); pinch = camera.radius; camera.inertialRadiusOffset = 0; });
+    canvas.addEventListener('gesturechange', (e) => {
+      e.preventDefault();
+      if (pinch != null && e.scale > 0) camera.radius = Math.max(camera.lowerRadiusLimit, Math.min(camera.upperRadiusLimit, pinch / e.scale));
+    });
+    canvas.addEventListener('gestureend', (e) => { e.preventDefault(); pinch = null; });
+    // 휠 처리(Babylon, 캔버스) 전에 이 이벤트의 확대 비율을 정한다. 마우스 휠 한 칸은 wheelDeltaY 가 120 의 배수, 트랙패드는 잘게·관성까지 여러 번 온다.
+    window.addEventListener('wheel', (e) => {
+      if (pinch != null) { e.stopPropagation(); return; } // 핀치 중 휠이 같이 오면 두 번 확대하지 않게
+      camera.wheelDeltaPercentage = e.deltaMode === 0 && !(e.wheelDeltaY && e.wheelDeltaY % 120 === 0) ? 0.006 : 0.02;
+    }, { capture: true, passive: true });
+  }
   {
     let drag = null;
     const ground = BABYLON.Plane.FromPositionAndNormal(BABYLON.Vector3.Zero(), BABYLON.Vector3.Up());
@@ -308,7 +323,7 @@
     let carry = null; // 끌고 있는 고양이 { cat, moved }
     /**
      * 포인터 누름: 화면 끌기·돌리기·고양이 끌기 시작.
-     * 오른쪽 단추·Shift 면 카메라 돌리기를 시작한다. 고양이(대표 제외, 집을 수 있는 것) 위에서 누르면 고양이 끌기 준비(조금 움직여야 시작, 그냥 놓으면 클릭), 아니면 바닥 점을 잡아 화면 끌기를 시작한다.
+     * 오른쪽 단추·Shift(macOS 는 Control 도 — 한 단추 마우스·트랙패드의 오른쪽 클릭) 면 카메라 돌리기를 시작한다. 고양이(대표 제외, 집을 수 있는 것) 위에서 누르면 고양이 끌기 준비(조금 움직여야 시작, 그냥 놓으면 클릭), 아니면 바닥 점을 잡아 화면 끌기를 시작한다.
      * @param {PointerEvent} e 포인터 이벤트
      * @returns {void}
      * @see hit, canGrab, catById, bossCat
@@ -316,7 +331,7 @@
     canvas.addEventListener('pointerdown', (e) => {
       down = [e.offsetX, e.offsetY];
       canvas.setPointerCapture(e.pointerId);
-      if (e.button === 2 || e.shiftKey) { rot = [e.offsetX, e.offsetY]; return; }
+      if (e.button === 2 || e.shiftKey || (I18N.mac && e.ctrlKey)) { rot = [e.offsetX, e.offsetY]; return; }
       // 고양이 위에서 누르면 고양이 끌기(조금 움직여야 시작, 그냥 놓으면 클릭), 아니면 화면 끌기
       const h = scene.pick(e.offsetX, e.offsetY, (m) => m.isPickable && m.isEnabled() && m.metadata && m.metadata.catId);
       const cat = h && h.hit && catById(h.pickedMesh.metadata.catId);
