@@ -162,8 +162,8 @@ pub fn hook_exe_with(path: &str, resolve: impl Fn(&str) -> Option<String>) -> Re
 
 /// macOS 가 앱을 다음 실행 때 사라지는 경로에서 띄웠는지 판정한다(순수 함수).
 ///
-/// 격리 속성이 붙은 앱은 App Translocation 으로 `/private/var/folders/…/AppTranslocation/<uuid>/d/…` 의 읽기 전용 사본에서,
-/// 디스크 이미지에서 바로 연 앱은 `/Volumes/…` 에서 실행된다. 이 경로를 훅·자동시작에 적으면 다음 실행부터 깨진다.
+/// 격리 속성이 붙은 앱(브라우저로 받은 DMG 에서 바로 연 경우 포함)은 App Translocation 으로 `/private/var/folders/…/AppTranslocation/<uuid>/d/…` 의
+/// 읽기 전용 사본에서 실행된다. 이 경로를 훅·자동시작에 적으면 다음 실행부터 깨진다. `/Volumes/…` 는 외장 디스크 설치일 수 있어 막지 않는다.
 ///
 /// # 인자
 /// - `path`: 이 앱 exe 경로
@@ -174,7 +174,7 @@ pub fn hook_exe_with(path: &str, resolve: impl Fn(&str) -> Option<String>) -> Re
 /// # 참조
 /// `hook_exe`(비 Windows), `autostart::apply`(macOS) 가 호출.
 pub fn temp_location(path: &str) -> bool {
-    path.contains("/AppTranslocation/") || path.starts_with("/Volumes/")
+    path.contains("/AppTranslocation/")
 }
 
 /// 이 PC 에서 훅에 쓸 exe 경로를 정한다.
@@ -951,7 +951,8 @@ mod tests {
     #[test]
     fn temp_location_detected() {
         assert!(temp_location("/private/var/folders/ab/cd/T/AppTranslocation/1234-ABCD/d/Meowffice.app/Contents/MacOS/muneo-claude-usage-tray"));
-        assert!(temp_location("/Volumes/Meowffice/Meowffice.app/Contents/MacOS/muneo-claude-usage-tray"));
+        // 외장 디스크에 둔 앱은 임시 위치가 아님(브라우저로 받은 DMG 에서 바로 열면 이미 AppTranslocation 경로가 된다)
+        assert!(!temp_location("/Volumes/Apps/Meowffice.app/Contents/MacOS/muneo-claude-usage-tray"));
         assert!(!temp_location("/Applications/Meowffice.app/Contents/MacOS/muneo-claude-usage-tray"));
         assert!(!temp_location("/Users/me/Applications/Meowffice.app/Contents/MacOS/muneo-claude-usage-tray"));
         assert!(!temp_location(EXE));
