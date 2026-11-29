@@ -1,7 +1,7 @@
 //! ChatGPT(Codex)·Antigravity 공식 훅 연동 — 설치/제거 + 응답 형식.
 //! 두 서비스 모두 HTTP 훅이 없어 command 훅만 가능 → 이 앱 exe 의 `--hook <codex|agy> <이벤트>` 중계 모드(relay.rs)를 등록한다.
 //! 쓰는 파일은 정확히 둘뿐: `~/.codex/hooks.json`(CODEX_HOME 우선), `~/.gemini/config/hooks.json`. 그 밖의 파일·키(notify 등)는 건드리지 않는다.
-//! 정책은 hook.rs 와 같다: 사용자가 켤 때만 설치 · 최초 수정 전 백업(`hooks.json.muneo-bak`) · 기존 내용과 병합(키 순서 보존) ·
+//! 정책은 hook.rs 와 같다: Codex 는 사용자가 켤 때만 설치, Antigravity 는 기본 켬(config.rs `agy_hook`, 0.5.2 부터) · 최초 수정 전 백업(`hooks.json.muneo-bak`) · 기존 내용과 병합(키 순서 보존) ·
 //! 끄면 우리 항목만 제거 · 임시 파일에 쓴 뒤 이름 바꾸기.
 //! 훅 명령 문자열은 고정(포트·토큰은 중계 모드가 설정 파일에서 읽음) — Codex 의 신뢰(trust)가 명령 문자열에 묶이기 때문.
 
