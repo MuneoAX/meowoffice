@@ -185,6 +185,35 @@ fn keychain_cred() -> Option<String> {
     None
 }
 
+/// macOS 키체인의 Claude Code 자격증명 항목 속성(비밀값 제외)을 읽는다.
+///
+/// `keychain_cred` 와 같은 항목을 `-w` 없이 조회해 속성만 받으므로 비밀값을 읽지 않고, 키체인 접근 허용 창도 뜨지 않는다.
+///
+/// # 반환
+/// `security` 의 속성 출력. 항목이 없으면(미로그인) None. macOS 가 아니면 항상 None.
+///
+/// # 참조
+/// `runner::chat_services`(로그인 여부), `main::cred_stamp`(수정 시각 → `mdat_ms`).
+pub fn keychain_item() -> Option<String> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let out = std::process::Command::new("/usr/bin/security").args(["find-generic-password", "-s", "Claude Code-credentials"]).output().ok()?;
+    log::debug!("키체인 자격증명 항목 조회: 성공={}", out.status.success());
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// `keychain_item` 출력의 수정 시각(`"mdat"<timedate>=0x… "20261128231406Z\000"`)을 UNIX 밀리초로.
+///
+/// # 반환
+/// 밀리초. mdat 줄이 없거나 값이 `<NULL>`·형식이 다르면 None.
+pub fn mdat_ms(attrs: &str) -> Option<u64> {
+    let line = attrs.lines().find_map(|l| l.trim().strip_prefix("\"mdat\"<timedate>="))?;
+    let stamp = line.split('"').nth(1)?.get(..14)?;
+    let t = chrono::NaiveDateTime::parse_from_str(stamp, "%Y%m%d%H%M%S").ok()?;
+    u64::try_from(t.and_utc().timestamp_millis()).ok()
+}
+
 /// 전역 타임아웃(20초)을 건 HTTP 에이전트를 만든다 (네트워크 교착 시 스레드 무한대기 방지).
 ///
 /// # 반환
@@ -981,6 +1010,15 @@ fn to_cloud(s: &Value) -> Option<CloudSession> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keychain_mdat_parses() {
+        let attrs = "attributes:\n    \"cdat\"<timedate>=0x32303236303532393039333733345A00  \"20260529093734Z\\000\"\n    \"mdat\"<timedate>=0x32303236313132383233313430365A00  \"20261128231406Z\\000\"\n";
+        let want = DateTime::parse_from_rfc3339("2026-11-28T23:14:06Z").unwrap().timestamp_millis() as u64;
+        assert_eq!(mdat_ms(attrs), Some(want));
+        assert_eq!(mdat_ms("    \"mdat\"<timedate>=<NULL>\n"), None);
+        assert_eq!(mdat_ms(""), None);
+    }
 
     #[test]
     fn scoped_share_attaches_to_limit() {

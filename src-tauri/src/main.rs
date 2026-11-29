@@ -3154,18 +3154,18 @@ fn find_claude() -> Option<std::path::PathBuf> {
     dirs.iter().flat_map(|d| ["claude.exe", "claude.cmd"].map(|n| d.join(n))).find(|p| p.is_file())
 }
 
-/// 로그인 대기 중 폴링용 — 자격증명 파일 수정 시각(ms). 파일 없음(미로그인·macOS 키체인) → None.
+/// 로그인 대기 중 폴링용 — 자격증명 파일(없으면 macOS 키체인 항목) 수정 시각(ms). 둘 다 없으면(미로그인) None.
 ///
 /// # 반환
-/// Claude 폴더의 `.credentials.json` 수정 시각(UNIX epoch 기준 밀리초). 파일이 없거나 시각을 읽지 못하면 `null`.
+/// Claude 폴더의 `.credentials.json` 수정 시각, 파일이 없으면 키체인 항목의 mdat(UNIX epoch 기준 밀리초). 둘 다 못 읽으면 `null`.
 ///
 /// # 참조
-/// UI 의 `invoke('cred_stamp')`(office/appbits.js) 가 호출.
+/// UI 의 `invoke('cred_stamp')`(office/appbits.js) 가 2초마다 호출. `oauth::keychain_item`·`oauth::mdat_ms`.
 #[tauri::command]
 fn cred_stamp() -> Option<u64> {
     let path = config::claude_dir(&config::load().config).join(".credentials.json");
-    let t = std::fs::metadata(path).ok()?.modified().ok()?;
-    Some(t.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64)
+    let file = std::fs::metadata(path).ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64);
+    file.or_else(|| oauth::keychain_item().as_deref().and_then(oauth::mdat_ms))
 }
 
 /// Claude Code 세션 id(cliSessionId) → 데스크톱 앱 로컬 세션 id(local_…).
