@@ -443,7 +443,7 @@ const CREDITS_TTL: Duration = Duration::from_secs(600);
 /// 사용 크레딧을 캐시를 거쳐 가져온다.
 ///
 /// 같은 조직의 캐시가 `CREDITS_TTL` 이내면 그대로 쓰고, 아니면 GET /api/oauth/organizations/{org}/prepaid/credits 를 호출해 `parse_credits` 로 해석한 뒤 캐시에 저장한다.
-/// 호출이 실패하면 오류는 debug 로그만 남기고 이전 값을 돌려준다.
+/// 401·403(크레딧 권한 없는 계정)이면 None 을 캐시해 TTL 동안 숨기고, 그 밖의 실패는 debug 로그만 남기고 이전 값을 돌려준다.
 ///
 /// # 인자
 /// - `cred`: 로그인 정보
@@ -466,6 +466,13 @@ fn credits_cached(cred: &Cred, org: &str) -> Option<Credits> {
             let c = parse_credits(&v, Utc::now());
             *CREDITS.lock().unwrap() = Some((org.to_string(), Instant::now(), c.clone()));
             c
+        }
+        // 한도 조회는 같은 토큰으로 되는데 이것만 401·403 — 조직 결제(선불 크레딧) 권한이 없는 계정(팀 멤버 등).
+        // Claude Code 도 이 호출 실패를 "잔액 없음"으로 삼킨다. 오류가 아니므로 숨기고, TTL 동안 다시 묻지 않는다.
+        Err(ApiError::Auth) => {
+            log::debug!("사용 크레딧 조회 권한 없음(요금제 {}) — 크레딧 표시 안 함", if cred.plan.is_empty() { "?" } else { &cred.plan });
+            *CREDITS.lock().unwrap() = Some((org.to_string(), Instant::now(), None));
+            None
         }
         Err(e) => {
             log::debug!("사용 크레딧 조회 실패(이전 값 유지): {e}");
