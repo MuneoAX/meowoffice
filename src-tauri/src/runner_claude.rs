@@ -327,6 +327,7 @@ pub fn run_turn(rt: Arc<Runner>, p: Plan) {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
+    crate::runner::own_process_group(&mut cmd);
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(_) => {

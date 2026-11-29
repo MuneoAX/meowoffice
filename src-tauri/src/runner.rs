@@ -505,7 +505,10 @@ pub fn tool_summary(name: &str, input: &Value) -> (ToolKind, String, String) {
     }
 }
 
-/// 프로세스 하나를 강제 종료(Job 이 없을 때의 대체 수단).
+/// 프로세스 트리를 강제 종료(Job 이 없을 때의 대체 수단).
+///
+/// Unix 에서는 `own_process_group` 으로 띄운 자식이라 pid 가 곧 프로세스 그룹 id — 그룹째 SIGKILL 해서
+/// 후손(MCP 서버·bash 도구·node)도 함께 끝낸다. 그룹이 없으면(이미 끝남·그룹 없이 띄움) pid 하나만.
 pub fn kill_pid(pid: u32) {
     #[cfg(windows)]
     {
@@ -514,8 +517,23 @@ pub fn kill_pid(pid: u32) {
     }
     #[cfg(unix)]
     unsafe {
-        libc::kill(pid as libc::pid_t, libc::SIGKILL);
+        let group = libc::killpg(pid as libc::pid_t, libc::SIGKILL) == 0;
+        if !group {
+            libc::kill(pid as libc::pid_t, libc::SIGKILL);
+        }
+        log::debug!("kill_pid {pid}: 그룹 종료={group}");
     }
+}
+
+/// 자식을 새 프로세스 그룹의 리더로 띄우게 한다(Unix) — `kill_pid` 가 그룹째 끝낼 수 있게. Windows 는 Job 이 대신하므로 아무것도 안 함.
+pub fn own_process_group(cmd: &mut std::process::Command) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    #[cfg(not(unix))]
+    let _ = cmd;
 }
 
 /// 난수 UUID v4 문자열. `config::new_token` 의 난수(16진 32자)를 UUID 형식으로 바꾼다(새 의존성 없음).
@@ -1838,6 +1856,30 @@ mod tests {
 
     fn ok_send() -> Trigger {
         Trigger::Send { conflict: false, capacity: true }
+    }
+
+    /// 그룹으로 띄운 자식을 `kill_pid` 하면 손자(백그라운드 sleep)도 함께 끝난다.
+    #[cfg(unix)]
+    #[test]
+    fn kill_pid_kills_grandchildren() {
+        use std::io::BufRead;
+        let mut cmd = std::process::Command::new("sh");
+        cmd.args(["-c", "sleep 30 & echo $!; wait"]).stdout(std::process::Stdio::piped());
+        own_process_group(&mut cmd);
+        let mut child = cmd.spawn().unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+        let grandchild: libc::pid_t = line.trim().parse().unwrap();
+        let alive = |p: libc::pid_t| unsafe { libc::kill(p, 0) } == 0;
+        assert!(alive(grandchild));
+        kill_pid(child.id());
+        let _ = child.wait();
+        // 손자는 launchd/init 가 거둬 갈 때까지 잠깐 걸릴 수 있다.
+        let t0 = Instant::now();
+        while alive(grandchild) && t0.elapsed() < Duration::from_secs(3) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!alive(grandchild), "손자 프로세스가 남아 있음");
     }
 
     /// 8.1 표의 모든 행.

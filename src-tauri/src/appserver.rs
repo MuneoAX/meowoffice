@@ -117,6 +117,7 @@ impl AppServer {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         }
+        crate::runner::own_process_group(&mut cmd);
         let mut child = cmd.spawn().map_err(|_| ErrCode::Spawn)?;
         let job = Job::new();
         if let Some(j) = &job {
