@@ -1075,17 +1075,18 @@ fn thread_url(id: &str) -> String {
     }
 }
 
-/// PATH 에서 codex 실행 파일(codex.exe·codex.cmd)을 찾는다 (Windows).
+/// PATH 에서 codex 실행 파일(Windows: codex.exe·codex.cmd, 그 밖: codex)을 찾는다.
+/// macOS 는 시작할 때 로그인 셸 PATH 를 합쳐 두므로(`shellpath::fix`) Homebrew·npm·nvm 설치도 여기서 찾힌다.
 ///
 /// # 반환
 /// 찾은 파일 경로. 없으면 None.
 ///
 /// # 참조
 /// `cli_path` 가 호출.
-#[cfg(windows)]
 fn cli_in_path() -> Option<PathBuf> {
+    let names: &[&str] = if cfg!(windows) { &["codex.exe", "codex.cmd"] } else { &["codex"] };
     let dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
-    dirs.iter().flat_map(|d| ["codex.exe", "codex.cmd"].map(|n| d.join(n))).find(|p| p.is_file())
+    dirs.iter().flat_map(|d| names.iter().map(move |n| d.join(n))).find(|p| p.is_file())
 }
 
 /// MSIX(Microsoft Store) 설치의 번들 CLI 를 찾는다 (Windows).
@@ -1115,7 +1116,7 @@ fn cli_in_msix() -> Option<PathBuf> {
 
 /// codex CLI 위치를 찾는다. 찾기가 느려서(프로세스 생성) 결과를 10분 캐시한다.
 ///
-/// 캐시가 10분 이내이고 경로가 아직 파일로 존재하면 재사용한다. Windows 에서는 `cli_in_path` 다음 `cli_in_msix` 로 찾고, 그 밖의 OS 는 항상 못 찾은 것으로 본다.
+/// 캐시가 10분 이내이고 경로가 아직 파일로 존재하면 재사용한다. Windows 에서는 `cli_in_path` 다음 `cli_in_msix` 로 찾고, 그 밖의 OS 는 `cli_in_path` 만.
 ///
 /// # 반환
 /// codex 실행 파일 경로. 없으면 None.
@@ -1135,7 +1136,8 @@ pub fn cli_path() -> Option<PathBuf> {
     #[cfg(windows)]
     let found = cli_in_path().or_else(cli_in_msix);
     #[cfg(not(windows))]
-    let found: Option<PathBuf> = None;
+    let found = cli_in_path();
+    log::debug!("codex CLI 찾기: {}", if found.is_some() { "있음" } else { "없음" });
     if let Ok(mut g) = C.lock() {
         *g = Some((Instant::now(), found.clone()));
     }
@@ -1145,7 +1147,7 @@ pub fn cli_path() -> Option<PathBuf> {
 /// 새 콘솔에서 `codex login` 을 실행한다 (사용자가 버튼을 눌렀을 때만 부를 것).
 ///
 /// CLI 를 못 찾으면 Ok(false) 로 돌려 호출한 쪽이 앱 열기로 대신하게 한다. Windows 에서는 PowerShell 을 새 콘솔로 띄우며 경로는 환경변수 MEOWFFICE_CODEX 로 넘겨 인용 문제를 피하고,
-/// 로그인이 실패했을 때만 창이 남게 한다. Windows 가 아니면 실행하지 않고 Ok(false).
+/// 로그인이 실패했을 때만 창이 남게 한다. macOS 는 `claude_login` 처럼 Terminal.app 에서 찾은 경로로 실행한다. 그 밖의 OS 는 실행하지 않고 Ok(false).
 ///
 /// # 반환
 /// 실행했으면 Ok(true), CLI 를 못 찾았거나 지원하지 않는 OS 면 Ok(false), 프로세스 시작 실패 시 Err(오류 문구).
@@ -1170,7 +1172,18 @@ pub fn spawn_login() -> Result<bool, String> {
         log::info!("Codex 로그인 실행(사용자 요청)");
         Ok(true)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        // 셸용 작은따옴표 인용 → AppleScript 문자열 이스케이프(main.rs `claude_login` 과 같은 방식).
+        let osa = format!("'{}' login", exe.display().to_string().replace('\'', r"'\''")).replace('\\', r"\\").replace('"', r#"\""#);
+        std::process::Command::new("osascript")
+            .args(["-e", &format!("tell application \"Terminal\" to do script \"{osa}\""), "-e", "tell application \"Terminal\" to activate"])
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        log::info!("Codex 로그인 실행(사용자 요청, Terminal)");
+        Ok(true)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = exe;
         Ok(false)
