@@ -466,19 +466,15 @@ fn config_path() -> PathBuf {
 
 /// 무작위 토큰 문자열을 만든다(`hook_token` 용).
 ///
-/// `RandomState` 의 OS 난수 시드와 현재 시각(나노초)을 섞은 해시 64비트 값 2개를 16진수 32자로 이어 붙인다(외부 크레이트 없이 128bit).
+/// OS 난수(`getrandom`) 16바이트(128bit)를 16진수 32자로 만든다.
 ///
 /// # 반환
 /// 32자 16진수 문자열.
 pub fn new_token() -> String {
-    use std::collections::hash_map::RandomState;
-    use std::hash::{BuildHasher, Hasher};
-    let part = || {
-        let mut h = RandomState::new().build_hasher();
-        h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
-        h.finish()
-    };
-    format!("{:016x}{:016x}", part(), part())
+    let mut b = [0u8; 16];
+    // OS 난수를 못 얻는 환경은 사실상 없음 — 실패하면 추측 가능한 토큰을 만들지 않고 멈춘다.
+    getrandom::fill(&mut b).expect("OS 난수를 얻지 못함");
+    b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
 #[cfg(test)]

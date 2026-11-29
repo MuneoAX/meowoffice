@@ -278,7 +278,7 @@ fn handle<H: Host>(mut stream: TcpStream, host: &H) -> std::io::Result<()> {
     let token = header("x-muneo-token").map(str::to_string);
     // 연동 꺼짐·토큰 불일치 → 결정 없음(평소 흐름). 채팅 전용 훅은 권한 연동 설정과 무관하게 앱 토큰만 본다.
     match (if path == CHAT_PATH { host.chat_token() } else { host.token() }, token) {
-        (Some(want), Some(got)) if !want.is_empty() && want == got => {}
+        (Some(want), Some(got)) if !want.is_empty() && same_secret(&want, &got) => {}
         (None, _) => {
             log::debug!("훅 요청 무시: 권한 연동 꺼짐 ({path})");
             return respond(&mut stream, 200, "");
@@ -330,6 +330,16 @@ fn handle<H: Host>(mut stream: TcpStream, host: &H) -> std::io::Result<()> {
     respond(&mut stream, 200, &body)
 }
 
+/// 토큰 두 개를 상수 시간으로 비교한다(응답 시간으로 앞 글자를 맞혀 가는 공격 방지).
+///
+/// 길이가 다르면 바로 false(길이는 비밀이 아님 — 항상 32자). 같으면 모든 바이트의 XOR 을 누적해 한 번에 판정한다.
+///
+/// # 반환
+/// 두 값이 같으면 true.
+fn same_secret(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
 /// Codex·Antigravity 중계 요청. 응답 본문 = 서비스에 그대로 출력할 JSON(비어 있으면 중계 모드가 중립 응답).
 fn handle_provider<H: Host>(stream: &mut TcpStream, host: &H, rest: &str, token: Option<String>, body: &[u8]) -> std::io::Result<()> {
     let Some((p, e)) = rest.split_once('/').and_then(|(p, e)| {
@@ -339,7 +349,7 @@ fn handle_provider<H: Host>(stream: &mut TcpStream, host: &H, rest: &str, token:
         return respond(stream, 404, "");
     };
     match (host.provider_token(p), token) {
-        (Some(want), Some(got)) if !want.is_empty() && want == got => {}
+        (Some(want), Some(got)) if !want.is_empty() && same_secret(&want, &got) => {}
         (None, _) => {
             log::debug!("{} 훅 요청 무시: 연동 꺼짐", p.arg());
             return respond(stream, 200, "");
@@ -669,6 +679,22 @@ fn to_permit(v: &Value) -> Permit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 상수 시간 비교: 같음·한 글자 다름·길이 다름·빈 값.
+    #[test]
+    fn same_secret_compares_exactly() {
+        let t = crate::config::new_token();
+        assert_eq!(t.len(), 32);
+        assert!(t.bytes().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(t, crate::config::new_token());
+        assert!(same_secret(&t, &t.clone()));
+        let mut last = t.clone();
+        last.replace_range(31.., if t.ends_with('0') { "1" } else { "0" });
+        assert!(!same_secret(&t, &last));
+        assert!(!same_secret(&t, &t[..31]));
+        assert!(!same_secret(&t, ""));
+        assert!(same_secret("", ""));
+    }
 
     /// 루프백 소켓으로 raw 요청을 보내고 read_request 결과를 받음.
     fn roundtrip(raw: &'static [u8]) -> Option<(String, Vec<u8>)> {

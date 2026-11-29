@@ -24,6 +24,8 @@ base64 = "0.22"
 # 공식 내보내기 파일 리포트: zip 읽기(이미 업데이터가 쓰는 크레이트, deflate 만 켬).
 zip = { version = "4", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 sys-locale = "0.3.2"
+# 훅 토큰용 OS 난수(이미 tauri 가 쓰는 버전).
+getrandom = "0.3"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
