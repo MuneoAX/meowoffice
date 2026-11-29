@@ -61,7 +61,7 @@ const OfficeApp = (() => {
   const svg = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[k]}</svg>`;
 
   // ── 로그인 안내 (Claude Code 자격 증명이 없거나 만료·거부) ──
-  const INSTALL_CMD = 'irm https://claude.ai/install.ps1 | iex';
+  const INSTALL_CMD = I18N.mac ? 'curl -fsSL https://claude.ai/install.sh | bash' : 'irm https://claude.ai/install.ps1 | iex'; // Claude Code 공식 설치 명령(터미널 / PowerShell)
   /**
    * 명령어 한 줄과 복사 단추 HTML 만들기.
    * 단추의 data-copy 를 mkCard 의 클릭 처리가 읽어 클립보드에 복사한다.

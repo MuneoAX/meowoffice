@@ -11,6 +11,7 @@ I18N.add('ko', {
   'loc.search.fail': '검색하지 못했습니다. 인터넷 연결을 확인해 주세요',
   'loc.current': '현재 위치로',
   'loc.current.title': 'Windows 위치 서비스로 지금 있는 곳을 받아 맞춥니다',
+  'loc.current.title.mac': 'macOS 위치 서비스로 지금 있는 곳을 받아 맞춥니다',
   'loc.current.fail': '현재 위치를 받지 못했습니다 (위치 서비스가 꺼져 있거나 허용되지 않음)',
   'loc.current.name': '현재 위치',
   'loc.auto': '자동',

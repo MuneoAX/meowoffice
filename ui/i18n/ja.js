@@ -11,6 +11,7 @@ I18N.add('ja', {
   'loc.search.fail': '検索できませんでした。インターネット接続を確認してください',
   'loc.current': '現在地にする',
   'loc.current.title': 'Windows の位置情報サービスで今いる場所を取得して合わせます',
+  'loc.current.title.mac': 'macOS の位置情報サービスで今いる場所を取得して合わせます',
   'loc.current.fail': '現在地を取得できませんでした（位置情報サービスがオフ、または許可されていません）',
   'loc.current.name': '現在地',
   'loc.auto': '自動',

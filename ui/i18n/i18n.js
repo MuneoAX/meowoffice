@@ -5,8 +5,9 @@
  *   - HTML: <b data-i18n="loc.title"></b> · 속성은 data-i18n-title / data-i18n-placeholder / data-i18n-aria-label. I18N.apply(root) 로 채움
  * 언어: localStorage meow.lang ("auto" | "ko" | "en" …). auto = 브라우저(OS) 언어, 사전에 없으면 en.
  * 문구가 없으면: 현재 언어 → ko → 키 그대로. 새 문구는 반드시 ko.js 에 먼저 넣고, 다른 언어는 비어도 된다.
+ * macOS 전용 문구: 같은 키에 ".mac" 을 붙여 두면(예: "office.fs.enter.mac") macOS 에서는 그것을 먼저 쓴다. I18N.mac = macOS 인지.
  * 규칙·키 이름: docs/I18N.md
- * 공개 API: I18N.{ add, t, lang, setLang, apply, apiLang, languages } 와 전역 단축 t(key, params).
+ * 공개 API: I18N.{ add, t, lang, setLang, apply, apiLang, languages, mac } 와 전역 단축 t(key, params).
  */
 /**
  * @typedef {Object<string,string>} I18nDict
@@ -17,6 +18,7 @@
 const I18N = (() => {
   const dicts = {};
   const FALLBACK = 'ko';
+  const mac = /Mac/.test(navigator.platform || navigator.userAgent);
   let cur = null;
 
   /**
@@ -94,7 +96,7 @@ const I18N = (() => {
   }
   /**
    * 키 → 문구 번역.
-   * 현재 언어 → ko → 키 그대로 순으로 찾고, params 가 있으면 "{이름}" 자리를 값으로 바꾼다(값이 null/undefined 면 자리표시 유지).
+   * 현재 언어 → ko → 키 그대로 순으로 찾고(macOS 면 각 언어에서 "키.mac" 을 먼저), params 가 있으면 "{이름}" 자리를 값으로 바꾼다(값이 null/undefined 면 자리표시 유지).
    * @param {string} key 문구 키
    * @param {Object<string,*>} [params] 자리표시 값
    * @returns {string} 번역 문구
@@ -102,7 +104,8 @@ const I18N = (() => {
    */
   function t(key, params) {
     const l = lang();
-    let s = (dicts[l] && dicts[l][key]) ?? (dicts[FALLBACK] && dicts[FALLBACK][key]) ?? key;
+    const get = (d) => d && ((mac ? d[key + '.mac'] : undefined) ?? d[key]);
+    let s = get(dicts[l]) ?? get(dicts[FALLBACK]) ?? key;
     if (params) s = s.replace(/\{(\w+)\}/g, (m, k) => (params[k] != null ? String(params[k]) : m));
     return s;
   }
@@ -142,7 +145,7 @@ const I18N = (() => {
     syncNative();
   });
 
-  return { add, t, lang, setLang, apply, apiLang, languages };
+  return { add, t, lang, setLang, apply, apiLang, languages, mac };
 })();
 /**
  * I18N.t 의 전역 단축.

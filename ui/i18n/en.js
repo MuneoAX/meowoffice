@@ -10,6 +10,7 @@ I18N.add('en', {
   'loc.search.fail': 'Search failed. Check your internet connection',
   'loc.current': 'Use my location',
   'loc.current.title': 'Get your current position from Windows location services',
+  'loc.current.title.mac': 'Get your current position from macOS Location Services',
   'loc.current.fail': 'Could not get your location (location services off or not allowed)',
   'loc.current.name': 'Current location',
   'loc.auto': 'Auto',

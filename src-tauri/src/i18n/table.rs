@@ -122,7 +122,12 @@ pub const TABLE: &[(&str, &str, &str, &str)] = &[
     ("hookfile.unsafe_path", "앱 설치 경로({path})에 공백이나 특수문자(& ^ % ( ) ! ; ,)가 있고 짧은 경로(8.3)로도 바꿀 수 없어 훅을 등록할 수 없습니다. 공백·특수문자가 없는 폴더(예: C:\\Meowffice)에 설치한 뒤 다시 켜 주세요.", "The app install path ({path}) contains spaces or special characters (& ^ % ( ) ! ; ,) and cannot be converted to a short (8.3) path, so the hook cannot be registered. Install the app in a folder without spaces or special characters (e.g. C:\\Meowffice) and turn this on again.", "アプリのインストール先（{path}）に空白や特殊文字（& ^ % ( ) ! ; ,）が含まれており、短いパス（8.3）にも変換できないため、フックを登録できません。空白や特殊文字を含まないフォルダー（例: C:\\Meowffice）にインストールしてから、もう一度オンにしてください。"),
     ("err.terminal", "터미널을 열지 못했습니다. 시스템 설정 › 개인정보 보호 및 보안 › 자동화에서 Meowffice 의 Terminal 제어를 허용해 주세요. ({e})", "Couldn't open Terminal. Allow Meowffice to control Terminal in System Settings › Privacy & Security › Automation. ({e})", "ターミナルを開けませんでした。システム設定 › プライバシーとセキュリティ › オートメーションで Meowffice による Terminal の制御を許可してください。（{e}）"),
     ("app.temp_location", "앱이 디스크 이미지나 임시 위치에서 실행 중이라 이 경로를 등록할 수 없습니다(다음 실행 때 사라짐). 응용 프로그램 폴더로 옮긴 뒤 다시 실행해 주세요.", "The app is running from a disk image or a temporary location, so its path cannot be registered (it disappears on the next launch). Move the app to the Applications folder and run it again.", "アプリがディスクイメージまたは一時的な場所から実行されているため、このパスを登録できません（次回の起動時に消えます）。アプリケーションフォルダーに移動してから、もう一度起動してください。"),
-    ("permit.deny.tray", "사용자가 트레이 알림에서 거절했습니다.", "The user denied this from the tray notification.", "ユーザーがトレイ通知から拒否しました。"),
+    // macOS 에는 트레이가 없고 메뉴 막대 아이콘이다.
+    if cfg!(target_os = "macos") {
+        ("permit.deny.tray", "사용자가 메뉴 막대 알림에서 거절했습니다.", "The user denied this from the menu bar notification.", "ユーザーがメニューバー通知から拒否しました。")
+    } else {
+        ("permit.deny.tray", "사용자가 트레이 알림에서 거절했습니다.", "The user denied this from the tray notification.", "ユーザーがトレイ通知から拒否しました。")
+    },
     ("permit.deny.card", "사용자가 Meowffice 알림 카드에서 거절했습니다.", "The user denied this from the Meowffice notification card.", "ユーザーが Meowffice の通知カードから拒否しました。"),
     ("permit.deny.app", "사용자가 Meowffice 에서 거절했습니다.", "The user denied this in Meowffice.", "ユーザーが Meowffice で拒否しました。"),
     ("permit.deny.timeout", "30분 동안 승인을 받지 못해 작업을 멈춥니다.", "Stopping the task because no approval was received for 30 minutes.", "30 分間承認が得られなかったため、作業を停止します。"),
