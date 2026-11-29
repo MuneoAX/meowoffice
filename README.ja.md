@@ -62,7 +62,7 @@ Windows 10/11 · macOS (Rust + Tauri v2、素の HTML·CSS·JS、Babylon.js)
 [最新リリース](https://github.com/MuneoAX/meowoffice/releases/latest) ([すべてのリリース](https://github.com/MuneoAX/meowoffice/releases)) からダウンロードしてください。
 
 - Windows: `*-setup.exe` (コード署名なし。SmartScreen が表示されたら「詳細情報 → 実行」をクリック)
-- macOS: `*.dmg` (公証なし。初回は Finder で **右クリック → 開く**)
+- macOS: `*.dmg` (公証なし。初回は起動がブロックされるので、一度開いてから **システム設定 › プライバシーとセキュリティ** 下部の **このまま開く**。macOS 14 以前は Finder で右クリック → 開く でも可)
 
 使用量を表示するには、各サービスの CLI に **ご自身のアカウントでサインイン** している必要があります (Claude Code: `claude` → `/login`、Codex: `codex login`)。
 このアプリ自体にログイン機能はありません。アップデートはアプリから自動でインストールされます。

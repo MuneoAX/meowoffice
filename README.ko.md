@@ -62,7 +62,7 @@ Windows 10/11 · macOS (Rust + Tauri v2, 바닐라 HTML·CSS·JS, Babylon.js)
 [최신 릴리스](https://github.com/MuneoAX/meowoffice/releases/latest) 에서 받습니다(이전 버전: [전체 릴리스](https://github.com/MuneoAX/meowoffice/releases)).
 
 - Windows: `*-setup.exe` (코드 서명이 없어 SmartScreen 이 뜨면 "추가 정보 → 실행")
-- macOS: `*.dmg` (공증이 없어 처음 한 번 Finder 에서 **우클릭 → 열기**)
+- macOS: `*.dmg` (공증이 없어 처음 열면 막힙니다. 한 번 열어 본 뒤 **시스템 설정 › 개인정보 보호 및 보안** 아래쪽의 **그래도 열기**. macOS 14 이하는 Finder 에서 우클릭 → 열기도 됩니다)
 
 사용량을 보려면 각 서비스 CLI 에 **자기 계정으로 로그인**돼 있어야 합니다(Claude Code: `claude` → `/login`, Codex: `codex login`).
 앱 자체 로그인은 없습니다. 업데이트는 앱이 알아서 설치합니다.
