@@ -49,7 +49,7 @@ pub fn apply(enabled: bool) -> std::io::Result<()> {
 /// macOS: 로그인 자동시작 LaunchAgent plist 를 설정에 맞춘다.
 ///
 /// debug 빌드에서는 아무것도 하지 않는다. `enabled` 면 현재 exe 를 `RunAtLoad` 로 실행하는 plist 를
-/// `~/Library/LaunchAgents/co.kr.muneo.usage-tray.plist` 에 쓰되(exe 경로의 `&`, `<` 는 이스케이프), 내용이 같으면 다시 쓰지 않는다.
+/// `~/Library/LaunchAgents/co.kr.muneo.usage-tray.plist` 에 쓰되(exe 경로의 `&`, `<`, `>` 는 이스케이프), 내용이 같으면 다시 쓰지 않는다.
 /// 아니면 plist 를 지운다(실패 무시). 홈 디렉터리를 모르면 아무것도 하지 않고 Ok.
 /// 앱이 임시 위치(App Translocation·디스크 이미지)에서 실행 중이면 그 경로를 적지 않는다(기존 plist 는 그대로).
 ///
@@ -66,7 +66,8 @@ pub fn apply(enabled: bool) -> std::io::Result<()> {
     if cfg!(debug_assertions) {
         return Ok(());
     }
-    /// LaunchAgent 레이블이자 plist 파일 이름(확장자 제외).
+    /// LaunchAgent 레이블이자 plist 파일 이름(확장자 제외). 앱 번들 식별자(tauri.conf.json `identifier`)와 같아
+    /// `AssociatedBundleIdentifiers` 에도 써서 로그인 항목에 실행 파일 이름 대신 앱 이름이 보이게 한다.
     const LABEL: &str = "co.kr.muneo.usage-tray";
 
     let Some(base) = directories::BaseDirs::new() else {
@@ -82,7 +83,7 @@ pub fn apply(enabled: bool) -> std::io::Result<()> {
         if temp {
             return Err(std::io::Error::other(crate::i18n::t("app.temp_location")));
         }
-        let exe = exe.replace('&', "&amp;").replace('<', "&lt;");
+        let exe = exe.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
         let text = format!(
             r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -91,6 +92,7 @@ pub fn apply(enabled: bool) -> std::io::Result<()> {
   <key>Label</key><string>{LABEL}</string>
   <key>ProgramArguments</key><array><string>{exe}</string></array>
   <key>RunAtLoad</key><true/>
+  <key>AssociatedBundleIdentifiers</key><array><string>{LABEL}</string></array>
 </dict>
 </plist>
 "#
