@@ -151,6 +151,7 @@ pub const TABLE: &[(&str, &str, &str, &str)] = &[
     ("agy.err.not_installed", "Antigravity 가 설치되어 있지 않습니다", "Antigravity is not installed", "Antigravity がインストールされていません"),
     ("api.err.no_org", "organization.uuid 없음", "organization.uuid is missing", "organization.uuid がありません"),
     ("config.err.dpapi", "키 암호화(DPAPI)에 실패해 저장하지 않았습니다", "Key encryption (DPAPI) failed, so the key was not saved", "キーの暗号化（DPAPI）に失敗したため、保存しませんでした"),
+    ("config.err.keychain", "키체인에 키를 저장하지 못해 저장하지 않았습니다", "Could not store the key in the Keychain, so the key was not saved", "キーチェーンにキーを保存できなかったため、保存しませんでした"),
     ("config.note.template_created", "설정 템플릿 생성됨: {path}", "Settings template created: {path}", "設定テンプレートを作成しました: {path}"),
     ("config.note.template_failed", "템플릿 생성 실패({e}) — 기본값 사용", "Failed to create the template ({e}) — using defaults", "テンプレートの作成に失敗しました（{e}）— 既定値を使用します"),
     ("config.note.parse_error", "설정 파싱 오류({e}) — 기본값 사용", "Settings parse error ({e}) — using defaults", "設定の解析エラー（{e}）— 既定値を使用します"),

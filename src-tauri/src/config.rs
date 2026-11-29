@@ -245,6 +245,7 @@ pub fn admin_key(c: &Config) -> Option<String> {
 /// Admin API 키를 설정에 저장(암호화)한다. 빈 값이면 지운다.
 ///
 /// 키를 다듬어 빈 문자열이면 `admin_api_key_enc` 를 비운다. Windows 는 `crypto::encrypt`(DPAPI)로 암호화하며, 실패하면 평문으로 두지 않고 오류를 낸다.
+/// macOS 는 키체인에 넣고 표시만 남기며(실패하면 오류), 지울 때 키체인 항목도 지운다.
 /// 그 외 OS 는 암호화 수단이 없어 "plain:" 접두를 붙여 평문으로 둔다. 파일에 쓰지는 않는다(`save` 는 호출자 몫).
 ///
 /// # 인자
@@ -252,16 +253,19 @@ pub fn admin_key(c: &Config) -> Option<String> {
 /// - `key`: 저장할 키 문자열(앞뒤 공백 무시, 빈 값이면 삭제)
 ///
 /// # 반환
-/// 성공하면 `Ok(())`. Windows 에서 DPAPI 암호화 실패 시 `Err("키 암호화(DPAPI)에 실패해 저장하지 않았습니다")`.
+/// 성공하면 `Ok(())`. Windows 에서 DPAPI 암호화 실패 시 `Err("키 암호화(DPAPI)에 실패해 저장하지 않았습니다")`, macOS 에서 키체인 저장 실패 시 `config.err.keychain`.
 ///
 /// # 참조
 /// `crypto::encrypt` 호출.
 pub fn set_admin_key(c: &mut Config, key: &str) -> Result<(), String> {
     let key = key.trim();
     c.admin_api_key_enc = if key.is_empty() {
+        crate::crypto::forget();
         String::new()
     } else if cfg!(windows) {
         crate::crypto::encrypt(key).ok_or(crate::i18n::t("config.err.dpapi"))?
+    } else if cfg!(target_os = "macos") {
+        crate::crypto::encrypt(key).ok_or(crate::i18n::t("config.err.keychain"))?
     } else {
         format!("plain:{key}")
     };
@@ -386,6 +390,7 @@ fn write_template(path: &PathBuf) -> std::io::Result<()> {
 /// 설정을 파일에 저장한다. 주석은 보존되지 않는다(재포맷 기록) — 설정 모달 저장용.
 ///
 /// 상위 폴더를 만들고 `toml::to_string_pretty` 결과를 통째로 덮어쓴다.
+/// macOS 에서는 남아 있는 평문 Admin 키("plain:")를 키체인으로 옮겨 표시로 바꿔 쓴다.
 ///
 /// # 인자
 /// - `path`: 설정 파일 경로(`Loaded::path`)
@@ -400,6 +405,15 @@ pub fn save(path: &Path, cfg: &Config) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
+    // macOS: 예전 버전이 평문("plain:")으로 둔 키를 이번 저장 때 키체인으로 옮긴다. 실패하면 그대로 둔다.
+    let mut migrated = None;
+    if let (true, Some(k)) = (cfg!(target_os = "macos"), cfg.admin_api_key_enc.strip_prefix("plain:")) {
+        let mut c = cfg.clone();
+        let ok = set_admin_key(&mut c, k).is_ok();
+        log::debug!("평문 Admin 키를 키체인으로 옮김: 성공={ok}");
+        migrated = ok.then_some(c);
+    }
+    let cfg = migrated.as_ref().unwrap_or(cfg);
     let text = toml::to_string_pretty(cfg).map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
     std::fs::write(path, text)
 }
