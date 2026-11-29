@@ -40,6 +40,10 @@ windows-sys = { version = "0.59", features = [
 # 내보내기 파일 고르기 창.
 rfd = { version = "0.15", default-features = false }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# 알림 창 collectionBehavior(전체 화면 위 표시). tao 가 이미 쓰는 크레이트라 새로 받는 것 없음.
+objc2 = "0.6"
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 

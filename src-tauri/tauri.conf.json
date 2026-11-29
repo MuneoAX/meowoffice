@@ -24,7 +24,9 @@
         "skipTaskbar": true,
         "shadow": false,
         "visible": false,
-        "focus": false
+        "focus": false,
+        "visibleOnAllWorkspaces": true,
+        "acceptFirstMouse": true
       }
     ],
     "security": {

@@ -1292,9 +1292,52 @@ fn sync_notify(app: &AppHandle) {
     } else if !visible {
         log::info!("알림 창 표시 (알림 {}개, 권한 요청 {}개)", list.len(), permits.len());
         place(&nw, None);
-        let _ = nw.show();
+        show_notify(&nw);
         let _ = app.emit_to("notify", "notify_visible", true);
     }
+}
+
+/// 알림 창을 보인다 — macOS 는 키 창을 뺏지 않고 앞에만 올린다.
+///
+/// macOS 의 tao `show()` 는 `makeKeyAndOrderFront` 라 오피스 채팅에 입력하던 중 카드가 뜨면 글자가 카드로 간다.
+/// 키 창이 될 수 없게(`canBecomeKeyWindow` = NO) 한 채 올린 뒤 되돌려, 사용자가 카드를 누르면('기타' 입력칸 등) 그때 키 창이 되게 한다.
+/// Windows 는 그대로 `show()`(설정 `focus: false`).
+///
+/// # 인자
+/// - `nw`: 알림(`notify`) 창
+///
+/// # 참조
+/// `sync_notify`, `preview_alert` 에서 호출.
+fn show_notify(nw: &WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    let _ = nw.set_focusable(false);
+    let _ = nw.show();
+    #[cfg(target_os = "macos")]
+    let _ = nw.set_focusable(true);
+    log::debug!("알림 창 show: 키 창 유지(macOS {}) → 포커스 {:?}", cfg!(target_os = "macos"), nw.is_focused().ok());
+}
+
+/// macOS: 알림 창이 다른 앱의 전체 화면 공간 위에도 뜨게 한다.
+///
+/// 설정 `visibleOnAllWorkspaces` 는 tao 에서 `CanJoinAllSpaces` 만 켜고 `FullScreenAuxiliary` 는 켜지 않는다 →
+/// 여기서 더한다(Electron `setVisibleOnAllWorkspaces(.., { visibleOnFullScreen })` 와 같은 조합). 메인 스레드(setup)에서만 부른다.
+///
+/// # 인자
+/// - `nw`: 알림(`notify`) 창
+///
+/// # 참조
+/// `main` 의 setup 에서 호출.
+#[cfg(target_os = "macos")]
+fn notify_over_full_screen(nw: &WebviewWindow) {
+    use objc2::{msg_send, runtime::AnyObject};
+    /// `NSWindowCollectionBehaviorFullScreenAuxiliary`.
+    const FULL_SCREEN_AUXILIARY: usize = 1 << 8;
+    let Ok(ns) = nw.ns_window() else { return };
+    let ns = ns as *mut AnyObject;
+    // SAFETY: ns 는 살아 있는 NSWindow, setup(메인 스레드)에서만 호출. NSWindowCollectionBehavior 는 NSUInteger(usize).
+    let before: usize = unsafe { msg_send![ns, collectionBehavior] };
+    let () = unsafe { msg_send![ns, setCollectionBehavior: before | FULL_SCREEN_AUXILIARY] };
+    log::debug!("알림 창 collectionBehavior {before:#x} → {:#x} (모든 공간 + 전체 화면 위)", before | FULL_SCREEN_AUXILIARY);
 }
 
 /// 알림 창에 띄울 카드 목록을 돌려준다.
@@ -1812,7 +1855,7 @@ fn preview_alert(app: AppHandle) {
     let _ = app.emit_to("notify", "alerts", &demo);
     let _ = app.emit_to("notify", "permits", &permits);
     place(&nw, None);
-    let _ = nw.show();
+    show_notify(&nw);
     let _ = app.emit_to("notify", "notify_visible", true);
 }
 
@@ -3259,39 +3302,68 @@ fn desktop_app_installed() -> bool {
 
 /// 작업 영역(작업표시줄 제외) 우하단에 배치. 작업표시줄이 좌/상단이면 그쪽에 붙임.
 ///
-/// `at` 위치가 속한 모니터(없으면 주 모니터)의 작업 영역 우하단에서 12(논리 px)×배율 만큼 띄워 놓는다. macOS 는 메뉴 막대가 위이므로 우상단.
+/// `at` 위치가 속한 모니터(없으면 macOS 는 마우스가 있는 모니터, 그다음 주 모니터)의 작업 영역 우하단에서 12(논리 px)×배율 만큼 띄워 놓는다. macOS 는 메뉴 막대가 위이므로 우상단.
 /// `at` 이 작업 영역 왼쪽·위쪽 밖이면 그쪽 가장자리에 붙인다. 모니터·크기를 얻지 못하면 아무것도 하지 않는다.
+/// macOS 는 전역 좌표가 논리(pt)이고 tao 가 모니터·창마다 제 배율로 물리 px 을 만들어서, 배율이 다른 모니터끼리 섞이지 않게 논리로 계산해 놓는다.
 ///
 /// # 인자
 /// - `win`: 배치할 창
-/// - `at`: 기준 화면 위치(물리 px), 없으면 주 모니터
+/// - `at`: 기준 화면 위치(물리 px), 없으면 위 순서
 ///
 /// # 참조
-/// `sync_notify`, `preview_alert`, `notify_resize` 에서 호출.
+/// `cursor_monitor`. `sync_notify`, `preview_alert`, `notify_resize` 에서 호출.
 fn place(win: &WebviewWindow, at: Option<PhysicalPosition<f64>>) {
-    let mon = at.and_then(|p| win.monitor_from_point(p.x, p.y).ok().flatten()).or_else(|| win.primary_monitor().ok().flatten());
+    let mon = at.and_then(|p| win.monitor_from_point(p.x, p.y).ok().flatten());
+    #[cfg(target_os = "macos")]
+    let mon = mon.or_else(|| cursor_monitor(win));
+    let mon = mon.or_else(|| win.primary_monitor().ok().flatten());
     let Some(m) = mon else { return };
     let wa = m.work_area();
     let Ok(size) = win.outer_size() else { return };
-    let (wx, wy) = (wa.position.x, wa.position.y);
-    let (ww, wh) = (wa.size.width as i32, wa.size.height as i32);
+    // 나눌 배율: macOS 는 (모니터 배율, 창 배율)로 논리 pt 로, 그 외는 1(물리 px 그대로).
+    let (mf, sf) = if cfg!(target_os = "macos") { (m.scale_factor(), win.scale_factor().unwrap_or(1.0)) } else { (1.0, 1.0) };
+    let (wx, wy) = (wa.position.x as f64 / mf, wa.position.y as f64 / mf);
+    let (ww, wh) = (wa.size.width as f64 / mf, wa.size.height as f64 / mf);
     // 패널·알림 창 모두 창을 꽉 채우므로(투명 여백 없음) 화면 가장자리와 띄움.
-    let gap = (12.0 * m.scale_factor()) as i32;
-    let mut x = wx + ww - size.width as i32 - gap;
-    let mut y = wy + wh - size.height as i32 - gap;
+    let gap = (12.0 * m.scale_factor()) as i32 as f64 / mf;
+    let mut x = wx + ww - size.width as f64 / sf - gap;
+    let mut y = wy + wh - size.height as f64 / sf - gap;
     // macOS: 메뉴 막대가 위 → 기본 우상단.
     if cfg!(target_os = "macos") {
         y = wy + gap;
     }
     if let Some(p) = at {
-        if (p.x as i32) < wx {
+        if p.x / mf < wx {
             x = wx + gap;
         }
-        if (p.y as i32) < wy {
+        if p.y / mf < wy {
             y = wy + gap;
         }
     }
-    let _ = win.set_position(PhysicalPosition::new(x, y));
+    log::debug!("창 배치 {}: 모니터 {:?}(배율 {}) 작업 영역 {wx},{wy} {ww}x{wh} → {x},{y}", win.label(), m.name(), m.scale_factor());
+    if cfg!(target_os = "macos") {
+        let _ = win.set_position(tauri::LogicalPosition::new(x, y));
+    } else {
+        let _ = win.set_position(PhysicalPosition::new(x as i32, y as i32));
+    }
+}
+
+/// macOS: 마우스가 있는 모니터(사용자가 지금 보고 있는 화면).
+///
+/// tao(mac)의 `cursor_position` 은 '논리 pt × 주 모니터 배율'이고 `monitor_from_point` 는 논리 pt(`CGDisplayBounds`)를 받으므로 주 모니터 배율로 되돌려 찾는다.
+///
+/// # 반환
+/// 찾은 모니터. 커서·모니터를 얻지 못하면 None(호출부가 주 모니터로).
+///
+/// # 참조
+/// `place` 가 호출.
+#[cfg(target_os = "macos")]
+fn cursor_monitor(win: &WebviewWindow) -> Option<tauri::Monitor> {
+    let p = win.cursor_position().ok()?;
+    let f = win.primary_monitor().ok()??.scale_factor();
+    let m = win.monitor_from_point(p.x / f, p.y / f).ok()?;
+    log::debug!("커서 모니터: 커서 {:.0},{:.0}pt → {:?}", p.x / f, p.y / f, m.as_ref().map(|m| m.name()));
+    m
 }
 
 /// 오피스(메인 화면) 열기: 앞으로 띄우고, 알림 창 표시를 다시 판단 (오피스가 앞에 있으면 세션 알림 카드는 숨김, 권한 요청은 유지)
@@ -3564,6 +3636,10 @@ fn main() {
             // macOS: Dock 아이콘 없이 메뉴 막대에만 상주.
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            #[cfg(target_os = "macos")]
+            if let Some(nw) = app.get_webview_window("notify") {
+                notify_over_full_screen(&nw);
+            }
             let office_item = MenuItem::with_id(app, "office", i18n::t("tray.office"), true, None::<&str>)?;
             let refresh = MenuItem::with_id(app, "refresh", i18n::t("tray.refresh"), true, None::<&str>)?;
             set_panel_on_top(app.handle(), loaded.config.panel_on_top);

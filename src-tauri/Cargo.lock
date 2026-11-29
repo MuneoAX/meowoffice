@@ -2255,6 +2255,7 @@ dependencies = [
  "directories",
  "libc",
  "log",
+ "objc2",
  "rfd",
  "rusqlite",
  "serde",
