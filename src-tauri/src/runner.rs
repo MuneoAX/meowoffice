@@ -1748,7 +1748,8 @@ pub fn chat_services() -> Vec<ServiceInfo> {
         ServiceInfo {
             service: Service::Claude,
             installed: claude.is_some(),
-            logged_in: Some(config::claude_dir(&cfg).join(".credentials.json").is_file()),
+            // macOS 는 자격증명을 파일 대신 키체인에 둔다 — 항목이 있는지만 본다(비밀값은 읽지 않음)
+            logged_in: Some(config::claude_dir(&cfg).join(".credentials.json").is_file() || crate::oauth::keychain_item().is_some()),
             version: claude.as_deref().and_then(|e| cli_version("claude", e)),
         },
         ServiceInfo {
