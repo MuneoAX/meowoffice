@@ -78,7 +78,8 @@ pub async fn install(app: &AppHandle) -> Result<(), String> {
 ///
 /// # 참조
 /// `feed_notes` 가 조회.
-const FEED: &str = "https://muneo.co.kr/downloads/claude-tray/latest.json";
+/// GitHub 이 먼저 — 맥 릴리스는 GitHub 에만 있어서 자체 서버만 보면 DMG 로 설치한 맥 사용자는 노트가 비었다.
+const FEEDS: [&str; 2] = ["https://github.com/MuneoAX/meowoffice/releases/latest/download/latest.json", "https://muneo.co.kr/downloads/claude-tray/latest.json"];
 
 /// 이번 실행이 버전이 바뀐 뒤 첫 실행인지 확인하고 현재 버전을 기록한다.
 ///
@@ -185,7 +186,7 @@ fn keep_notes(a: &Available) {
 
 /// 업데이트 피드에서 지금 버전의 변경 내역을 가져온다.
 ///
-/// 15초 제한으로 `FEED` 를 내려받아 JSON 을 해석하고, 피드의 `version`(앞의 `v` 제외)이 `current` 와 같을 때만 `notes` 를 담아 돌려준다.
+/// `FEEDS` 를 차례로 15초 제한으로 내려받아 JSON 을 해석하고, 피드의 `version`(앞의 `v` 제외)이 `current` 와 같은 첫 피드의 `notes` 를 담아 돌려준다.
 ///
 /// # 인자
 /// - `current`: 지금 실행 중인 앱 버전 문자열
@@ -194,13 +195,16 @@ fn keep_notes(a: &Available) {
 /// 피드 버전이 지금 버전이면 `Some`. 네트워크·해석 실패나 버전 불일치는 None.
 ///
 /// # 참조
-/// `FEED` 조회. `installed_notes` 가 호출.
+/// `FEEDS` 조회. `installed_notes` 가 호출.
 fn feed_notes(current: &str) -> Option<Available> {
     let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(15))).build().into();
-    let body = agent.get(FEED).call().ok()?.body_mut().read_to_string().ok()?;
-    let v: serde_json::Value = serde_json::from_str(&body).ok()?;
-    (v.get("version")?.as_str()?.trim_start_matches('v') == current)
-        .then(|| Available { version: current.into(), notes: v.get("notes").and_then(|n| n.as_str()).unwrap_or("").into() })
+    FEEDS.iter().find_map(|url| {
+        let body = agent.get(*url).call().ok()?.body_mut().read_to_string().ok()?;
+        let v: serde_json::Value = serde_json::from_str(&body).ok()?;
+        let hit = v.get("version")?.as_str()?.trim_start_matches('v') == current;
+        log::debug!("변경 내역 피드 {url}: 버전 일치 {hit}");
+        hit.then(|| Available { version: current.into(), notes: v.get("notes").and_then(|n| n.as_str()).unwrap_or("").into() })
+    })
 }
 
 /// 설치 중인 버전의 변경 내역을 두는 파일 경로.
