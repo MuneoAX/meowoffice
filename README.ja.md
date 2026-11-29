@@ -67,6 +67,19 @@ Windows 10/11 · macOS (Rust + Tauri v2、素の HTML·CSS·JS、Babylon.js)
 使用量を表示するには、各サービスの CLI に **ご自身のアカウントでサインイン** している必要があります (Claude Code: `claude` → `/login`、Codex: `codex login`)。
 このアプリ自体にログイン機能はありません。アップデートはアプリから自動でインストールされます。
 
+### macOS でのアンインストール
+
+1. まずアプリの **設定 › AI サービス** の Claude・ChatGPT・Antigravity でオンにした連携スイッチをすべてオフにします。連携は `~/.claude/settings.json`、`~/.codex/hooks.json`、`~/.gemini/config/hooks.json` にこのアプリのフックを書き込み、オフにするとこのアプリの項目だけを削除します。アプリだけを削除するとフックが残り、各 CLI が存在しないアプリを呼び出し続けます。
+2. メニューバーのアイコン › **終了** でアプリを終了してから、アプリ・自動起動の項目・データフォルダー (設定・ログ) を削除します。
+
+```sh
+rm -rf /Applications/Meowffice.app \
+  ~/Library/LaunchAgents/co.kr.muneo.usage-tray.plist \
+  ~/Library/"Application Support"/co.kr.muneo.muneo-claude-usage-tray \
+  ~/Library/Caches/co.kr.muneo.usage-tray \
+  ~/Library/WebKit/co.kr.muneo.usage-tray
+```
+
 ## プライバシー
 
 - 使用量は、この PC でサインイン済みの CLI から読み取り、そのサービスにだけリクエストします。サインイン情報がほかの場所へ送られることはありません。

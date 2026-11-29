@@ -67,6 +67,19 @@ Download from the [latest release](https://github.com/MuneoAX/meowoffice/release
 To see usage, each service's CLI must be **signed in with your own account** (Claude Code: `claude` → `/login`, Codex: `codex login`).
 The app has no login of its own. Updates install automatically from the app.
 
+### Uninstall on macOS
+
+1. First turn off every integration switch you turned on under the app's **Settings › AI services** (Claude, ChatGPT, Antigravity). They write this app's hooks into `~/.claude/settings.json`, `~/.codex/hooks.json` and `~/.gemini/config/hooks.json`, and turning them off removes only this app's entries. If you just delete the app, the hooks stay and those CLIs keep calling an app that is gone.
+2. Quit from the menu bar icon › **Quit**, then delete the app, the login item and the data folders (settings and logs).
+
+```sh
+rm -rf /Applications/Meowffice.app \
+  ~/Library/LaunchAgents/co.kr.muneo.usage-tray.plist \
+  ~/Library/"Application Support"/co.kr.muneo.muneo-claude-usage-tray \
+  ~/Library/Caches/co.kr.muneo.usage-tray \
+  ~/Library/WebKit/co.kr.muneo.usage-tray
+```
+
 ## Privacy
 
 - Usage is read from the CLIs signed in on this PC and requested only from that service. Your sign-in data is never sent anywhere else.

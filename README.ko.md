@@ -67,6 +67,19 @@ Windows 10/11 · macOS (Rust + Tauri v2, 바닐라 HTML·CSS·JS, Babylon.js)
 사용량을 보려면 각 서비스 CLI 에 **자기 계정으로 로그인**돼 있어야 합니다(Claude Code: `claude` → `/login`, Codex: `codex login`).
 앱 자체 로그인은 없습니다. 업데이트는 앱이 알아서 설치합니다.
 
+### macOS 에서 지우기
+
+1. 먼저 앱 **설정 › AI 서비스** 의 Claude · ChatGPT · Antigravity 에서 켜 둔 연동 스위치를 모두 끕니다. 연동은 `~/.claude/settings.json`, `~/.codex/hooks.json`, `~/.gemini/config/hooks.json` 에 이 앱의 훅을 적어 두며, 끄면 이 앱의 항목만 지웁니다. 앱만 지우면 훅이 남아 해당 CLI 가 없는 앱을 부릅니다.
+2. 메뉴 막대 아이콘 › **종료** 로 앱을 끈 뒤, 앱과 자동 시작 항목, 데이터 폴더(설정·로그)를 지웁니다.
+
+```sh
+rm -rf /Applications/Meowffice.app \
+  ~/Library/LaunchAgents/co.kr.muneo.usage-tray.plist \
+  ~/Library/"Application Support"/co.kr.muneo.muneo-claude-usage-tray \
+  ~/Library/Caches/co.kr.muneo.usage-tray \
+  ~/Library/WebKit/co.kr.muneo.usage-tray
+```
+
 ## 개인정보
 
 - 사용량은 이 PC 에 로그인된 각 CLI 의 정보를 읽어서 그 서비스에서만 조회합니다. 로그인 정보를 다른 곳으로 보내지 않습니다.
