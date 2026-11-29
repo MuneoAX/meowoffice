@@ -1,6 +1,6 @@
 //! Windows Job Object — 채팅 실행기가 띄운 자식 프로세스(claude·codex app-server)와 그 후손을 한 묶음으로 관리.
 //! `KILL_ON_JOB_CLOSE` 라서 앱이 비정상 종료해도(핸들이 닫히면) 자식이 남지 않고, `terminate` 로 프로세스 트리를 한 번에 끝낸다.
-//! Windows 가 아니면 아무것도 하지 않는다(종료는 호출한 쪽이 `Child::kill` 로 대신).
+//! Windows 가 아니면 아무것도 하지 않는다(Unix 는 자식을 프로세스 그룹으로 띄우고 `runner::kill_pid` 가 그룹째 끝냄).
 
 /// 프로세스 묶음 핸들. 닫히면(Drop) 묶음 안의 프로세스가 모두 종료된다.
 pub struct Job {
