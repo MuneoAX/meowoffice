@@ -5,8 +5,10 @@
 //! 값 없음(오류·미로그인) → 회색 트랙만.
 //! 읽지 않은 알림·권한 요청 있음 → 우상단 보라 배지(흰 테두리)에 건수(10 이상은 "9+").
 
-/// 아이콘 한 변의 화소 수(32x32).
-const SIZE: u32 = 32;
+/// 아이콘 한 변의 화소 수. Windows 32x32, macOS 36x36(메뉴 막대 18pt@2x 와 같아 늘리거나 줄이지 않고 그대로 찍혀 도트가 또렷).
+///
+/// 그림 치수는 32 기준으로 적고 `render` 가 `SIZE / 32` 배로 늘린다(발자국 도트는 정수 2 화소 그대로).
+const SIZE: u32 = if cfg!(target_os = "macos") { 36 } else { 32 };
 /// 화소당 한 변의 슈퍼샘플 수(4x4 = 16 샘플).
 const SS: u32 = 4;
 /// 발자국 도트 한 칸의 화소 크기.
@@ -169,7 +171,7 @@ const PAW: [&str; 10] = [
 
 /// 화소가 발자국 위면 그 자리 색을 돌려준다(칸 단위로 통째로 칠해 또렷한 도트, 문어AI 기본 그라데이션).
 ///
-/// 발자국을 32x32 중앙에 놓고 화소를 칸 좌표로 바꾼다. 범위 밖이거나 '#' 이 아니면 None, 맞으면
+/// 발자국을 SIZE×SIZE 중앙에 놓고 화소를 칸 좌표로 바꾼다. 범위 밖이거나 '#' 이 아니면 None, 맞으면
 /// 칸의 가로·세로 위치 평균으로 `CAT_FROM`→`CAT_TO` 를 섞은 색을 돌려준다(왼쪽 위 → 오른쪽 아래).
 ///
 /// # 인자
@@ -196,7 +198,7 @@ fn paw_at(px: u32, py: u32) -> Option<Rgba> {
     Some([mix(0), mix(1), mix(2), 255])
 }
 
-/// 트레이 아이콘 32x32 RGBA 버퍼를 만든다.
+/// 트레이 아이콘 SIZE×SIZE RGBA 버퍼를 만든다.
 ///
 /// 화소마다 4x4 슈퍼샘플로 샘플 좌표를 돌며 우선순위대로 색을 고른다: 알림 배지(우상단) → 배지 테두리
 /// → 바깥 링(세션) → 안쪽 링(주간) → 가운데 발자국. 링은 사용률만큼 12시부터 시계방향으로 `level_color` 색, 나머지는 트랙 색
@@ -214,10 +216,12 @@ fn paw_at(px: u32, py: u32) -> Option<Rgba> {
 /// `badge_text`, `on_text`, `in_arc`, `level_color`, `paw_at` 호출. `image` 가 호출.
 pub fn render(session: Option<f64>, weekly: Option<f64>, badge: u32) -> Vec<u8> {
     let c = SIZE as f64 / 2.0;
-    let (r_out, r_mid, r_wk, r_in) = (15.5, 13.4, 12.9, 11.4);
-    let (bx, by, r_badge, r_rim) = (7.5, -7.5, 8.5, 10.0);
+    let k = SIZE as f64 / 32.0; // 32 기준 치수 → SIZE
+    let (r_out, r_mid, r_wk, r_in) = (15.5 * k, 13.4 * k, 12.9 * k, 11.4 * k);
+    let (bx, by, r_badge, r_rim) = (7.5 * k, -7.5 * k, 8.5 * k, 10.0 * k);
     let alert = badge > 0;
     let (glyphs, scale) = badge_text(badge);
+    let scale = scale * k;
     let mut buf = vec![0u8; (SIZE * SIZE * 4) as usize];
 
     for py in 0..SIZE {
@@ -281,7 +285,7 @@ pub fn render(session: Option<f64>, weekly: Option<f64>, badge: u32) -> Vec<u8> 
 /// - `session`, `weekly`, `badge`: `render` 와 같음
 ///
 /// # 반환
-/// 32x32 `tauri::image::Image`(버퍼 소유).
+/// SIZE×SIZE `tauri::image::Image`(버퍼 소유).
 ///
 /// # 참조
 /// `render` 호출. 트레이 아이콘 설정에서 호출한다.
