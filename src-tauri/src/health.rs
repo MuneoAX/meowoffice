@@ -653,7 +653,7 @@ mod tests {
         let mut h = Health::default();
         let net: Result<(), ApiError> = Err(ApiError::Network("timeout".into()));
         assert!(!h.note_api(&net));
-        assert!(!h.note_api(&Err::<(), _>(ApiError::Http(429))));
+        assert!(!h.note_api(&Err::<(), _>(ApiError::RateLimited(Some(60)))));
         assert!(!h.note_api(&net));
         assert!(h.note_api(&Err::<(), _>(ApiError::Http(503))));
         assert!(h.current().is_some());

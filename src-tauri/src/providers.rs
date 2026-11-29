@@ -11,12 +11,12 @@
 //!
 //! 규칙: 비밀값(토큰·키)은 이 구조체·로그·오류 문구에 절대 넣지 않는다. 모르는 값은 빈 문자열/None (정상인 척 꾸미지 않음).
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// 연결 상태(명시적). installed·logged_in·auth_expired·error 조합을 한 값으로.
 ///
 /// 직렬화는 snake_case ("not_installed" 등). 화면(설정·사용량 상세·사무실)이 이 값만 읽는다.
-#[derive(Serialize, Clone, Copy, Default, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Default, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ConnState {
     /// 이 PC 에 도구 없음

@@ -38,6 +38,8 @@ pub enum ApiError {
     Auth,
     /// 그 밖의 HTTP 상태 코드 오류 (값은 상태 코드)
     Http(u16),
+    /// HTTP 429 — 호출 과다 (값은 Retry-After 초, 없으면 None)
+    RateLimited(Option<u64>),
     /// 전송·본문 읽기 실패 (값은 오류 설명)
     Network(String),
     /// 자격증명 파일·응답 해석 실패 (값은 설명)
@@ -54,7 +56,7 @@ impl ApiError {
             ApiError::NoCredentials => "no_credentials",
             ApiError::Expired => "expired",
             ApiError::Auth => "auth",
-            ApiError::Http(_) => "http",
+            ApiError::Http(_) | ApiError::RateLimited(_) => "http",
             ApiError::Network(_) => "network",
             ApiError::Parse(_) => "parse",
         }
@@ -77,6 +79,7 @@ impl std::fmt::Display for ApiError {
             ApiError::Expired => write!(f, "{}", i18n::t("api.err.expired")),
             ApiError::Auth => write!(f, "{}", i18n::t("api.err.auth")),
             ApiError::Http(c) => write!(f, "{}", i18n::tf("api.err.http", &[("code", &c.to_string())])),
+            ApiError::RateLimited(_) => write!(f, "{}", i18n::tf("api.err.http", &[("code", "429")])),
             ApiError::Network(e) => write!(f, "{}", i18n::tf("api.err.network", &[("e", e)])),
             ApiError::Parse(e) => write!(f, "{}", i18n::tf("api.err.parse", &[("e", e)])),
         }
@@ -222,13 +225,14 @@ pub fn mdat_ms(attrs: &str) -> Option<u64> {
 /// # 참조
 /// `get_json` 에서 호출.
 fn http_agent() -> ureq::Agent {
-    ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).build().into()
+    // 오류 상태도 응답으로 받아 429 의 Retry-After 헤더를 읽는다(`get_json` 이 상태 코드를 직접 판정).
+    ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).http_status_as_error(false).build().into()
 }
 
 /// 인증 헤더를 붙여 GET 하고 JSON 으로 해석한다.
 ///
 /// `authorization: Bearer`, `anthropic-beta`, `anthropic-version`, `user-agent` 헤더를 붙이고 `org` 가 있으면 `x-organization-uuid` 도 붙인다.
-/// 401·403 은 `Auth`, 그 외 상태는 `Http`, 전송 오류는 `Network`, 본문이 JSON 이 아니면 `Parse`.
+/// 401·403 은 `Auth`, 429 는 `RateLimited`(Retry-After 초), 그 외 400 이상은 `Http`, 전송 오류는 `Network`, 본문이 JSON 이 아니면 `Parse`.
 ///
 /// # 인자
 /// - `cred`: 로그인 정보 (토큰은 헤더에만 쓰고 로그에 남기지 않음)
@@ -251,12 +255,19 @@ fn get_json(cred: &Cred, path: &str, beta: &str, org: Option<&str>) -> Result<Va
     if let Some(org) = org {
         req = req.header("x-organization-uuid", org);
     }
-    let mut resp = match req.call() {
-        Ok(r) => r,
-        Err(ureq::Error::StatusCode(401)) | Err(ureq::Error::StatusCode(403)) => return Err(ApiError::Auth),
-        Err(ureq::Error::StatusCode(c)) => return Err(ApiError::Http(c)),
-        Err(e) => return Err(ApiError::Network(e.to_string())),
-    };
+    let mut resp = req.call().map_err(|e| ApiError::Network(e.to_string()))?;
+    match resp.status().as_u16() {
+        401 | 403 => return Err(ApiError::Auth),
+        // shortcut: Retry-After 는 초 형식만 읽음(HTTP-date 는 None), 날짜 형식을 보게 되면 그때 추가.
+        429 => {
+            let secs = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|s| s.trim().parse::<u64>().ok());
+            // 경로에 조직 uuid 가 들어갈 수 있어 앞부분만 남김.
+            log::debug!("{} 429 (Retry-After {secs:?}초)", path.split("/organizations/").next().unwrap_or(""));
+            return Err(ApiError::RateLimited(secs));
+        }
+        c if c >= 400 => return Err(ApiError::Http(c)),
+        _ => {}
+    }
     let body = resp.body_mut().read_to_string().map_err(|e| ApiError::Network(e.to_string()))?;
     serde_json::from_str(&body).map_err(|e| ApiError::Parse(e.to_string()))
 }
@@ -266,7 +277,7 @@ fn get_json(cred: &Cred, path: &str, beta: &str, org: Option<&str>) -> Result<Va
 /// 한도 1건 (5시간 세션 / 주간 전체 / 주간 모델별 등).
 ///
 /// `percent` 는 0~100. `parse_limits` 가 만들어 `Plan.limits` 에 담긴다(Serialize).
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Deserialize, Clone)]
 pub struct Limit {
     /// 종류 ("session" | "weekly_all" | "weekly_scoped" 등 서버 값)
     pub kind: String,
@@ -287,7 +298,7 @@ pub struct Limit {
 /// 주간 사용 비중 한 줄 (Claude Code / Chats / Cowork 등).
 ///
 /// `parse_breakdown` 이 만들어 `Plan.breakdown` 에 담긴다.
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Deserialize, Clone)]
 pub struct Share {
     /// 서피스 이름 (없으면 "-")
     pub name: String,
@@ -298,7 +309,7 @@ pub struct Share {
 /// 추가 사용량(usage credits). 활성 계정만.
 ///
 /// `parse_extra` 가 만들어 `Plan.extra` 에 담긴다.
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Deserialize, Clone)]
 pub struct Extra {
     /// 사용한 금액 (통화 단위의 실수)
     pub used: f64,
@@ -311,7 +322,7 @@ pub struct Extra {
 /// 사용 크레딧(claude.ai 에서 충전하는 선불 크레딧) 잔액.
 ///
 /// GET /api/oauth/organizations/{org}/prepaid/credits 응답에서 `parse_credits` 가 만든다.
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Credits {
     /// 잔액 (통화 단위의 실수)
     pub balance: f64,
@@ -324,7 +335,7 @@ pub struct Credits {
 }
 
 /// 프로모션 크레딧 묶음 하나 (이름·남은 금액·만료일). `Credits.promos` 의 원소.
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct CreditTranche {
     /// 묶음 이름 (공백 제거)
     pub name: String,
@@ -337,7 +348,7 @@ pub struct CreditTranche {
 /// 프로모션 사용량 (사용량 응답 promo_credits[]) — 클라우드 세션 크레딧 같은 기간 한정 혜택.
 ///
 /// `parse_promos` 가 만들어 `Plan.promos` 에 담긴다.
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Promo {
     /// 프로모션 이름
     pub label: String,
@@ -356,7 +367,7 @@ pub struct Promo {
 /// 계정 플랜 현황 (요금제·한도·비중·추가 사용량·크레딧·프로모션·계정).
 ///
 /// `fetch_plan` 이 만들어 화면으로 전달한다(Serialize).
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Deserialize, Clone)]
 pub struct Plan {
     /// 요금제 이름
     pub plan: String,
@@ -377,7 +388,7 @@ pub struct Plan {
 }
 
 /// 계정 표시 정보 (이름·이메일·조직 이름). `profile` 응답에서 채운다.
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Deserialize, Clone)]
 pub struct Account {
     /// 표시 이름 (display_name → full_name 순, 없으면 빈 값)
     pub name: String,

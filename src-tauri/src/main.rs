@@ -86,6 +86,8 @@ const PLAN_MIN_GAP: Duration = Duration::from_secs(20);
 struct AppState {
     /// 가장 최근 플랜 조회 시각과 결과. `refresh_plan` 이 채우고 `PLAN_MIN_GAP` 캐시·`reset_passed`·`redraw_tray` 가 읽는다.
     plan: Mutex<Option<(Instant, PlanSnap)>>,
+    /// 이 시각 전에는 플랜을 서버에 묻지 않고 보관값을 씀. bool = 수동 새로고침도 막는지(429 Retry-After) — false 면 시작 직후 보류(수동은 통과).
+    plan_hold: Mutex<Option<(Instant, bool)>>,
     /// 세션·상태·업데이트 알림 카드 목록과 닫음·읽음 기록(`alerts::Alerts`).
     alerts: Mutex<alerts::Alerts>,
     /// 응답 대기 중인 권한 요청 목록(`permit::Permits`).
@@ -460,7 +462,7 @@ fn agent_of(v: &serde_json::Value) -> (Option<String>, String) {
 /// 프론트로 넘기는 플랜 스냅샷. 오류도 값으로 전달(트레이 툴팁 공용).
 ///
 /// `get_plan` 의 반환값이자 `plan` 이벤트 페이로드이다. JSON 모양: `{ plan, error, error_kind, state, fetched_at }`.
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Deserialize, Clone)]
 struct PlanSnap {
     /// 조회에 성공했을 때의 플랜 한도 정보. 실패하면 None.
     plan: Option<oauth::Plan>,
@@ -478,13 +480,14 @@ struct PlanSnap {
 
 /// 플랜 한도를 조회해 보관하고 트레이·패널에 반영한다.
 ///
-/// `force=false` 이고 직전 조회가 `PLAN_MIN_GAP` 안이면 보관값을 그대로 돌려준다. 그 외에는 `oauth::fetch_plan` 을 호출(네트워크, 호출 스레드를 막음)하고
-/// 결과를 로그에 남기며 연결 상태(`health`)에 반영한다. 429 응답이고 직전에 성공한 값이 있으면 직전 값을 유지한다.
+/// `force=false` 이고 직전 조회가 `PLAN_MIN_GAP` 안이면, 또는 `plan_hold` 보류 중이면(시작 직후 보류는 `force` 가 통과, 429 보류는 못 통과) 보관값을 그대로 돌려준다.
+/// 그 외에는 `oauth::fetch_plan` 을 호출(네트워크, 호출 스레드를 막음)하고 결과를 로그에 남기며 연결 상태(`health`)에 반영한다.
+/// 429 응답이면 Retry-After 동안 보류하고, 직전에 성공한 값이 있으면 직전 값을 유지한다. 성공하면 `save_plan_cache` 로 디스크에도 남긴다.
 /// 성공·실패 모두 새 스냅샷을 보관하고 트레이를 갱신하며 `plan` 이벤트를 모든 창에 보낸다. `plan` 잠금은 짧게만 잡는다.
 ///
 /// # 인자
 /// - `app`: 앱 핸들
-/// - `force`: true 면 캐시 간격을 무시하고 새로 조회
+/// - `force`: true 면 캐시 간격·시작 직후 보류를 무시하고 새로 조회 (사용자가 누른 새로고침)
 ///
 /// # 반환
 /// 이번 조회(또는 캐시·직전) `PlanSnap`.
@@ -494,11 +497,13 @@ struct PlanSnap {
 /// 이벤트 `plan`.
 fn refresh_plan(app: &AppHandle, force: bool) -> PlanSnap {
     let state = app.state::<AppState>();
-    if !force {
-        if let Some((at, snap)) = state.plan.lock().unwrap().as_ref() {
-            if at.elapsed() < PLAN_MIN_GAP {
-                return snap.clone();
+    let held = state.plan_hold.lock().unwrap().filter(|(until, hard)| Instant::now() < *until && (*hard || !force));
+    if let Some((at, snap)) = state.plan.lock().unwrap().as_ref() {
+        if held.is_some() || !force && at.elapsed() < PLAN_MIN_GAP {
+            if let Some((until, hard)) = held {
+                log::debug!("플랜 조회 보류 중 → 보관값 사용 (force {force}, 429 {hard}, {}초 남음)", until.saturating_duration_since(Instant::now()).as_secs());
             }
+            return snap.clone();
         }
     }
     let cfg = config::load().config;
@@ -513,8 +518,11 @@ fn refresh_plan(app: &AppHandle, force: bool) -> PlanSnap {
     if state.health.lock().unwrap().note_api(&res) {
         apply_health(app);
     }
-    // 429(요청 과다)는 사용량 API 의 일시적 호출 제한 — 화면·트레이는 직전 값을 그대로 둠.
-    if matches!(res, Err(oauth::ApiError::Http(429))) {
+    // 429(요청 과다)는 사용량 API 의 일시적 호출 제한 — Retry-After 동안(없으면 PLAN_MIN_GAP) 다시 묻지 않고, 화면·트레이는 직전 값을 그대로 둠.
+    if let Err(oauth::ApiError::RateLimited(secs)) = &res {
+        let wait = secs.map_or(PLAN_MIN_GAP, |s| Duration::from_secs(s.min(3600)));
+        log::debug!("플랜 한도 429 → {}초 보류", wait.as_secs());
+        *state.plan_hold.lock().unwrap() = Some((Instant::now() + wait, true));
         if let Some(prev) = state.plan.lock().unwrap().as_ref().map(|(_, s)| s.clone()).filter(|s| s.plan.is_some()) {
             return prev;
         }
@@ -527,9 +535,62 @@ fn refresh_plan(app: &AppHandle, force: bool) -> PlanSnap {
         fetched_at: Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
     };
     *state.plan.lock().unwrap() = Some((Instant::now(), snap.clone()));
+    if snap.plan.is_some() {
+        save_plan_cache(&snap);
+    }
     update_tray(app, &snap);
     let _ = app.emit("plan", &snap);
     snap
+}
+
+/// 마지막으로 성공한 플랜 스냅샷 파일 경로 — 앱을 자주 다시 띄워도 사용량 API 를 매번 부르지 않으려고(429 방지) 남긴다.
+///
+/// # 반환
+/// `applog::dir` 의 상위 폴더 아래 `plan-cache.json`(debug 빌드는 `plan-cache.dev.json`).
+fn plan_cache_path() -> std::path::PathBuf {
+    applog::dir().with_file_name(if cfg!(debug_assertions) { "plan-cache.dev.json" } else { "plan-cache.json" })
+}
+
+/// 성공한 플랜 스냅샷을 파일에 쓴다(임시 파일 → 이름 바꾸기). 실패는 debug 로그만 — 다음 실행이 한 번 더 조회할 뿐.
+///
+/// # 참조
+/// `refresh_plan` 이 성공할 때 호출. 읽는 곳: `seed_plan_cache`.
+fn save_plan_cache(snap: &PlanSnap) {
+    let path = plan_cache_path();
+    let tmp = path.with_extension("json.tmp");
+    let res = serde_json::to_string(snap)
+        .map_err(std::io::Error::other)
+        .and_then(|text| std::fs::write(&tmp, text))
+        .and_then(|_| std::fs::rename(&tmp, &path));
+    if let Err(e) = res {
+        log::debug!("플랜 보관 파일 저장 실패: {e}");
+    }
+}
+
+/// 시작할 때 직전 실행이 `gap` 안에 받아 둔 플랜이 있으면 그것을 보관값으로 올리고, `gap` 이 찰 때까지 자동 조회를 보류한다.
+///
+/// 수동 새로고침(`refresh_plan(force=true)`)은 이 보류를 통과한다. 파일이 없거나 해석이 안 되거나 오래됐으면(또는 시계가 거꾸로면) 아무것도 하지 않는다.
+///
+/// # 인자
+/// - `app`: 앱 핸들
+/// - `gap`: 시작 조회 최소 간격 (주기 갱신 간격)
+///
+/// # 참조
+/// `plan_cache_path`, `update_tray`. `main` 의 주기 갱신 스레드 시작 전에 호출.
+fn seed_plan_cache(app: &AppHandle, gap: Duration) {
+    let Some(snap) = std::fs::read_to_string(plan_cache_path()).ok().and_then(|t| serde_json::from_str::<PlanSnap>(&t).ok()) else {
+        return;
+    };
+    let age = DateTime::parse_from_rfc3339(&snap.fetched_at).ok().and_then(|t| (Utc::now() - t.with_timezone(&Utc)).to_std().ok());
+    log::debug!("플랜 보관 파일: {:?}초 전 조회, 최소 간격 {}초", age.map(|a| a.as_secs()), gap.as_secs());
+    let Some(age) = age.filter(|a| *a < gap) else {
+        return;
+    };
+    let now = Instant::now();
+    let state = app.state::<AppState>();
+    *state.plan.lock().unwrap() = Some((now.checked_sub(age).unwrap_or(now), snap.clone()));
+    *state.plan_hold.lock().unwrap() = Some((now + (gap - age), false));
+    update_tray(app, &snap);
 }
 
 /// 초기화 시각(로컬 시간대), 남은 시간은 `with_left`일 때만. " · 20:50 초기화 (1시간 29분 후)" / " · 10/29 17:00 초기화"
@@ -3616,6 +3677,7 @@ fn main() {
         }))
         .manage(AppState {
             plan: Mutex::new(None),
+            plan_hold: Mutex::new(None),
             alerts: Mutex::new({
                 let mut a = alerts::Alerts::default();
                 a.set_muted(alerts::muted_kinds(&loaded.config));
@@ -3709,9 +3771,11 @@ fn main() {
             }
 
             // 주기 갱신 스레드: 플랜 한도 → 트레이 아이콘·툴팁(+열린 패널에 이벤트).
+            // 직전 실행이 주기 안에 받아 둔 값이 있으면 그것부터 보여 주고 첫 조회를 미룸(잦은 재실행 → 429 방지). 그래서 자동 조회는 force=false.
+            seed_plan_cache(app.handle(), Duration::from_secs(loaded.config.refresh_interval_minutes.max(1) * 60));
             let handle = app.handle().clone();
             std::thread::spawn(move || loop {
-                refresh_plan(&handle, true);
+                refresh_plan(&handle, false);
                 let min = config::load().config.refresh_interval_minutes.max(1);
                 std::thread::sleep(Duration::from_secs(min * 60));
             });
@@ -3984,5 +4048,38 @@ mod agy_default_tests {
         let again: config::Config = toml::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
         assert!(again.agy_hook && again.agy_hook_defaulted);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// plan-cache.json: 저장한 스냅샷을 다시 읽으면 화면에 보내는 JSON 이 그대로여야 한다.
+    #[test]
+    fn plan_snap_cache_roundtrip() {
+        let snap = PlanSnap {
+            plan: Some(oauth::Plan {
+                plan: "max".into(),
+                tier: "t".into(),
+                limits: vec![oauth::Limit {
+                    kind: "session".into(),
+                    label: "5h".into(),
+                    percent: 42.0,
+                    severity: "normal".into(),
+                    resets_at: Some("2026-11-30T10:00:00Z".into()),
+                    share_of_weekly: None,
+                    allowance_of_weekly: None,
+                }],
+                breakdown: vec![],
+                extra: None,
+                credits: Some(oauth::Credits { balance: 1.5, currency: "USD".into(), promos: vec![], auto_reload: false }),
+                promos: vec![],
+                account: Some(oauth::Account { name: "n".into(), email: "e".into(), org_name: "o".into() }),
+            }),
+            error: None,
+            error_kind: None,
+            state: Some(providers::ConnState::Connected),
+            fetched_at: "2026-11-30T09:00:00Z".into(),
+        };
+        let text = serde_json::to_string(&snap).unwrap();
+        let back: PlanSnap = serde_json::from_str(&text).unwrap();
+        assert_eq!(serde_json::to_string(&back).unwrap(), text);
+        assert_eq!(back.plan.unwrap().gauges(), (Some(42.0), None));
     }
 }
