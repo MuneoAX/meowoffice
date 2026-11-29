@@ -175,22 +175,60 @@ pub fn collect(version: &str) -> std::io::Result<String> {
     Ok(out)
 }
 
-/// 어제+오늘 로그를 한 파일로 합쳐 바탕화면(없으면 로그 폴더)에 저장한다.
+/// 어제+오늘 로그를 한 파일로 합쳐 바탕화면에 저장한다.
 ///
-/// 내용은 `collect` 와 같다. 바탕화면 경로를 구하지 못하면 로그 폴더에 저장한다. 파일 이름은 `muneo-claude-tray-log-YYYYMMDD-HHMM.txt`.
+/// 내용은 `collect` 와 같다. 바탕화면 경로가 없거나 쓰기에 실패하면(macOS 접근 거부 등) 다운로드, 그다음 로그 폴더에 저장한다. 파일 이름은 `muneo-claude-tray-log-YYYYMMDD-HHMM.txt`.
 ///
 /// # 인자
 /// - `version`: 머리글에 적을 앱 버전 문자열
 ///
 /// # 반환
-/// 저장한 파일 경로. 폴더 읽기·파일 읽기·쓰기 실패 시 `Err`.
+/// 실제로 저장한 파일 경로. 폴더 읽기·파일 읽기 실패나 모든 폴더에 쓰기 실패 시 `Err`(마지막 오류).
 ///
 /// # 참조
 /// `collect`, `dir` 호출. 내보내기 파일 쓰기.
 pub fn export(version: &str) -> std::io::Result<PathBuf> {
     let out = collect(version)?;
-    let dest_dir = directories::UserDirs::new().and_then(|u| u.desktop_dir().map(Path::to_path_buf)).unwrap_or_else(dir);
-    let dest = dest_dir.join(format!("muneo-claude-tray-log-{}.txt", Local::now().format("%Y%m%d-%H%M")));
-    std::fs::write(&dest, out)?;
-    Ok(dest)
+    let name = format!("muneo-claude-tray-log-{}.txt", Local::now().format("%Y%m%d-%H%M"));
+    let user = directories::UserDirs::new();
+    // macOS 는 바탕화면 접근을 거부(TCC)하면 쓰기가 실패하므로 다운로드 → 로그 폴더 순으로 넘어간다.
+    let dirs = [user.as_ref().and_then(|u| u.desktop_dir()), user.as_ref().and_then(|u| u.download_dir())];
+    write_first(dirs.into_iter().flatten().map(Path::to_path_buf).chain([dir()]), &name, &out)
+}
+
+/// `dirs` 를 차례로 `name` 파일 쓰기를 시도해 처음 성공한 경로를 돌려준다.
+///
+/// # 반환
+/// 쓴 경로. 모두 실패하면 마지막 오류.
+fn write_first(dirs: impl IntoIterator<Item = PathBuf>, name: &str, out: &str) -> std::io::Result<PathBuf> {
+    let mut last = None;
+    for d in dirs {
+        let dest = d.join(name);
+        match std::fs::write(&dest, out) {
+            Ok(()) => return Ok(dest),
+            Err(e) => {
+                log::debug!("로그 내보내기 실패, 다음 폴더로: {}", e.kind());
+                last = Some(e);
+            }
+        }
+    }
+    Err(last.unwrap_or_else(|| std::io::Error::other("no destination")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 첫 폴더에 쓸 수 없으면 다음 폴더에 쓰고 그 경로를 돌려준다.
+    #[test]
+    fn export_falls_back_to_next_dir() {
+        let ok = std::env::temp_dir().join(format!("meow-applog-test-{}", std::process::id()));
+        std::fs::create_dir_all(&ok).unwrap();
+        let missing = ok.join("no-such-dir");
+        let got = write_first([missing.clone(), ok.clone()], "x.txt", "hi").unwrap();
+        assert_eq!(got, ok.join("x.txt"));
+        assert_eq!(std::fs::read_to_string(&got).unwrap(), "hi");
+        assert!(write_first([missing], "x.txt", "hi").is_err());
+        let _ = std::fs::remove_dir_all(&ok);
+    }
 }

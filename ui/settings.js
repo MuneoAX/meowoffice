@@ -1123,7 +1123,7 @@ const MeowSettings = (() => {
     $("btn-log-dir").addEventListener("click", () => invoke && invoke("open_log_dir").catch((e) => toast(String(e))));
     /**
      * [내보내기]: 로그를 바탕화면으로 내보낸다(문제 제보 시 이 파일을 전달).
-     * 저장된 경로의 파일 이름을 토스트로 알린다.
+     * 저장된 경로의 파일 이름을 토스트로 알린다. 바탕화면이 막혀 다른 폴더(다운로드·로그 폴더)에 저장됐으면 폴더 이름도 붙인다.
      * @returns {Promise<void>}
      * @see Tauri 명령 export_log
      */
@@ -1131,7 +1131,8 @@ const MeowSettings = (() => {
       if (!invoke) return;
       try {
         const path = await invoke("export_log");
-        toast(t("settings.log.saved", { file: path.split(/[\\/]/).pop() }));
+        const parts = path.split(/[\\/]/);
+        toast(t("settings.log.saved", { file: parts.at(-2) === "Desktop" ? parts.at(-1) : parts.slice(-2).join("/") }));
       } catch (e) {
         toast(t("settings.log.export.fail", { err: String(e) }));
       }
