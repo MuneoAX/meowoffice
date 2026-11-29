@@ -302,7 +302,7 @@ fn save(path: &Path, v: &Value) -> Result<(), String> {
 /// 명령이 이 앱의 것인지 판정한다.
 ///
 /// 명령에서 `--hook <서비스>` 표식 앞부분을 잘라 실행 파일 이름(따옴표·경로 제거, 소문자)을 구하고, 그 이름이 "muneo" 로 시작하고 ".exe" 로 끝나는지 본다
-/// (8.3 짧은 이름 MUNEO-~1.EXE 포함).
+/// (8.3 짧은 이름 MUNEO-~1.EXE 포함). macOS 실행 파일은 확장자가 없으므로 이름이 이 앱 실행 파일 이름(`muneo-claude-usage-tray`)과 같아도 우리 것으로 본다.
 ///
 /// # 인자
 /// - `c`: 훅 명령 문자열
@@ -316,7 +316,8 @@ fn save(path: &Path, v: &Value) -> Result<(), String> {
 fn is_ours_command(c: &str, p: Provider) -> bool {
     let Some((head, _)) = c.split_once(&p.marker()) else { return false };
     let name = head.trim().trim_matches('"').rsplit(['\\', '/']).next().unwrap_or("").to_ascii_lowercase();
-    name.starts_with("muneo") && name.ends_with(".exe")
+    // macOS 는 실행 파일에 .exe 가 없음 — 정확히 이 앱 이름일 때만 허용해 Windows 판정은 그대로 둠.
+    name.starts_with("muneo") && (name.ends_with(".exe") || name == env!("CARGO_PKG_NAME"))
 }
 
 /// 훅 핸들러가 이 앱의 것인지 판정한다.
@@ -529,7 +530,10 @@ pub fn apply(dir: &Path, p: Provider, enabled: bool, exe: &str, agy_card: bool) 
     let original = root.clone();
     match p {
         Provider::Codex => {
-            if enabled && codex_ours_count(&root, &command_line(exe, p, "permission")) == (1, 1) {
+            let count = codex_ours_count(&root, &command_line(exe, p, "permission"));
+            // (우리 항목 수, 같은 명령 수) — 중복 등록·자가 치유 동작 확인용(경로는 개인정보라 남기지 않음)
+            log::debug!("Codex 훅 적용: enabled={enabled}, 우리 항목 {}개, 같은 명령 {}개", count.0, count.1);
+            if enabled && count == (1, 1) {
                 return Ok(()); // 이미 같은 명령 하나만 등록됨 — 파일을 다시 쓰지 않음(순서 보존)
             }
             strip_codex(&mut root);
@@ -947,6 +951,34 @@ mod tests {
         assert!(!is_ours_command("other.exe --hook codex permission", Provider::Codex));
         assert!(is_ours_command(r"C:\PROGRA~1\MUNEO-~1.EXE --hook codex permission", Provider::Codex));
         assert!(is_ours_command(&format!("{EXE} --hook codex permission"), Provider::Codex));
+    }
+
+    /// macOS 실행 파일(.exe 없음)도 우리 것으로 알아보고, 시작할 때마다 쌓였던 중복 항목을 다음 적용·제거 때 정리하는지.
+    #[test]
+    fn codex_mac_binary_recognised_and_duplicates_cleaned() {
+        const MAC: &str = "/Applications/Meowffice.app/Contents/MacOS/muneo-claude-usage-tray";
+        assert!(is_ours_command(&format!("{MAC} --hook codex permission"), Provider::Codex));
+        assert!(!is_ours_command("/usr/local/bin/muneo-other --hook codex permission", Provider::Codex));
+        let dir = tmp("codex-mac");
+        let ours = codex_entry(MAC, "permission");
+        let mine = json!({"matcher":"Bash","hooks":[{"type":"command","command":"x"}]});
+        // 예전 버그로 시작할 때마다 하나씩 덧붙은 상태
+        let dup = json!({"hooks":{"PermissionRequest":[mine.clone(), ours.clone(), ours.clone(), ours.clone()]}});
+        std::fs::write(dir.join("hooks.json"), dup.to_string()).unwrap();
+        assert_eq!(installed_command(&dir, Provider::Codex).as_deref(), Some(command_line(MAC, Provider::Codex, "permission").as_str()));
+        apply(&dir, Provider::Codex, true, MAC, true).unwrap();
+        let pr = load(&dir.join("hooks.json")).unwrap().pointer("/hooks/PermissionRequest").unwrap().clone();
+        assert_eq!(pr, json!([mine.clone(), ours]));
+        // 다시 켜도 그대로(더 쌓이지 않음)
+        let before = std::fs::read_to_string(dir.join("hooks.json")).unwrap();
+        apply(&dir, Provider::Codex, true, MAC, true).unwrap();
+        assert_eq!(before, std::fs::read_to_string(dir.join("hooks.json")).unwrap());
+        // 끄면 우리 항목만 남김없이 사라짐
+        std::fs::write(dir.join("hooks.json"), dup.to_string()).unwrap();
+        apply(&dir, Provider::Codex, false, MAC, true).unwrap();
+        assert!(installed_command(&dir, Provider::Codex).is_none());
+        assert_eq!(load(&dir.join("hooks.json")).unwrap(), json!({"hooks":{"PermissionRequest":[mine]}}));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(windows)]
