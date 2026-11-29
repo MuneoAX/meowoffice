@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Tauri 가 tauri.conf.json 옆의 이 파일을 기본 Info.plist 에 합친다(번들, 개발 빌드는 실행 파일에 포함). -->
+<plist version="1.0">
+<dict>
+	<!-- 메뉴 막대 앱: 실행 순간부터 Dock 아이콘 없음(본체가 setup 에서 Accessory 로 바꾸기 전 깜빡임 방지) -->
+	<key>LSUIElement</key>
+	<true/>
+	<!-- 설정 › 위치 › 현재 위치로 (navigator.geolocation) -->
+	<key>NSLocationUsageDescription</key>
+	<string>현재 위치로 오피스의 해·달, 시각, 날씨를 맞춥니다. / Matches the office's sun, moon, time and weather to your current location.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>현재 위치로 오피스의 해·달, 시각, 날씨를 맞춥니다. / Matches the office's sun, moon, time and weather to your current location.</string>
+	<!-- 세션 이어 하기·Claude Code/Codex 로그인을 Terminal 새 창에서 실행 (osascript) -->
+	<key>NSAppleEventsUsageDescription</key>
+	<string>세션 이어 하기와 Claude Code·Codex 로그인 명령을 터미널 새 창에서 실행합니다. / Runs session resume and Claude Code / Codex sign-in commands in a new Terminal window.</string>
+</dict>
+</plist>
