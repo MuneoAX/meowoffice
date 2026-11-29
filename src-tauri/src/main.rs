@@ -2680,11 +2680,16 @@ fn save_config(
     })?;
     set_panel_on_top(&app, c.panel_on_top);
     sync_notify(&app);
-    let _ = autostart::apply(c.autostart);
+    let auto = autostart::apply(c.autostart);
     let _ = app.emit_to("notify", "auto_hide", c.alert_auto_hide_seconds);
     app.state::<AppState>().alerts.lock().unwrap().set_muted(alerts::muted_kinds(&c));
     alerts_changed(&app);
     redraw_tray(&app);
+    // macOS 는 자동시작 실패(임시 위치에서 실행 중 등)를 화면에 알린다 — 설정 자체는 이미 저장됨. Windows 는 예전처럼 조용히.
+    #[cfg(target_os = "macos")]
+    auto.map_err(|e| e.to_string())?;
+    #[cfg(not(target_os = "macos"))]
+    let _ = auto;
     Ok(())
 }
 

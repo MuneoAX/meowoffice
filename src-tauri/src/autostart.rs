@@ -51,15 +51,16 @@ pub fn apply(enabled: bool) -> std::io::Result<()> {
 /// debug 빌드에서는 아무것도 하지 않는다. `enabled` 면 현재 exe 를 `RunAtLoad` 로 실행하는 plist 를
 /// `~/Library/LaunchAgents/co.kr.muneo.usage-tray.plist` 에 쓰되(exe 경로의 `&`, `<` 는 이스케이프), 내용이 같으면 다시 쓰지 않는다.
 /// 아니면 plist 를 지운다(실패 무시). 홈 디렉터리를 모르면 아무것도 하지 않고 Ok.
+/// 앱이 임시 위치(App Translocation·디스크 이미지)에서 실행 중이면 그 경로를 적지 않는다(기존 plist 는 그대로).
 ///
 /// # 인자
 /// - `enabled`: true 면 등록, false 면 삭제
 ///
 /// # 반환
-/// 현재 exe 경로 조회나 폴더 생성·파일 쓰기 실패 시 `Err`.
+/// 현재 exe 경로 조회나 폴더 생성·파일 쓰기 실패 시 `Err`. 임시 위치면 응용 프로그램 폴더로 옮기라는 안내가 담긴 `Err`.
 ///
 /// # 참조
-/// `std::env::current_exe`, plist 파일.
+/// `std::env::current_exe`, `provider_hook::temp_location`, plist 파일.
 #[cfg(target_os = "macos")]
 pub fn apply(enabled: bool) -> std::io::Result<()> {
     if cfg!(debug_assertions) {
@@ -75,8 +76,13 @@ pub fn apply(enabled: bool) -> std::io::Result<()> {
     let plist = dir.join(format!("{LABEL}.plist"));
 
     if enabled {
-        let exe = std::env::current_exe()?;
-        let exe = exe.display().to_string().replace('&', "&amp;").replace('<', "&lt;");
+        let exe = std::env::current_exe()?.display().to_string();
+        let temp = crate::provider_hook::temp_location(&exe);
+        log::debug!("자동시작 plist: 임시 위치 {temp}");
+        if temp {
+            return Err(std::io::Error::other(crate::i18n::t("app.temp_location")));
+        }
+        let exe = exe.replace('&', "&amp;").replace('<', "&lt;");
         let text = format!(
             r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

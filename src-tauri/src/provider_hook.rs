@@ -160,18 +160,36 @@ pub fn hook_exe_with(path: &str, resolve: impl Fn(&str) -> Option<String>) -> Re
     }
 }
 
-/// 이 PC 에서 훅에 쓸 exe 경로를 정한다.
+/// macOS 가 앱을 다음 실행 때 사라지는 경로에서 띄웠는지 판정한다(순수 함수).
 ///
-/// Windows 는 `hook_exe_with` 로 위험 문자가 있으면 짧은 경로로 바꾸고, 그 외 OS 는 그대로 쓴다(공백은 `command_line` 이 따옴표로 감쌈).
+/// 격리 속성이 붙은 앱은 App Translocation 으로 `/private/var/folders/…/AppTranslocation/<uuid>/d/…` 의 읽기 전용 사본에서,
+/// 디스크 이미지에서 바로 연 앱은 `/Volumes/…` 에서 실행된다. 이 경로를 훅·자동시작에 적으면 다음 실행부터 깨진다.
 ///
 /// # 인자
 /// - `path`: 이 앱 exe 경로
 ///
 /// # 반환
-/// 등록할 경로. Windows 에서 안전한 경로를 얻지 못하면 `Err`(문자열).
+/// 임시 위치면 true.
 ///
 /// # 참조
-/// `hook_exe_with`, `short_path`(Windows) 호출.
+/// `hook_exe`(비 Windows), `autostart::apply`(macOS) 가 호출.
+pub fn temp_location(path: &str) -> bool {
+    path.contains("/AppTranslocation/") || path.starts_with("/Volumes/")
+}
+
+/// 이 PC 에서 훅에 쓸 exe 경로를 정한다.
+///
+/// Windows 는 `hook_exe_with` 로 위험 문자가 있으면 짧은 경로로 바꾸고, 그 외 OS 는 그대로 쓰되(특수문자는 `command_line` 이 작은따옴표로 감쌈)
+/// 앱이 임시 위치(`temp_location`)에서 실행 중이면 등록하지 않는다.
+///
+/// # 인자
+/// - `path`: 이 앱 exe 경로
+///
+/// # 반환
+/// 등록할 경로. Windows 에서 안전한 경로를 얻지 못하거나, 그 밖의 OS 에서 임시 위치면 `Err`(문자열).
+///
+/// # 참조
+/// `hook_exe_with`, `short_path`(Windows), `temp_location` 호출.
 pub fn hook_exe(path: &str) -> Result<String, String> {
     #[cfg(windows)]
     {
@@ -179,6 +197,11 @@ pub fn hook_exe(path: &str) -> Result<String, String> {
     }
     #[cfg(not(windows))]
     {
+        let temp = temp_location(path);
+        log::debug!("훅 exe 경로 검사: 임시 위치 {temp}");
+        if temp {
+            return Err(i18n::t("app.temp_location").into());
+        }
         Ok(path.to_string())
     }
 }
@@ -208,7 +231,7 @@ fn short_path(path: &str) -> Option<String> {
 
 /// 훅 명령 문자열을 만든다.
 ///
-/// Windows 는 `hook_exe` 로 안전한 경로만 들어오므로 따옴표 없이 쓰고, 경로에 공백이 남는 경우(비 Windows)만 따옴표로 감싼다.
+/// Windows 는 `hook_exe` 로 안전한 경로만 들어오므로 따옴표 없이 쓰고(공백이 남으면 큰따옴표), 그 밖의 OS 는 `sh_quote` 로 셸 인용한다.
 /// 형식은 `<exe> --hook <서비스> <이벤트>`. 포트·토큰은 넣지 않는다(중계 모드가 설정 파일에서 읽음).
 ///
 /// # 인자
@@ -222,8 +245,31 @@ fn short_path(path: &str) -> Option<String> {
 /// # 참조
 /// `codex_entry`, `agy_entry`, `apply` 가 사용.
 pub fn command_line(exe: &str, p: Provider, event: &str) -> String {
+    #[cfg(windows)]
     let quoted = if exe.contains(' ') { format!("\"{exe}\"") } else { exe.to_string() };
+    #[cfg(not(windows))]
+    let quoted = sh_quote(exe);
     format!("{quoted} --hook {} {event}", p.arg())
+}
+
+/// POSIX 셸용으로 인용한다 — Codex·Antigravity 가 훅 명령을 셸로 실행하므로 `$` `` ` `` `"` `'` `(` `&` `;` 등이 든 경로가 깨지거나 주입되지 않게.
+///
+/// 안전한 문자만 있으면 그대로 둔다(이미 등록된 명령이 바뀌면 Codex 가 다시 신뢰를 요구하므로). 그 밖은 작은따옴표로 감싸고 안의 `'` 는 `'\''` 로 바꾼다.
+///
+/// # 인자
+/// - `s`: 인용할 문자열
+///
+/// # 반환
+/// 셸에 그대로 넣을 수 있는 문자열.
+///
+/// # 참조
+/// `command_line`(비 Windows) 이 호출.
+#[cfg(not(windows))]
+fn sh_quote(s: &str) -> String {
+    if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+:@%,=".contains(c)) {
+        return s.to_string();
+    }
+    format!("'{}'", s.replace('\'', r"'\''"))
 }
 
 /// 훅 파일 경로를 구한다.
@@ -315,7 +361,7 @@ fn save(path: &Path, v: &Value) -> Result<(), String> {
 /// `Provider::marker` 사용. `is_ours_handler` 가 호출.
 fn is_ours_command(c: &str, p: Provider) -> bool {
     let Some((head, _)) = c.split_once(&p.marker()) else { return false };
-    let name = head.trim().trim_matches('"').rsplit(['\\', '/']).next().unwrap_or("").to_ascii_lowercase();
+    let name = head.trim().trim_matches(['"', '\'']).rsplit(['\\', '/']).next().unwrap_or("").to_ascii_lowercase();
     // macOS 는 실행 파일에 .exe 가 없음 — 정확히 이 앱 이름일 때만 허용해 Windows 판정은 그대로 둠.
     name.starts_with("muneo") && (name.ends_with(".exe") || name == env!("CARGO_PKG_NAME"))
 }
@@ -800,7 +846,7 @@ mod tests {
         // 경로가 바뀌면 명령만 교체
         apply(&dir, Provider::Codex, true, r"D:\new\muneo-claude-usage-tray.exe", true).unwrap();
         let cmd = installed_command(&dir, Provider::Codex).unwrap();
-        assert!(cmd.starts_with(r"D:\new\muneo-claude-usage-tray.exe --hook codex"), "{cmd}");
+        assert_eq!(cmd, command_line(r"D:\new\muneo-claude-usage-tray.exe", Provider::Codex, "permission"));
         assert_eq!(load(&dir.join("hooks.json")).unwrap().pointer("/hooks/PermissionRequest").unwrap().as_array().unwrap().len(), 2);
         // 제거 → 원본과 같음
         apply(&dir, Provider::Codex, false, EXE, true).unwrap();
@@ -879,12 +925,36 @@ mod tests {
         assert_eq!(agy_policy(Some(&c("AGENT_PERMISSION_PRESET_AUTO", false))), AgyPolicy::Card);
     }
 
+    #[cfg(windows)]
     #[test]
     fn command_quoting() {
         assert_eq!(command_line(r"C:\a\m.exe", Provider::Codex, "permission"), r"C:\a\m.exe --hook codex permission");
         assert_eq!(command_line(EXE, Provider::Agy, "stop"), format!("{EXE} --hook agy stop"));
-        // 공백이 남은 경로(비 Windows)는 따옴표
-        assert_eq!(command_line("/a b/m", Provider::Codex, "permission"), "\"/a b/m\" --hook codex permission");
+    }
+
+    /// 비 Windows: 평범한 경로는 그대로(기존 등록 명령 유지), 특수문자 경로는 작은따옴표 — sh 로 돌려 원래 경로가 그대로 나오는지까지.
+    #[cfg(not(windows))]
+    #[test]
+    fn command_quoting() {
+        const MAC: &str = "/Applications/Meowffice.app/Contents/MacOS/muneo-claude-usage-tray";
+        assert_eq!(command_line(MAC, Provider::Codex, "permission"), format!("{MAC} --hook codex permission"));
+        assert_eq!(command_line("/a b/m", Provider::Codex, "permission"), "'/a b/m' --hook codex permission");
+        assert_eq!(sh_quote("/it's/m"), r"'/it'\''s/m'");
+        for path in ["/a b/m", "/x/$HOME/m", "/x/`id`/m", "/x/\"q\"/m", "/it's/m", "/x/(a)&b;c/m", "/x/\\n/m", "/홈/m", "/x/*?/m", ""] {
+            let out = std::process::Command::new("/bin/sh").args(["-c", &format!("printf %s {}", sh_quote(path))]).output().unwrap();
+            assert_eq!(String::from_utf8_lossy(&out.stdout), path, "{path}");
+        }
+        // 작은따옴표로 감싼 명령도 우리 것으로 알아봄
+        assert!(is_ours_command(&command_line("/it's here/muneo-claude-usage-tray", Provider::Codex, "permission"), Provider::Codex));
+    }
+
+    #[test]
+    fn temp_location_detected() {
+        assert!(temp_location("/private/var/folders/ab/cd/T/AppTranslocation/1234-ABCD/d/Meowffice.app/Contents/MacOS/muneo-claude-usage-tray"));
+        assert!(temp_location("/Volumes/Meowffice/Meowffice.app/Contents/MacOS/muneo-claude-usage-tray"));
+        assert!(!temp_location("/Applications/Meowffice.app/Contents/MacOS/muneo-claude-usage-tray"));
+        assert!(!temp_location("/Users/me/Applications/Meowffice.app/Contents/MacOS/muneo-claude-usage-tray"));
+        assert!(!temp_location(EXE));
     }
 
     #[test]
