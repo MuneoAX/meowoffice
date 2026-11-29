@@ -3086,17 +3086,7 @@ fn open_local_session(id: String, cwd: String, active: bool) -> Result<&'static 
         } else {
             directories::BaseDirs::new().map(|b| b.home_dir().display().to_string()).unwrap_or_else(|| "/".into())
         };
-        let sh = format!("cd '{}' && claude --resume {id}", dir.replace('\'', r"'\''"));
-        let osa = sh.replace('\\', r"\\").replace('"', r#"\""#);
-        std::process::Command::new("osascript")
-            .args([
-                "-e",
-                &format!("tell application \"Terminal\" to do script \"{osa}\""),
-                "-e",
-                "tell application \"Terminal\" to activate",
-            ])
-            .spawn()
-            .map_err(|e| e.to_string())?;
+        shellpath::run_in_terminal(&format!("cd '{}' && claude --resume {id}", dir.replace('\'', r"'\''")))?;
     }
     Ok("terminal")
 }
@@ -3108,11 +3098,11 @@ fn open_local_session(id: String, cwd: String, active: bool) -> Result<&'static 
 /// Windows 는 실행 파일 경로를 환경변수 `MUNEO_CLAUDE` 로 넘겨 인용 문제를 피하고, 실패했을 때만 창이 남도록 한다. macOS 는 Terminal.app 으로 실행한다.
 ///
 /// # 반환
-/// 실행을 시작했으면 `Ok(())`. Windows 에서 claude 를 찾지 못하면 `Err("not_installed")`, 실행 실패는 오류 문자열.
+/// 실행을 시작했으면 `Ok(())`. claude 를 찾지 못하면 `Err("not_installed")`, 실행 실패(macOS 는 Terminal 자동화 거부 포함)는 오류 문자열.
 ///
 /// # 참조
-/// `find_claude`(Windows). UI 의 `invoke('claude_login')`(office/appbits.js) 가 호출.
-#[tauri::command]
+/// `find_claude`(Windows), `runner_claude::claude_exe`·`shellpath::run_in_terminal`(macOS). UI 의 `invoke('claude_login')`(office/appbits.js) 가 호출.
+#[tauri::command(async)] // 메인 스레드 밖에서(macOS 는 osascript 결과를 기다림)
 fn claude_login() -> Result<(), String> {
     let cfg = config::load().config;
     // 설정에서 디렉터리를 바꿨으면 로그인 결과도 그곳에 저장되도록.
@@ -3137,18 +3127,14 @@ fn claude_login() -> Result<(), String> {
     }
     #[cfg(target_os = "macos")]
     {
-        // Terminal 은 사용자 셸 PATH 로 실행 — 설치 여부는 터미널 메시지로 확인.
-        let env = custom_dir.map(|d| format!("CLAUDE_CONFIG_DIR='{}' ", d.replace('\'', r"'\''"))).unwrap_or_default();
-        let osa = format!("{env}claude auth login --claudeai").replace('\\', r"\\").replace('"', r#"\""#);
-        std::process::Command::new("osascript")
-            .args([
-                "-e",
-                &format!("tell application \"Terminal\" to do script \"{osa}\""),
-                "-e",
-                "tell application \"Terminal\" to activate",
-            ])
-            .spawn()
-            .map_err(|e| e.to_string())?;
+        // 로그인 셸 PATH 로 찾은 경로를 그대로 실행(Windows 의 find_claude 처럼 없으면 화면이 설치 안내).
+        let exe = runner_claude::claude_exe();
+        log::debug!("Claude Code 로그인: claude {}", if exe.is_some() { "있음" } else { "없음" });
+        let exe = exe.ok_or("not_installed")?;
+        let q = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
+        let env = custom_dir.map(|d| format!("CLAUDE_CONFIG_DIR={} ", q(&d))).unwrap_or_default();
+        shellpath::run_in_terminal(&format!("{env}{} auth login --claudeai", q(&exe.display().to_string())))?;
+        log::info!("Claude Code 로그인 실행(Terminal)");
     }
     Ok(())
 }

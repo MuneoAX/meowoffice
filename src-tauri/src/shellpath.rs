@@ -107,6 +107,34 @@ fn merge(login: &str, cur: &str) -> String {
     out.join(":")
 }
 
+/// Terminal.app 새 창에서 셸 명령줄을 실행한다. 인자는 이미 셸 인용된 명령줄이어야 한다.
+///
+/// AppleScript 문자열로 이스케이프해 `osascript` 로 넘기고 끝날 때까지 기다린다 — 자동화 권한(시스템 설정 › 개인정보 보호 및 보안 › 자동화)이
+/// 거부되면 osascript 가 실패하므로 그 stderr 를 오류로 돌려준다. 처음엔 권한 묻는 창이 뜰 때까지 기다리므로 메인 스레드에서 부르지 않는다.
+///
+/// # 인자
+/// - `sh`: Terminal 에서 실행할 셸 명령줄
+///
+/// # 반환
+/// 성공하면 `Ok(())`, 실행 실패·osascript 오류는 `err.terminal` 문구.
+///
+/// # 참조
+/// `main::open_local_session`·`main::claude_login`·`codex::spawn_login`(macOS) 이 호출.
+pub fn run_in_terminal(sh: &str) -> Result<(), String> {
+    let osa = sh.replace('\\', r"\\").replace('"', r#"\""#);
+    let out = Command::new("osascript")
+        .args(["-e", &format!("tell application \"Terminal\" to do script \"{osa}\""), "-e", "tell application \"Terminal\" to activate"])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| crate::i18n::tf("err.terminal", &[("e", &e.to_string())]))?;
+    // stderr 는 명령줄(사용자 경로)을 담을 수 있어 로그엔 종료 코드만
+    log::debug!("Terminal 실행(osascript): 종료 코드 {:?}", out.status.code());
+    if out.status.success() {
+        return Ok(());
+    }
+    Err(crate::i18n::tf("err.terminal", &[("e", String::from_utf8_lossy(&out.stderr).trim())]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

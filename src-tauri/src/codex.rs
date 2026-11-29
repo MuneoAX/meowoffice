@@ -1150,7 +1150,8 @@ pub fn cli_path() -> Option<PathBuf> {
 /// 로그인이 실패했을 때만 창이 남게 한다. macOS 는 `claude_login` 처럼 Terminal.app 에서 찾은 경로로 실행한다. 그 밖의 OS 는 실행하지 않고 Ok(false).
 ///
 /// # 반환
-/// 실행했으면 Ok(true), CLI 를 못 찾았거나 지원하지 않는 OS 면 Ok(false), 프로세스 시작 실패 시 Err(오류 문구).
+/// 실행했으면 Ok(true), CLI 를 못 찾았거나 지원하지 않는 OS 면 Ok(false), 프로세스 시작 실패(macOS 는 Terminal 자동화 거부 포함) 시 Err(오류 문구).
+/// macOS 는 osascript 를 기다리므로 메인 스레드에서 부르지 않는다(`provider_login` 은 async 명령).
 ///
 /// # 참조
 /// `cli_path`.
@@ -1174,12 +1175,8 @@ pub fn spawn_login() -> Result<bool, String> {
     }
     #[cfg(target_os = "macos")]
     {
-        // 셸용 작은따옴표 인용 → AppleScript 문자열 이스케이프(main.rs `claude_login` 과 같은 방식).
-        let osa = format!("'{}' login", exe.display().to_string().replace('\'', r"'\''")).replace('\\', r"\\").replace('"', r#"\""#);
-        std::process::Command::new("osascript")
-            .args(["-e", &format!("tell application \"Terminal\" to do script \"{osa}\""), "-e", "tell application \"Terminal\" to activate"])
-            .spawn()
-            .map_err(|e| e.to_string())?;
+        // 셸용 작은따옴표 인용 → Terminal 에서 실행(main.rs `claude_login` 과 같은 방식). 자동화 거부 등은 오류로 돌아감.
+        crate::shellpath::run_in_terminal(&format!("'{}' login", exe.display().to_string().replace('\'', r"'\''")))?;
         log::info!("Codex 로그인 실행(사용자 요청, Terminal)");
         Ok(true)
     }
