@@ -7,11 +7,12 @@ Tauri v2 트레이 앱(Rust `src-tauri/`, 바닐라 JS `ui/`, Babylon.js 3D `ui/
 ```sh
 npm ci
 cd src-tauri && cargo build && cargo test   # 개발 빌드·테스트
-npm run dev                                 # tauri dev
+npm run dev                                 # tauri dev (식별자 co.kr.muneo.usage-tray.dev — src-tauri/tauri.dev.conf.json)
 node scripts/i18n-check.mjs                 # 번역 누락·하드코딩 문구 검사
 ```
 
-- 설치된 앱과 개발 빌드는 식별자(`co.kr.muneo.usage-tray`)가 같아, 설치본이 떠 있으면 개발 빌드가 single-instance 로 설치본에 넘어간다. 개발 빌드를 띄우기 전에 설치본을 종료한다.
+- `npm run dev` 는 식별자를 `co.kr.muneo.usage-tray.dev` 로 바꿔 띄워(single-instance 가 식별자로 구분) 설치본이 떠 있어도 따로 뜬다. `npx tauri dev`·`cargo run` 처럼 덮어쓰기 없이 띄우면 식별자가 설치본과 같아 설치본에 넘어가니 설치본을 먼저 종료한다.
+- 데이터 폴더(설정·로그, `co.kr.muneo.muneo-claude-usage-tray`)와 자동 시작 LaunchAgent(`co.kr.muneo.usage-tray`)는 식별자와 무관하게 설치본과 같이 쓴다.
 
 ## 진행 방식
 
