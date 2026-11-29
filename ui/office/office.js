@@ -2078,7 +2078,13 @@
    */
   const setFull = async (on) => {
     try {
-      if (macSimpleFs) { await tauriWin.setSimpleFullscreen(on); simpleFsOn = on; }
+      if (macSimpleFs) {
+        await tauriWin.setSimpleFullscreen(on); simpleFsOn = on;
+        // Dock 없는 앱이라 메뉴 막대를 숨길 수 없어 화면 위쪽을 가린다 → 그만큼 내려서 그림 (availTop 을 모르는 WebKit 이면 기본 메뉴 막대 높이)
+        document.body.style.boxSizing = 'border-box';
+        document.body.style.paddingTop = on ? `${screen.availTop > 0 ? screen.availTop : 24}px` : '';
+        window.dispatchEvent(new Event('resize'));
+      }
       else if (tauriWin) await tauriWin.setFullscreen(on);
       else if (on) await document.documentElement.requestFullscreen();
       else if (document.fullscreenElement) await document.exitFullscreen();
