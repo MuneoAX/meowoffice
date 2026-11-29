@@ -2072,11 +2072,11 @@
   });
   window.addEventListener('resize', () => engine.resize());
 
-  // 전체 화면: F11 또는 오른쪽 위 버튼. Esc 로 나감. 앱 창(Tauri)이면 창 자체를, 브라우저면 페이지를 전체 화면으로.
+  // 전체 화면: F11(macOS 는 F11 이 앱까지 오지 않아 ⌃⌘F) 또는 오른쪽 위 버튼. Esc 로 나감. 앱 창(Tauri)이면 창 자체를, 브라우저면 페이지를 전체 화면으로.
   const tauriWin = window.__TAURI__ && window.__TAURI__.window ? window.__TAURI__.window.getCurrentWindow() : null;
   // macOS: 앱이 Dock 없는(Accessory) 앱이라 창이 "전체 화면 가능"으로 잡히지 않아 setFullscreen(toggleFullScreen)이 아무 일도 하지 않는다.
   // 새 Space 를 만들지 않는 simple fullscreen 을 쓴다(isFullscreen 은 이 모드를 모르므로 상태는 여기서 기억).
-  const macSimpleFs = !!tauriWin && /Mac/.test(navigator.platform || navigator.userAgent);
+  const macSimpleFs = !!tauriWin && I18N.mac;
   let simpleFsOn = false;
   /**
    * 지금 전체 화면인지.
@@ -2118,7 +2118,7 @@
   fsBtn.onclick = async () => setFull(!(await isFull()));
   (document.querySelector('.topbar') || document.getElementById('stage')).appendChild(fsBtn); // 위쪽 막대 안으로
   window.addEventListener('keydown', async (e) => {
-    if (e.key === 'F11') { e.preventDefault(); setFull(!(await isFull())); }
+    if (e.key === 'F11' || (I18N.mac && e.metaKey && e.ctrlKey && e.code === 'KeyF')) { e.preventDefault(); setFull(!(await isFull())); } // preventDefault: 기본 메뉴의 ⌃⌘F(toggleFullScreen, Dock 없는 앱엔 무효)로 넘기지 않음
     else if (e.key === 'Escape' && tauriWin && (await isFull())) setFull(false);
   });
 
