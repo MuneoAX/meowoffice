@@ -6,7 +6,7 @@
 //! - 마지막 위치·크기·최대화 여부는 office-window.json 에 남겨 다음에 그대로 엶.
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 /// 오피스 창의 Tauri 창 레이블.
 ///
@@ -16,18 +16,22 @@ pub const LABEL: &str = "office";
 /// 저장하는 오피스 창의 위치·크기·최대화 상태.
 ///
 /// `office-window.json`(debug 빌드는 `office-window.dev.json`)에 JSON 으로 저장·복원된다.
+/// 좌표·크기 단위는 `logical` 이 정한다: Windows 는 물리 화소, macOS 는 논리 pt(전역 좌표가 pt 라 배율이 다른 모니터를 오가도 맞게).
 #[derive(Serialize, Deserialize, Clone, Copy)]
 struct Bounds {
-    /// 창 바깥 왼쪽 위의 화면 x 좌표(물리 화소).
+    /// 창 바깥 왼쪽 위의 화면 x 좌표.
     x: i32,
-    /// 창 바깥 왼쪽 위의 화면 y 좌표(물리 화소).
+    /// 창 바깥 왼쪽 위의 화면 y 좌표.
     y: i32,
-    /// 창 안쪽(내용 영역) 너비(물리 화소).
+    /// 창 안쪽(내용 영역) 너비.
     w: u32,
-    /// 창 안쪽(내용 영역) 높이(물리 화소).
+    /// 창 안쪽(내용 영역) 높이.
     h: u32,
     /// 저장 시점에 최대화 상태였는지.
     maximized: bool,
+    /// true 면 논리 pt(macOS), 없거나 false 면 물리 화소(Windows, 이 필드 전의 예전 파일 — 예전처럼 복원).
+    #[serde(default)]
+    logical: bool,
 }
 
 /// 창 상태 파일 경로.
@@ -68,9 +72,11 @@ fn load_bounds() -> Option<Bounds> {
 fn on_screen(app: &AppHandle, b: &Bounds) -> bool {
     let Ok(mons) = app.available_monitors() else { return false };
     mons.iter().any(|m| {
-        let (p, s) = (m.position(), m.size());
+        // 저장 단위에 맞춰 모니터 영역도 논리 pt 로(물리면 배율 1 = 그대로).
+        let f = if b.logical { m.scale_factor() } else { 1.0 };
+        let (p, s) = (m.position().to_logical::<i32>(f), m.size().to_logical::<i32>(f));
         let (cx, cy) = (b.x + 80, b.y + 40); // 제목 막대 쯤이 보여야 끌어 옮길 수 있음
-        cx >= p.x && cx < p.x + s.width as i32 && cy >= p.y && cy < p.y + s.height as i32
+        cx >= p.x && cx < p.x + s.width && cy >= p.y && cy < p.y + s.height
     })
 }
 
@@ -114,8 +120,14 @@ pub fn open(app: &AppHandle) {
         }
     };
     if let Some(b) = load_bounds().filter(|b| on_screen(app, b)) {
-        let _ = w.set_size(PhysicalSize::new(b.w.max(800), b.h.max(500)));
-        let _ = w.set_position(PhysicalPosition::new(b.x, b.y));
+        log::debug!("오피스 창 복원: {},{} {}x{} (논리 {}, 최대화 {})", b.x, b.y, b.w, b.h, b.logical, b.maximized);
+        if b.logical {
+            let _ = w.set_size(LogicalSize::new(b.w.max(800), b.h.max(500)));
+            let _ = w.set_position(LogicalPosition::new(b.x, b.y));
+        } else {
+            let _ = w.set_size(PhysicalSize::new(b.w.max(800), b.h.max(500)));
+            let _ = w.set_position(PhysicalPosition::new(b.x, b.y));
+        }
         if b.maximized {
             let _ = w.maximize();
         }
@@ -157,9 +169,30 @@ pub fn save_bounds(w: &WebviewWindow) {
         }
     } else {
         let (Ok(p), Ok(s)) = (w.outer_position(), w.inner_size()) else { return };
-        Bounds { x: p.x, y: p.y, w: s.width, h: s.height, maximized: false }
+        // macOS: 창 배율로 나눠 논리 pt 로(1x 외장·2x 내장을 오가도 위치·크기가 반/두 배가 되지 않게).
+        let logical = cfg!(target_os = "macos");
+        let f = if logical { w.scale_factor().unwrap_or(1.0) } else { 1.0 };
+        let (p, s) = (p.to_logical::<i32>(f), s.to_logical::<u32>(f));
+        Bounds { x: p.x, y: p.y, w: s.width, h: s.height, maximized: false, logical }
     };
+    log::debug!("오피스 창 위치 저장: {},{} {}x{} (논리 {}, 최대화 {})", b.x, b.y, b.w, b.h, b.logical, b.maximized);
     if let Ok(t) = serde_json::to_string(&b) {
         let _ = std::fs::write(state_path(), t);
+    }
+}
+
+/// 창 상태 파일 호환 단위 테스트.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `logical` 필드가 없는 예전 파일은 물리 화소(false)로 읽히고, 새로 쓴 파일은 그대로 되읽히는지 확인한다.
+    #[test]
+    fn old_file_reads_as_physical() {
+        let old: Bounds = serde_json::from_str(r#"{"x":10,"y":20,"w":1600,"h":1000,"maximized":false}"#).unwrap();
+        assert!(!old.logical);
+        let b = Bounds { logical: true, ..old };
+        let back: Bounds = serde_json::from_str(&serde_json::to_string(&b).unwrap()).unwrap();
+        assert!(back.logical && back.w == 1600);
     }
 }
