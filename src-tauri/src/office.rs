@@ -139,6 +139,14 @@ pub fn save_bounds(w: &WebviewWindow) {
     if w.is_fullscreen().unwrap_or(false) || w.is_minimized().unwrap_or(false) {
         return;
     }
+    // macOS 는 simple fullscreen(office.js)을 쓰는데 is_fullscreen 이 이를 모른다 → 창이 화면을 꽉 채우면 전체 화면으로 보고 저장 안 함
+    #[cfg(target_os = "macos")]
+    if let (Ok(Some(m)), Ok(s)) = (w.current_monitor(), w.inner_size()) {
+        if s == *m.size() {
+            log::debug!("오피스 창 위치 저장 건너뜀: 전체 화면 크기 {}x{}", s.width, s.height);
+            return;
+        }
+    }
     let maximized = w.is_maximized().unwrap_or(false);
     let prev = load_bounds();
     let b = if maximized {
