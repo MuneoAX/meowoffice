@@ -3877,11 +3877,23 @@ fn main() {
         ])
         .build(tauri::generate_context!())
         .expect("tauri 실행 실패")
-        .run(|app, event| {
+        .run(|app, event| match event {
             // 앱 종료 때 채팅 자식 프로세스(claude·codex app-server)를 정리한다(Job Object 가 비정상 종료까지 보강).
-            if let tauri::RunEvent::Exit = event {
+            // 알림 기록도 저장: macOS 기본 메뉴의 Cmd+Q 는 트레이 '종료'를 거치지 않는다(이미 저장했으면 dirty 가 아니라 다시 안 씀).
+            tauri::RunEvent::Exit => {
+                log::debug!("앱 종료(RunEvent::Exit): 알림 기록 저장·채팅 정리");
+                save_alert_marks(app);
                 app.state::<AppState>().runner.shutdown();
             }
+            // macOS: 떠 있는 앱을 Finder·Spotlight 로 다시 열면 두 번째 프로세스 대신 Reopen 이 온다 → 오피스 열기.
+            // 이 콜백(applicationShouldHandleReopen)에서 웹뷰 창을 만들지 않게 single-instance 처럼 스레드로.
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { has_visible_windows, .. } => {
+                log::debug!("다시 열기(RunEvent::Reopen): 보이는 창 {has_visible_windows} → 오피스 열기");
+                let app = app.clone();
+                std::thread::spawn(move || show_panel(&app));
+            }
+            _ => {}
         });
 }
 
