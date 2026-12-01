@@ -944,11 +944,15 @@ const OfficeTeam = (() => {
     });
     const x = el('button', 'chat-ib chat-x', '×'); x.type = 'button';
     x.addEventListener('click', () => OfficeChat.hide()); // 방은 그대로 두고 화면만 닫는다 (팀 업무 목록에서 다시 연다)
-    head.append(titleEl, el('span', 'chat-sp'), minBtn, endBtn, x);
+    head.append(titleEl, el('span', 'chat-sp'), x); // 제목을 넓게: 회의록·끝내기 단추는 아래 탭 줄 오른쪽에
     const tabsEl = el('div', 'chat-tabs team-tabs'); // 제목 밑 탭: 대화 | 회의록
     tabChat = el('button', '', tr('team.tab.chat')); tabChat.type = 'button'; tabChat.addEventListener('click', () => setTab('chat'));
     tabMin = el('button', '', tr('team.tab.min')); tabMin.type = 'button'; tabMin.addEventListener('click', () => setTab('min'));
     tabsEl.append(tabChat, tabMin);
+    const bar = el('div', 'team-bar'); // 제목 밑 줄: 왼쪽 탭(대화 | 회의록) · 오른쪽 단추(회의록·끝내기)
+    const acts = el('span', 'team-acts');
+    acts.append(minBtn, endBtn);
+    bar.append(tabsEl, acts);
     emptyEl = el('div', 'team-min-empty');
     partsEl = el('div', 'team-parts');
     const wrap = el('div', 'chat-listw');
@@ -961,7 +965,7 @@ const OfficeTeam = (() => {
     ta = el('textarea', 'chat-ta'); ta.rows = 1;
     sendBtn = el('button', 'chat-send', tr('chat.send')); sendBtn.type = 'submit';
     formEl.append(ta, sendBtn);
-    view.append(head, tabsEl, partsEl, wrap, statusEl, formEl);
+    view.append(head, bar, partsEl, wrap, statusEl, formEl);
     OfficeChat.mountExtra(view, () => { disarm(); const r = viewed(); if (r) r.draft = ta.value; changed(); });
 
     listEl.addEventListener('scroll', () => { sticky = nearBottom(); if (sticky) latestBtn.hidden = true; });
