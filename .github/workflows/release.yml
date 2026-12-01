@@ -42,8 +42,10 @@ jobs:
     continue-on-error: ${{ startsWith(matrix.os, 'macos') }}
     env:
       HAS_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
-      # self-hosted 맥에는 CI 가 없어 tauri 가 DMG 꾸미기 AppleScript(Finder 제어)를 돌리다 서비스 계정에서 시간 초과(-1712) → CI=true 면 --skip-jenkins 로 건너뜀
+      # DMG 꾸미기 AppleScript(Finder 제어)는 서비스로 도는 self-hosted 러너에서 시간 초과(-1712)로 실패한다 → 건너뛴다(창 아이콘 배치만 기본, Applications 링크는 그대로).
+      # tauri 는 CI=true 면 --skip-jenkins 로 건너뛰는데, tauri-action 이 맥에서 TAURI_BUNDLER_DMG_IGNORE_CI=true 를 넣어 CI 를 무시하게 하므로 false 로 덮어쓴다.
       CI: "true"
+      TAURI_BUNDLER_DMG_IGNORE_CI: "false"
       # 붙일 릴리스 태그: 수동 실행은 입력값, 태그 push 는 그 태그
       TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
     steps:
