@@ -834,7 +834,6 @@ const OfficeTeam = (() => {
         }
         card.appendChild(md);
         if (st.fresh.claude && st.cwd && !recent.includes(st.cwd)) card.appendChild(el('div', 'chat-ban note', tr('chat.trust')));
-        if (st.fresh.claude) card.appendChild(el('div', 'chat-ban note', tr('chat.bill.claude')));
       }
       card.appendChild(el('div', 'chat-ban note', tr('team.note.keep')));
       if (st.err) card.appendChild(el('div', 'chat-ban err', st.err));
@@ -888,7 +887,6 @@ const OfficeTeam = (() => {
         for (const k of made) o.invoke('chat_close', { key: k }).catch(() => {});
         throw e;
       }
-      if (st.fresh.claude) { try { localStorage.setItem('office.chatBillSeen', '1'); } catch (e) { /* 무시 */ } }
       if (made.length) { try { await o.onCreated(made); } catch (e) { bad('created', e); } }
       return out;
     };

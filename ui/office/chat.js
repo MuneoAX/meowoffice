@@ -379,8 +379,14 @@ const OfficeChat = (() => {
    * @param {Object} s 세션
    * @returns {void}
    */
+  /**
+   * 토큰 수를 짧게 (1234 → 1.2k, 1234567 → 1.2M).
+   * @param {number} n 토큰 수
+   * @returns {string}
+   */
+  const fmtTok = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n));
   function beginTurn(s) {
-    if (s.turnEnded) { s.liveStart = -1; s.turnEnded = false; s.liveUser = ''; }
+    if (s.turnEnded) { s.liveStart = -1; s.turnEnded = false; s.liveUser = ''; s.tok = null; } // 새 턴: 지난 답변의 토큰 표시는 내린다
     if (s.liveStart < 0) s.liveStart = s.items.length;
   }
   /**
@@ -470,7 +476,8 @@ const OfficeChat = (() => {
         break;
       }
       case 'approval_done': { const it = s.byId.get('p:' + ev.permit); if (it) { s.byId.delete('p:' + ev.permit); dropItem(s, it); } break; }
-      case 'usage': s.cost = ev.cost_usd != null ? ev.cost_usd : null; s.ctx = ev.context_pct != null ? ev.context_pct : null; break;
+      // 토큰 사용량: Claude 는 턴 끝에 그 턴 합계 한 번, Codex 는 모델 응답마다 그 응답의 값 — 둘 다 마지막 값을 보인다
+      case 'usage': s.tok = { in: ev.input || 0, cached: ev.cached || 0, out: ev.output || 0 }; s.ctx = ev.context_pct != null ? ev.context_pct : null; break;
       case 'turn_end': {
         for (const it of s.items) if (it.kind === 'assistant' && it.streaming) { it.streaming = false; schedule(it); }
         for (const it of s.items) if (it.kind === 'tool' && it.running) { it.running = false; if (it.el) paintTool(it); }
@@ -670,7 +677,7 @@ const OfficeChat = (() => {
     }
     if (s.err) add('err', errText(s.err));
     const svc = svcOf(cur);
-    const note = svc === 'claude' ? 'chat.bill.claude' : svc === 'codex' ? 'chat.codex.note' : '';
+    const note = svc === 'codex' ? 'chat.codex.note' : '';
     if (note) {
       let hidden = false;
       try { hidden = localStorage.getItem('office.chatNote.' + svc) === '1'; } catch (e) { /* 무시 */ }
@@ -683,7 +690,7 @@ const OfficeChat = (() => {
     }
   }
   /**
-   * 입력창·보내기/중단 단추·예상 비용 표시.
+   * 입력창·보내기/중단 단추·토큰 사용량 표시.
    * @returns {void}
    */
   function paintInput() {
@@ -699,8 +706,9 @@ const OfficeChat = (() => {
     sendBtn.disabled = stopMode ? s.state === 'interrupting' : !can;
     const ci = o.chatInfo ? o.chatInfo(cur) : null;
     ta.placeholder = tr('chat.placeholder', { name: (curInfo && curInfo.c && curInfo.c.name) || (ci && ci.title) || '' });
-    costEl.hidden = !(s && s.cost != null);
-    if (s && s.cost != null) costEl.textContent = tr('chat.bill.cost', { cost: Number(s.cost).toFixed(4) }) + (s.ctx != null ? ` · ${Math.round(s.ctx)}%` : '');
+    const tk = s && s.tok;
+    costEl.hidden = !tk;
+    if (tk) costEl.textContent = tr('chat.tokens', { in: fmtTok(tk.in), cached: fmtTok(tk.cached), out: fmtTok(tk.out) }) + (s.ctx != null ? ' · ' + tr('chat.tokens.ctx', { n: Math.round(s.ctx) }) : '');
   }
   /**
    * 입력창 높이를 글 줄 수에 맞춘다 (테두리 포함, CSS .chat-ta 의 min-height 2.5줄 ~ max-height 8줄 안에서). 1:1 대화와 팀 채팅방(kit)이 같이 쓴다.
@@ -1004,7 +1012,6 @@ const OfficeChat = (() => {
     document.addEventListener('keydown', onKey, true);
     modal.addEventListener('mousedown', (e) => { if (e.target === modal && !st.busy) close(); });
     const warned = (() => { try { return localStorage.getItem('office.chatAutoWarned') === '1'; } catch (e) { return true; } })();
-    const billSeen = (() => { try { return localStorage.getItem('office.chatBillSeen') === '1'; } catch (e) { return true; } })(); // Claude 과금 안내를 이미 보고 대화를 시작한 적이 있는가
     const paint = () => {
       card.replaceChildren();
       card.appendChild(el('h3', 'chat-modal-h', tr('chat.new.title')));
@@ -1038,9 +1045,7 @@ const OfficeChat = (() => {
       // 꼭 알아야 하는 경고만 늘 보인다: 처음 쓰는 폴더의 신뢰 안내, 자동 수락 경고
       if (st.svc === 'claude' && st.cwd && !recent.includes(st.cwd)) card.appendChild(el('div', 'chat-ban note', tr('chat.trust')));
       if (((st.svc === 'claude' && cfg && cfg.auto_allow) || (st.svc === 'codex' && codexAuto)) && !warned) card.appendChild(el('div', 'chat-ban warn', tr('chat.new.auto_warn')));
-      // 과금 안내: Claude 로 처음 대화를 시작하기 전 한 번은 늘 보인다 (한 번 시작한 뒤에는 '옵션 더보기' 안에서만)
-      if (st.svc === 'claude' && !billSeen && !st.more) card.appendChild(el('div', 'chat-ban note', tr('chat.bill.claude')));
-      // 옵션 더보기: 승인 방식 · 최근 폴더 · 설치 안 된 서비스 · 과금 안내 (평소엔 접어 둔다)
+      // 옵션 더보기: 승인 방식 · 최근 폴더 · 설치 안 된 서비스 · Codex 안내 (평소엔 접어 둔다)
       const moreB = el('button', 'chat-link chat-more', tr(st.more ? 'chat.new.less' : 'chat.new.more')); moreB.type = 'button';
       moreB.addEventListener('click', () => { st.more = !st.more; paint(); });
       card.appendChild(moreB);
@@ -1074,8 +1079,7 @@ const OfficeChat = (() => {
           if (r.id === 'gemini') b.appendChild(el('div', 'chat-svc-n', tr('chat.gemini.install')));
           card.appendChild(b);
         }
-        if (st.svc === 'claude') card.appendChild(el('div', 'chat-ban note', tr('chat.bill.claude')));
-        else if (st.svc === 'codex') card.appendChild(el('div', 'chat-ban note', tr('chat.codex.note')));
+        if (st.svc === 'codex') card.appendChild(el('div', 'chat-ban note', tr('chat.codex.note')));
       }
       const err = el('div', 'chat-ban err'); err.hidden = true; card.appendChild(err);
       const acts = el('div', 'chat-modal-a');
@@ -1090,7 +1094,6 @@ const OfficeChat = (() => {
           const making = o.invoke('chat_new', { service: st.svc, cwd: st.cwd, mode: st.mode, trustAck: true });
           const r = await (LOAD ? LOAD.wrap(making, card, tr('chat.new.calling'), { delay: 120 }) : making); // 고양이를 부르는 동안 창을 덮는다
           if ((st.svc === 'claude' && cfg && cfg.auto_allow) || (st.svc === 'codex' && codexAuto)) { try { localStorage.setItem('office.chatAutoWarned', '1'); } catch (e) { /* 무시 */ } }
-          if (st.svc === 'claude') { try { localStorage.setItem('office.chatBillSeen', '1'); } catch (e) { /* 무시 */ } }
           close();
           if (r && r.key) o.onCreated(r.key, st.svc, st.breed);
         } catch (e) {

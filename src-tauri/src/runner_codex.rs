@@ -280,7 +280,7 @@ pub fn map_notification(method: &str, p: &Value, files: &mut HashMap<String, Vec
             let n = |k: &str| last.get(k).and_then(Value::as_u64).unwrap_or(0);
             let window = p.pointer("/tokenUsage/modelContextWindow").and_then(Value::as_f64).filter(|w| *w > 0.0);
             vec![AgentEvent::Usage {
-                input: n("inputTokens"),
+                input: n("inputTokens").saturating_sub(n("cachedInputTokens")), // Claude 와 같은 뜻으로: 입력 = 캐시에서 읽지 않은 것
                 output: n("outputTokens"),
                 cached: n("cachedInputTokens"),
                 cost_usd: None,
@@ -653,7 +653,7 @@ mod tests {
         let ev = map_notification("thread/tokenUsage/updated", &json!({"tokenUsage": {"last": {"inputTokens": 1000, "outputTokens": 20, "cachedInputTokens": 500, "totalTokens": 1020, "reasoningOutputTokens": 0}, "total": {}, "modelContextWindow": 100000}}), &mut f);
         match &ev[0] {
             AgentEvent::Usage { input, output, cached, context_pct, .. } => {
-                assert_eq!((*input, *output, *cached), (1000, 20, 500));
+                assert_eq!((*input, *output, *cached), (500, 20, 500));
                 assert!((context_pct.unwrap() - 1.0).abs() < 1e-9);
             }
             e => panic!("{e:?}"),
