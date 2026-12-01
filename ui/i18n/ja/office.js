@@ -93,6 +93,7 @@ I18N.add('ja', {
   "office.feed.btn": "おやつをあげる {n}",
   "office.feed.no": "おやつがありません — 承認や作業完了で集められます",
   "office.feed.yes": "残りのおやつ1個をこの猫にあげます (経験値 +1、食べるかゴロンと転がります)",
+  "office.report": "不具合を報告 (ログを送信)",
   "office.fs.enter": "全画面 (F11)",
   "office.fs.enter.mac": "全画面 (⌃⌘F)",
   "office.fs.exit": "ウィンドウモードへ (Esc)",

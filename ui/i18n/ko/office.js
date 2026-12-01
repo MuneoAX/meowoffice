@@ -93,6 +93,7 @@ I18N.add('ko', {
   "office.feed.btn": "간식 주기 {n}",
   "office.feed.no": "남은 간식이 없어요 — 결재·작업 완료로 모을 수 있어요",
   "office.feed.yes": "남은 간식 1개를 이 고양이에게 줍니다 (경험치 +1, 먹거나 발라당)",
+  "office.report": "오류 신고 (로그 보내기)",
   "office.fs.enter": "전체 화면 (F11)",
   "office.fs.enter.mac": "전체 화면 (⌃⌘F)",
   "office.fs.exit": "창 모드로 (Esc)",

@@ -93,6 +93,7 @@ I18N.add('en', {
   "office.feed.btn": "Give treat {n}",
   "office.feed.no": "No treats left — earn more by approving or finishing tasks",
   "office.feed.yes": "Gives this cat 1 treat (+1 XP; it eats it or rolls over)",
+  "office.report": "Report a problem (send logs)",
   "office.fs.enter": "Full screen (F11)",
   "office.fs.enter.mac": "Full screen (⌃⌘F)",
   "office.fs.exit": "Exit full screen (Esc)",

@@ -595,6 +595,7 @@
 
   // 위쪽 막대 아이콘 (선 아이콘, 24 칸)
   const ICON = {
+    bug: '<path d="m8 2 1.88 1.88"/><path d="M14.12 3.88 16 2"/><path d="M9 7.13v-1a3.003 3.003 0 1 1 6 0v1"/><path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6"/><path d="M12 20v-9"/><path d="M6.53 9C4.6 8.8 3 7.1 3 5"/><path d="M6 13H2"/><path d="M3 21c0-2.1 1.7-3.9 3.8-4"/><path d="M20.97 5c0 2.1-1.6 3.8-3.5 4"/><path d="M22 13h-4"/><path d="M17.2 17c2.1.1 3.8 1.9 3.8 4"/>',
     stamp: '<path d="M5 22h14"/><path d="M19.27 13.73A2.5 2.5 0 0 0 17.5 13h-11A2.5 2.5 0 0 0 4 15.5V17a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1.5c0-.66-.26-1.3-.73-1.77Z"/><path d="M14 13V8.5C14 7 15 7 15 5a3 3 0 0 0-3-3c-1.66 0-3 1-3 3s1 2 1 3.5V13"/>',
     fish: '<path d="M6.5 12c.94-3.46 4.94-6 8.5-6 3.56 0 6.06 2.54 7 6-.94 3.47-3.44 6-7 6s-7.56-2.53-8.5-6Z"/><path d="M18 12v.5"/><path d="M16 17.93a9.77 9.77 0 0 1 0-11.86"/><path d="M7 10.67C7 8 5.58 5.97 2.73 5.5c-1 1.5-1 5 .23 6.5-1.24 1.5-1.24 5-.23 6.5C5.58 18.03 7 16 7 13.33"/>',
     volOn: '<path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>',
@@ -2146,6 +2147,16 @@
   fsBtn.innerHTML = svg('max');
   fsBtn.onclick = async () => setFull(!(await isFull()));
   (document.querySelector('.topbar') || document.getElementById('stage')).appendChild(fsBtn); // 위쪽 막대 안으로
+  // 오류 신고: 설정 › 정보의 로그 보내기 작성 칸을 바로 연다
+  const reportBtn = document.createElement('button');
+  reportBtn.type = 'button';
+  reportBtn.className = 'ib';
+  reportBtn.dataset.i18nTitle = 'office.report';
+  reportBtn.title = t('office.report');
+  reportBtn.setAttribute('aria-label', t('office.report'));
+  reportBtn.innerHTML = svg('bug');
+  reportBtn.onclick = () => settings && settings.open('report');
+  fsBtn.before(reportBtn);
   window.addEventListener('keydown', async (e) => {
     if (e.key === 'F11' || (I18N.mac && e.metaKey && e.ctrlKey && e.code === 'KeyF')) { e.preventDefault(); setFull(!(await isFull())); } // preventDefault: 기본 메뉴의 ⌃⌘F(toggleFullScreen, Dock 없는 앱엔 무효)로 넘기지 않음
     else if (e.key === 'Escape' && tauriWin && (await isFull())) setFull(false);

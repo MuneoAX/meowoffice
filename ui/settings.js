@@ -752,7 +752,7 @@ const MeowSettings = (() => {
     /**
      * 설정 열기.
      * 서비스 훅·연동 사본을 설정 파일 기준으로 맞추고, get_config 결과(Cfg)로 모든 입력·표시를 채운 뒤 지정한 메뉴(기본 일반)로 보이게 한다. 설정을 못 읽으면 API 설정 저장은 건드리지 않도록 apiCfgLoaded=false 로 둔다.
-     * @param {string} [pane="general"] 메뉴 이름(general|alerts|claude|chatgpt|antigravity|info)
+     * @param {string} [pane="general"] 메뉴 이름(general|alerts|claude|chatgpt|antigravity|info), report 면 정보 메뉴에 로그 보내기 작성 칸을 펼쳐 연다(오피스 위쪽 신고 단추)
      * @returns {Promise<void>}
      * @see Tauri 명령 get_config, refreshHook, refreshProviders, renderKinds, syncAutoAllow, syncApiKey, setSideStatus, setSettingsPane
      */
@@ -798,8 +798,9 @@ const MeowSettings = (() => {
       }
       setConn("", "");
       setSideStatus();
-      setSettingsPane(pane || "general");
+      setSettingsPane(pane === "report" ? "info" : pane || "general");
       dropEl.hidden = false;
+      if (pane === "report" && logSend.hidden) $("btn-log-open-send").click();
     }
     /**
      * 설정값(get_config)에 따라 달라지는 문구를 현재 언어로 그린다: 데스크톱 앱 안내·Claude 메뉴 상태·Claude Code 연동 알약.
