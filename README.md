@@ -95,13 +95,13 @@ are **undocumented endpoints** that each CLI uses internally.
 - This app does not refresh tokens and never writes tokens into the CLIs' config folders. It sends no requests other than usage and session lookups.
 - Codex and Antigravity can be turned off in Settings.
 
-## Optional features that may be risky (off by default)
+## Optional features that may be risky
 
 | Feature | What it does | Risk |
 |---|---|---|
-| Claude Code integration (permission requests) | Adds an HTTP hook to `~/.claude/settings.json` (backed up first) and receives permission requests as cards | The hook only listens on `127.0.0.1` and is verified with a random token |
-| **Auto-accept mode** | **Accepts permission requests immediately without asking** | The AI's file edits and commands run without confirmation. Prompt injections run too, so a confirmation dialog appears when you turn it on |
-| Codex · Antigravity hooks | Adds hooks to each app's settings | Same as the Claude Code integration |
+| Claude Code integration (permission requests · finished tasks) | **On by default** (from 0.6.16, turned on once at first launch if Claude Code is installed — without it, finished tasks give no treats or alerts). Adds an HTTP hook to `~/.claude/settings.json` (backed up first) and receives permission requests as cards. Stays off once you turn it off in Settings | The hook only listens on `127.0.0.1` and is verified with a random token |
+| **Auto-accept mode** | Off by default. **Accepts permission requests immediately without asking** | The AI's file edits and commands run without confirmation. Prompt injections run too, so a confirmation dialog appears when you turn it on |
+| Codex · Antigravity hooks | Adds hooks to each app's settings (Codex off by default, Antigravity on by default) | Same as the Claude Code integration |
 
 ## Build
 
