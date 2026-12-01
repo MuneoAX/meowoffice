@@ -702,7 +702,13 @@ const OfficeChat = (() => {
     costEl.hidden = !(s && s.cost != null);
     if (s && s.cost != null) costEl.textContent = tr('chat.bill.cost', { cost: Number(s.cost).toFixed(4) }) + (s.ctx != null ? ` · ${Math.round(s.ctx)}%` : '');
   }
-  const autosize = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 8 * 20 + 16) + 'px'; };
+  /**
+   * 입력창 높이를 글 줄 수에 맞춘다 (테두리 포함, CSS .chat-ta 의 min-height 2.5줄 ~ max-height 8줄 안에서). 1:1 대화와 팀 채팅방(kit)이 같이 쓴다.
+   * @param {HTMLTextAreaElement} x 입력창
+   * @returns {void}
+   */
+  const autosizeTa = (x) => { x.style.height = 'auto'; x.style.height = x.scrollHeight + x.offsetHeight - x.clientHeight + 'px'; };
+  const autosize = () => autosizeTa(ta);
   const draftKey = () => 'office.chatDraft.' + cur;
   const saveDraft = () => { if (!cur) return; try { if (ta.value) sessionStorage.setItem(draftKey(), ta.value); else sessionStorage.removeItem(draftKey()); } catch (e) { /* 무시 */ } };
   const loadDraft = () => { try { ta.value = (cur && sessionStorage.getItem(draftKey())) || ''; } catch (e) { ta.value = ''; } autosize(); };
@@ -1166,6 +1172,6 @@ const OfficeChat = (() => {
   }
 
   /** 항목 그리기 공통 도구 (팀 채팅방 team.js 가 같은 말풍선·마크다운·도구·결재 줄을 쓴다). */
-  const kit = { el, build, paintAsst, paintTool, paintPerm, fillPerm, svcOf, kindOf, errText, isBusyState: (st) => BUSY.has(st) };
+  const kit = { el, build, paintAsst, paintTool, paintPerm, fillPerm, svcOf, kindOf, errText, autosize: autosizeTa, isBusyState: (st) => BUSY.has(st) };
   return { init, show, hide, isOpen, setInfo, onEvent, openNew, kit, mountExtra, showExtra, extraOpen };
 })();

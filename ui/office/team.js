@@ -354,7 +354,7 @@ const OfficeTeam = (() => {
     sendBtn.disabled = r.running ? r.stopping : false;
     if (!endArm) endBtn.textContent = tr(r.ended ? 'team.del' : 'team.end');
   }
-  const autosize = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 8 * 20 + 16) + 'px'; };
+  const autosize = () => K().autosize(ta); // 입력창 높이 맞춤은 1:1 대화와 같은 것(kit)
   const disarm = () => { if (endArm) { clearTimeout(endArm); endArm = 0; } if (endBtn) endBtn.classList.remove('pri'); };
   /**
    * 방 상태가 바뀜: 화면에 붙어 있으면 다시 그리고, 목록(팀 업무 탭)에 알리고, 곧 저장한다.
