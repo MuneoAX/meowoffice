@@ -3639,6 +3639,23 @@ fn main() {
             Err(e) => log::warn!("Antigravity 연동 기본값 저장 실패(다음 시작 때 다시): {e}"),
         }
     }
+    // Claude Code 연동 기본 켬(0.6.16): 작업 완료 간식·로컬 세션 알림이 Stop 훅에 달려 있어 꺼 두면 간식이 안 생긴다. 이전 설치에도 한 번만 켜고, 그 뒤 사용자가 끄면 그대로 둔다.
+    // Claude Code 설정 폴더가 없으면(미설치) 폴더를 만들지 않게 건너뛰고 다음 시작 때 다시. 설정 파일을 못 읽은 때도 건너뛴다(위와 같은 이유).
+    if !loaded.config.perm_hook_defaulted && (loaded.created || loaded.note.is_none()) && config::claude_dir(&loaded.config).is_dir() {
+        let mut c = loaded.config.clone();
+        c.perm_hook_defaulted = true;
+        if !c.permission_hook {
+            log::info!("Claude Code 권한 요청·작업 완료 연동: 기본값 켬 적용(한 번만)");
+        }
+        c.permission_hook = true;
+        if c.hook_token.is_empty() {
+            c.hook_token = config::new_token();
+        }
+        match config::save(&loaded.path, &c) {
+            Ok(()) => loaded.config = c,
+            Err(e) => log::warn!("Claude Code 연동 기본값 저장 실패(다음 시작 때 다시): {e}"),
+        }
+    }
     // 연동 켜져 있으면 훅 자가 치유(포트·토큰 변경, 수동 삭제 대비).
     if loaded.config.permission_hook && !loaded.config.hook_token.is_empty() {
         let c = &loaded.config;

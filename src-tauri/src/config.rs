@@ -57,9 +57,15 @@ pub struct Config {
     pub muted_alert_kinds: Vec<String>,
     /// Claude Code 연동: 권한 요청을 알림 카드에서 수락/거절(settings.json 에 HTTP 훅 등록).
     ///
-    /// 기본값 false. 켜져 있으면 기동 시 `hook::apply` 로 훅을 다시 맞춘다.
+    /// 기본값 false 지만 Claude Code 가 설치돼 있으면 앱 시작 때 `perm_hook_defaulted` 로 한 번 켠다(작업 완료 간식·로컬 세션 알림이 이 훅에 달려 있음).
+    /// 켜져 있으면 기동 시 `hook::apply` 로 훅을 다시 맞춘다.
     #[serde(default)]
     pub permission_hook: bool,
+    /// Claude Code 연동 기본 켬을 이미 적용했는지 (한 번만 켜고 그 뒤로는 사용자 선택을 따름).
+    ///
+    /// 기본값 false.
+    #[serde(default)]
+    pub perm_hook_defaulted: bool,
     /// 자동 수락: 권한 요청을 카드 없이 바로 수락(선택지를 고르는 질문·계획 승인은 제외). permission_hook 필요.
     ///
     /// 기본값 false.
@@ -199,6 +205,7 @@ impl Default for Config {
             local_alerts: true,
             muted_alert_kinds: Vec::new(),
             permission_hook: false,
+            perm_hook_defaulted: false,
             auto_allow: false,
             hook_port: 47821,
             hook_token: String::new(),
@@ -322,7 +329,7 @@ local_alerts = true
 # local_done · local_input · agent · codex_done · agy_done · remote_input · remote_review · update · status
 muted_alert_kinds = []
 
-# Claude Code 연동: 권한 요청을 알림 카드에서 수락/거절 (설정 화면에서 켜기 권장 — 훅 자동 등록).
+# Claude Code 연동: 권한 요청을 알림 카드에서 수락/거절, 작업 완료 간식·알림 (Claude Code 가 있으면 첫 시작 때 자동으로 켬 — 설정 화면에서 끌 수 있음).
 permission_hook = false
 
 # 자동 수락: 권한 요청을 카드 없이 바로 수락(질문 선택지·계획 승인은 카드로 표시). permission_hook 필요.
