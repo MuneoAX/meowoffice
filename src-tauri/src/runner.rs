@@ -10,6 +10,7 @@
 
 use crate::appserver::AppServer;
 use crate::jobobj::Job;
+use crate::chatstore::{self, SavedChat};
 use crate::{chatlog, codex, config, local, office, permit, runner_claude, runner_codex};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -784,8 +785,55 @@ pub struct Runner {
     /// 서비스 세션 id → None(턴 진행 중) | Some(끝난 시각). 전역 훅 중복 방지용(`is_owned`).
     owned: Mutex<HashMap<String, Option<Instant>>>,
     pub codex: Mutex<CodexSlot>,
+    /// 보관함(`chatstore`)에 적어 둔 1:1 대화 정보(열쇠 → 정보). 앱을 다시 켜면 여기서 세션을 되살린다.
+    /// 잠금 순서: `sessions` → `saved` (거꾸로 잡지 않는다).
+    saved: Mutex<HashMap<String, SavedChat>>,
     app: OnceLock<AppHandle>,
     stopping: AtomicBool,
+}
+
+/// 보관함 정보로 세션을 되살린다(대기 상태). 마지막 활동 시각은 저장된 값을 이어 쓴다.
+///
+/// # 반환
+/// 세션과, `last_touch` 를 저장된 마지막 활동 시각만큼 되돌려 맞췄는지(못 맞추면 지금 시각).
+fn session_from_saved(c: &SavedChat) -> (Session, bool) {
+    let (cwd, ok) = match check_cwd_real(&c.cwd) {
+        Ok(p) => (p, true),
+        Err(_) => (PathBuf::from(&c.cwd), false),
+    };
+    let mut s = Session::new(c.service, &c.id, cwd, ok, c.mode, c.title.clone(), c.trusted);
+    s.fork_src = c.fork_src.clone();
+    s.started = c.started;
+    s.adopted = c.adopted;
+    s.turn_no = c.turn_no;
+    s.started_at = c.started_at.clone();
+    s.last_at = c.last_at.clone();
+    let back = Instant::now().checked_sub(chatstore::since(&c.last_at));
+    if let Some(t) = back {
+        s.last_touch = t;
+    }
+    (s, back.is_some())
+}
+
+/// 세션 → 보관함 정보. 열기만 하고 이 앱에서 말한 적 없는 세션(adopted, 턴 0)과 Gemini 는 남기지 않는다.
+fn saved_of(s: &Session) -> Option<SavedChat> {
+    if (s.adopted && s.turn_no == 0) || s.service == Service::Gemini {
+        return None;
+    }
+    Some(SavedChat {
+        service: s.service,
+        id: s.id.clone(),
+        cwd: s.cwd.to_string_lossy().into_owned(),
+        mode: s.mode,
+        title: s.title.clone(),
+        trusted: s.trusted,
+        fork_src: s.fork_src.clone(),
+        started: s.started,
+        adopted: s.adopted,
+        started_at: s.started_at.clone(),
+        last_at: s.last_at.clone(),
+        turn_no: s.turn_no,
+    })
 }
 
 impl Runner {
@@ -796,13 +844,67 @@ impl Runner {
             active: AtomicUsize::new(0),
             owned: Mutex::new(HashMap::new()),
             codex: Mutex::new(CodexSlot::default()),
+            saved: Mutex::new(HashMap::new()),
             app: OnceLock::new(),
             stopping: AtomicBool::new(false),
         })
     }
 
+    // ── 보관(앱을 다시 켜도 이어지게) ───────────────────────────────────────
+
+    /// 보관함을 읽어 들인다(시작 때 1회). 정리 시간(`PRUNE_AFTER`) 안에 활동한 세션은 바로 등록부에 되살려
+    /// 사무실 고양이·대화 목록이 그대로 보이게 하고, 나머지는 열 때(`ensure_session`) 보관된 승인 방식·작업 폴더로 되살린다.
+    fn restore_saved(&self) {
+        let list = chatstore::load_chats();
+        let n = list.len();
+        let mut live = 0;
+        let mut g = self.sessions.lock().unwrap();
+        let mut saved = self.saved.lock().unwrap();
+        for c in list {
+            let key = c.service.key(&c.id);
+            if chatstore::since(&c.last_at) < PRUNE_AFTER && !g.contains_key(&key) {
+                let (s, backdated) = session_from_saved(&c);
+                if backdated {
+                    g.insert(key.clone(), s);
+                    live += 1;
+                }
+            }
+            saved.insert(key, c);
+        }
+        log::info!("대화 보관함: {n}개 읽음, {live}개 되살림");
+    }
+
+    /// 세션 정보를 보관함에 적는다(`sessions` 잠금을 쥔 채 호출). 바뀌었으면 true.
+    fn remember(&self, s: &Session) -> bool {
+        let Some(c) = saved_of(s) else { return false };
+        let mut saved = self.saved.lock().unwrap();
+        if saved.get(&s.key) == Some(&c) {
+            return false;
+        }
+        saved.insert(s.key.clone(), c);
+        true
+    }
+
+    /// 보관함을 파일에 쓴다(잠금 밖에서 쓰기).
+    fn flush(&self) {
+        let v: Vec<SavedChat> = self.saved.lock().unwrap().values().cloned().collect();
+        chatstore::save_chats(v);
+    }
+
+    /// 열쇠의 세션 정보를 보관함에 적고, 바뀌었으면 파일에 쓴다.
+    fn persist(&self, key: &str) {
+        let changed = {
+            let g = self.sessions.lock().unwrap();
+            g.get(key).is_some_and(|s| self.remember(s))
+        };
+        if changed {
+            self.flush();
+        }
+    }
+
     /// 앱 핸들을 붙이고 감시 스레드를 시작한다(setup 에서 1회).
     pub fn start(self: &Arc<Self>, app: AppHandle) {
+        self.restore_saved();
         let _ = self.app.set(app);
         let rt = self.clone();
         std::thread::spawn(move || {
@@ -990,6 +1092,9 @@ impl Runner {
             }
             acts
         };
+        if end.is_some() {
+            self.persist(key); // 턴이 끝남: 마지막 활동 시각·제목을 보관함에
+        }
         self.run_actions(key, acts);
     }
 
@@ -1008,21 +1113,28 @@ impl Runner {
 
     /// Claude: 첫 `init` 을 본 뒤 호출 — 기록이 생겼음을 표시하고 갈라 나온 출처를 지운다. id 가 다르면 열쇠를 바꾼다.
     pub fn mark_started(&self, key: &str, session_id: &str) -> String {
-        let mut g = self.sessions.lock().unwrap();
-        let Some(mut s) = g.remove(key) else { return key.to_string() };
-        s.started = true;
-        s.fork_src = None;
-        if !session_id.is_empty() && s.id != session_id {
-            self.owned.lock().unwrap().insert(session_id.to_string(), None);
-            s.id = session_id.to_string();
-            s.key = s.service.key(session_id);
-            let to = s.key.clone();
-            self.emit_in(&mut s, AgentEvent::Rekey { to: to.clone() });
+        let to = {
+            let mut g = self.sessions.lock().unwrap();
+            let Some(mut s) = g.remove(key) else { return key.to_string() };
+            s.started = true;
+            s.fork_src = None;
+            let to = if !session_id.is_empty() && s.id != session_id {
+                self.owned.lock().unwrap().insert(session_id.to_string(), None);
+                s.id = session_id.to_string();
+                s.key = s.service.key(session_id);
+                let to = s.key.clone();
+                self.emit_in(&mut s, AgentEvent::Rekey { to: to.clone() });
+                self.saved.lock().unwrap().remove(key);
+                to
+            } else {
+                key.to_string()
+            };
+            self.remember(&s);
             g.insert(to.clone(), s);
-            return to;
-        }
-        g.insert(key.to_string(), s);
-        key.to_string()
+            to
+        };
+        self.flush(); // 기록이 생김(이후 --resume)·열쇠가 바뀜: 다시 켜도 같은 세션으로 이어지게
+        to
     }
 
     /// 승인 카드 수명 사건(`permit::Host::chat_approval` 이 호출). `sid` = 서비스 세션 id.
@@ -1210,6 +1322,13 @@ impl Runner {
         if self.sessions.lock().unwrap().contains_key(key) {
             return Ok(());
         }
+        // 보관함에 있으면(이 앱에서 만들었거나 이어 쓴 대화) 저장된 승인 방식·작업 폴더·사본 출처로 되살린다 — 첫 턴 전이라 기록 파일이 없어도 된다.
+        let kept = self.saved.lock().unwrap().get(key).cloned();
+        if let Some(c) = kept {
+            let (s, _) = session_from_saved(&c);
+            self.sessions.lock().unwrap().entry(key.to_string()).or_insert(s);
+            return Ok(());
+        }
         let (svc, id) = Service::parse_key(key).ok_or("not_found")?;
         let s = match svc {
             Service::Claude => {
@@ -1347,6 +1466,7 @@ impl Runner {
             }
             Service::Gemini => return Err("unsupported".into()),
         };
+        self.persist(&key);
         Ok(json!({ "key": key }))
     }
 
@@ -1380,6 +1500,7 @@ impl Runner {
             }
             Service::Gemini => return Err("unsupported".into()),
         };
+        self.persist(&new_key);
         Ok(json!({ "key": new_key }))
     }
 
@@ -1441,6 +1562,9 @@ impl Runner {
         if acts.contains(&Action::RejectBusy) {
             return Err("busy_limit".into());
         }
+        if start.is_some() {
+            self.persist(key); // 이 앱에서 말을 보냄(열기만 했던 세션도 이제 보관)
+        }
         match start {
             Some(Start::Claude(plan)) => {
                 // 터미널에서 끝나 떠 있던 "응답 완료" 카드 해소 — 소유 세션은 전역 훅(session_event)이 건너뛰어 UserPromptSubmit 이 닿지 않는다.
@@ -1501,6 +1625,9 @@ impl Runner {
             g.remove(key);
             r
         };
+        if self.saved.lock().unwrap().remove(key).is_some() {
+            self.flush(); // 닫은 대화는 다시 켜도 되살리지 않는다
+        }
         self.owned.lock().unwrap().remove(&id);
         if service == Service::Codex && loaded {
             let rt = self.clone();

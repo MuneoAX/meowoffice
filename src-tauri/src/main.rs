@@ -32,6 +32,7 @@ mod appserver;
 mod applog;
 mod autostart;
 mod chatlog;
+mod chatstore;
 mod codex;
 mod config;
 mod crypto;
@@ -3941,6 +3942,11 @@ fn main() {
             runner::chat_fork,
             runner::chat_takeover,
             runner::chat_close,
+            chatstore::team_store_load,
+            chatstore::team_store_save,
+            chatstore::minutes_save,
+            chatstore::minutes_open,
+            chatstore::minutes_dir_open,
             runner::pick_folder,
             exports::export_pick,
             exports::export_analyze,
