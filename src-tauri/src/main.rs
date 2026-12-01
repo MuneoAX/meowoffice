@@ -3145,10 +3145,10 @@ fn open_link(target: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// 로컬 세션 카드 클릭. 데스크톱 앱에서 만든 세션이면(설정 켜짐) 앱의 해당 세션으로,
-/// 아니면 새 터미널에서 `claude --resume` 실행. 실행 중인 터미널 세션은 중복 실행을 피해 "active" 반환(프론트가 명령 복사).
+/// 로컬 세션(Claude·Codex) 카드 클릭. 설정 '데스크톱 앱으로 열기'가 켜져 있으면 앱으로(Claude 는 앱에서 만든 세션일 때만),
+/// 아니면 새 터미널에서 `claude --resume`·`codex resume` 실행. 실행 중인 터미널 세션은 중복 실행을 피해 "active" 반환(프론트가 명령 복사).
 ///
-/// id 는 영숫자·하이픈만 허용한다. 데스크톱 앱 이동(Claude 만) → `active` 이면 "active" → Windows 는 Windows Terminal(`wt`), 없으면 새 PowerShell 콘솔 / macOS 는 Terminal.app 순으로 시도한다.
+/// id 는 영숫자·하이픈만 허용한다. 데스크톱 앱 이동(설정 켜짐: Codex 는 앱 링크, Claude 는 앱에서 만든 세션) → `active` 이면 "active" → Windows 는 Windows Terminal(`wt`), 없으면 새 PowerShell 콘솔 / macOS 는 Terminal.app 순으로 시도한다.
 /// 이어 가는 명령은 Claude `claude --resume <id>`, Codex `codex resume <id>`.
 ///
 /// # 인자
@@ -3173,9 +3173,18 @@ fn open_local_session(id: String, cwd: String, active: bool, tool: Option<String
     let prog: String = if codex { codex::cli_path().ok_or_else(|| i18n::t("err.codex_cli_missing"))?.display().to_string() } else { "claude".into() };
     let resume: [&str; 2] = if codex { ["resume", &id] } else { ["--resume", &id] };
     log::debug!("세션 열기: {} active={active}", if codex { "codex" } else { "claude" });
-    if !codex && config::load().config.open_in_desktop && desktop_app_installed() {
-        if let Some(local) = desktop_session_for(&id) {
-            open_link(&format!("claude://claude.ai/epitaxy/{local}"))?;
+    if config::load().config.open_in_desktop {
+        // 데스크톱 앱으로 열기(설정 켜짐): Codex 는 앱 링크, Claude 는 앱에서 만든 세션일 때만
+        // shortcut: Codex 앱 설치 여부는 확인하지 않음(CLI 만 있는 사용자가 설정을 켜면 터미널로 안 감), 그런 사용자 보고가 오면 설치 확인 추가
+        let link = if codex {
+            Some(codex::thread_url(&id)).filter(|u| !u.is_empty())
+        } else if desktop_app_installed() {
+            desktop_session_for(&id).map(|local| format!("claude://claude.ai/epitaxy/{local}"))
+        } else {
+            None
+        };
+        if let Some(link) = link {
+            open_link(&link)?;
             return Ok("desktop");
         }
     }
@@ -3211,7 +3220,9 @@ fn open_local_session(id: String, cwd: String, active: bool, tool: Option<String
             directories::BaseDirs::new().map(|b| b.home_dir().display().to_string()).unwrap_or_else(|| "/".into())
         };
         let q = |x: &str| format!("'{}'", x.replace('\'', r"'\''"));
-        shellpath::run_in_terminal(&format!("cd {} && {} {} {}", q(&dir), q(&prog), resume[0], resume[1]))?;
+        // Claude 는 맨 `claude` 로(셸 alias 가 먹게), Codex 는 앱이 찾은 경로라 공백이 있을 수 있어 인용
+        let prog = if codex { q(&prog) } else { prog };
+        shellpath::run_in_terminal(&format!("cd {} && {} {} {}", q(&dir), prog, resume[0], resume[1]))?;
     }
     Ok("terminal")
 }

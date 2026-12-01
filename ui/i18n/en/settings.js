@@ -33,7 +33,7 @@ I18N.add('en', {
   "settings.autostart.title.mac": "Start at login",
   "settings.autostart.desc": "Starts in the tray when your PC turns on.",
   "settings.autostart.desc.mac": "Starts in the menu bar when you log in to your Mac.",
-  "settings.desktop.title": "Open sessions and links in the Claude desktop app",
+  "settings.desktop.title": "Open sessions and links in the desktop app (Claude · Codex)",
   "settings.desktop.hint.on": "If the Claude desktop app is installed, links open there instead of your browser.",
   "settings.desktop.hint.off": "The Claude desktop app isn't installed, so links open in your browser.",
   "settings.ontop.title": "Keep the office window on top",

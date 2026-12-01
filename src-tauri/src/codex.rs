@@ -1066,8 +1066,8 @@ pub fn is_uuid_like(id: &str) -> bool {
 /// "codex://threads/<id>". id 가 uuid 꼴이 아니면 빈 문자열.
 ///
 /// # 참조
-/// `is_uuid_like`. `collect_sessions` 가 호출.
-fn thread_url(id: &str) -> String {
+/// `is_uuid_like`. `collect_sessions`, main.rs `open_local_session` 이 호출.
+pub fn thread_url(id: &str) -> String {
     if is_uuid_like(id) {
         format!("codex://threads/{id}")
     } else {

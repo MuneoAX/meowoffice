@@ -786,7 +786,6 @@ const MeowSettings = (() => {
           $("in-api-key").value = "";
           $("in-api-alloc").value = c.api_allocated_usd > 0 ? String(c.api_allocated_usd) : "";
           syncApiKey();
-          $("in-desktop").disabled = !c.desktop_app && !c.open_in_desktop;
           $("app-version").textContent = c.version || "—";
           $("side-version").textContent = c.version || "—";
           $("sys-os").textContent = c.os || "—";

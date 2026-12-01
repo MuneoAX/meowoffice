@@ -33,7 +33,7 @@ I18N.add('ko', {
   "settings.autostart.title.mac": "로그인 시 자동 시작",
   "settings.autostart.desc": "PC 를 켜면 트레이에 자동으로 실행합니다.",
   "settings.autostart.desc.mac": "Mac 에 로그인하면 메뉴 막대에 자동으로 실행합니다.",
-  "settings.desktop.title": "세션·링크를 Claude 데스크톱 앱으로 열기",
+  "settings.desktop.title": "세션·링크를 데스크톱 앱(Claude·Codex)으로 열기",
   "settings.desktop.hint.on": "Claude 데스크톱 앱이 설치돼 있으면 브라우저 대신 앱에서 엽니다.",
   "settings.desktop.hint.off": "Claude 데스크톱 앱이 설치돼 있지 않습니다 — 브라우저로 엽니다.",
   "settings.ontop.title": "오피스 창을 항상 위에 표시",

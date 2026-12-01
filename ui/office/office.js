@@ -1255,7 +1255,7 @@
   // 세션·알림 열기: 로컬 = 데스크톱 앱 세션이면 앱, 실행 중이면 브라우저(원격 제어 세션 또는 세션 목록), 끝났으면 새 터미널에서 재개 · 클라우드·알림 = 링크
   /**
    * 세션·알림 열기.
-   * 로컬 세션: 앱 안이 아니면 새 창, 앱이면 open_local_session 결과에 따라 실행 중이면 브라우저(원격 제어 링크 또는 세션 목록), 데스크톱 앱이면 앱, 끝난 세션은 새 터미널에서 재개한다.
+   * 로컬 세션(Claude·Codex): 앱 안이 아니면 새 창, 앱이면 open_local_session 결과에 따라 실행 중이면 브라우저(원격 제어 링크 또는 세션 목록, Codex 는 끝난 뒤에 열라는 안내), 데스크톱 앱이면 앱, 끝난 세션은 새 터미널에서 재개한다.
    * 클라우드·링크는 open_url. 로컬 세션 알림은 같은 프로젝트의 실행 중 로컬 세션을 같은 방식으로 열고, 없으면 세션 목록 페이지를 연다.
    * @param {?OpenTarget} o 여는 방법 (없으면 아무것도 안 함)
    * @returns {Promise<void>}
@@ -1278,8 +1278,8 @@
       return;
     }
     if (o.kind === 'alert' && !o.url) {
-      // 로컬 세션 알림: 같은 프로젝트의 실행 중 로컬 세션을 같은 방식으로 열고, 없으면 브라우저에 세션 목록
-      const info = [...live.sessions.values()].find((x) => x.open && x.open.kind === 'local' && o.project && x.project === o.project);
+      // 로컬 세션 알림: 같은 서비스·프로젝트의 실행 중 로컬 세션을 같은 방식으로 열고, 없으면 브라우저에 세션 목록
+      const info = [...live.sessions.values()].find((x) => x.open && x.open.kind === 'local' && o.project && x.project === o.project && x.provider === (o.provider || 'claude'));
       if (info) return openTarget(info.open);
       o = { kind: 'url', url: 'https://claude.ai/code' };
     }
@@ -1877,8 +1877,8 @@
       for (const ps of snap.sessions || []) {
         if (!ps.status) continue;
         const k = 'P:' + n + ':' + ps.id;
-        // 열기: 링크가 있으면 링크, Codex 는 터미널에서 `codex resume` (답변 중이면 열지 않음)
-        const open = ps.url ? { kind: 'url', url: ps.url } : n === 'chatgpt' && ps.id ? { kind: 'local', tool: 'codex', id: ps.id, cwd: ps.cwd || '', active: ps.status === 'busy' } : null;
+        // 열기: Codex 는 open_local_session 이 정함(설정 '데스크톱 앱으로 열기'면 앱 링크, 아니면 터미널에서 `codex resume`·답변 중이면 열지 않음), 그 밖은 링크
+        const open = n === 'chatgpt' && ps.id ? { kind: 'local', tool: 'codex', id: ps.id, cwd: ps.cwd || '', active: ps.status === 'busy' } : ps.url ? { kind: 'url', url: ps.url } : null;
         seen.set(k, { key: k, provider: n, busy: ps.status === 'busy', project: ps.project, title: ps.title, lastAt: ps.last_at || '', startedAt: ps.started_at || '', open });
       }
     });

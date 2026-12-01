@@ -251,7 +251,7 @@ const OfficePanel = (() => {
       const en = e.target.closest('[data-ended]');
       if (en) { const x = (lastData && lastData.ended || [])[+en.dataset.ended]; if (x) onOpen(x.open); return; }
       const alr = e.target.closest('[data-al]');
-      if (alr) { const a = shownAlerts[+alr.dataset.al]; if (a) onOpen({ kind: 'alert', url: a.url || '', project: a.project || '' }); return; }
+      if (alr) { const a = shownAlerts[+alr.dataset.al]; if (a) onOpen({ kind: 'alert', url: a.url || '', project: a.project || '', provider: a.provider }); return; }
       const row = e.target.closest('[data-cat]');
       if (row) { select(row.dataset.cat); onFocus(row.dataset.cat); }
       if (e.target.closest('[data-usage]')) onUsage(overTab); // 지금 고른 서비스 탭으로 상세를 연다

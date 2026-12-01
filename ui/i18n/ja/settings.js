@@ -33,7 +33,7 @@ I18N.add('ja', {
   "settings.autostart.title.mac": "ログイン時に自動起動",
   "settings.autostart.desc": "PC の起動時にトレイで自動的に実行します。",
   "settings.autostart.desc.mac": "Mac にログインするとメニューバーで自動的に実行します。",
-  "settings.desktop.title": "セッション・リンクを Claude デスクトップアプリで開く",
+  "settings.desktop.title": "セッション・リンクをデスクトップアプリ (Claude・Codex) で開く",
   "settings.desktop.hint.on": "Claude デスクトップアプリがインストールされていれば、ブラウザーの代わりにアプリで開きます。",
   "settings.desktop.hint.off": "Claude デスクトップアプリがインストールされていません — ブラウザーで開きます。",
   "settings.ontop.title": "オフィスウィンドウを常に手前に表示",
