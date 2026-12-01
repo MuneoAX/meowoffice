@@ -89,11 +89,11 @@
 .chat-perm-qt { font-weight: 600; margin-bottom: 4px; }
 .chat-perm-opts, .chat-perm-acts { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
 .chat-cost { padding: 2px 16px; font-size: 11px; color: var(--sub); }
-.chat-form { display: flex; align-items: flex-end; gap: 8px; padding: 8px 12px 12px; border-top: 1px solid var(--line); }
+.chat-form { display: flex; align-items: stretch; gap: 8px; padding: 8px 12px 12px; border-top: 1px solid var(--line); }
 .chat-ta { flex: 1; resize: none; border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; font: 13.5px/20px var(--font); background: rgba(255, 255, 255, 0.9); color: var(--ink); outline: none; max-height: 176px; }
 .chat-ta:focus { border-color: var(--pri); }
 .chat-ta:disabled { opacity: 0.6; }
-.chat-send { border: 0; border-radius: 12px; padding: 9px 16px; background: var(--pri-grad); color: #fff; font: 700 13px/1 var(--font); cursor: pointer; flex: none; }
+.chat-send { border: 0; border-radius: 12px; padding: 0 16px; /* 높이는 입력창을 따라감(.chat-form stretch) */ background: var(--pri-grad); color: #fff; font: 700 13px/1 var(--font); cursor: pointer; flex: none; }
 .chat-send.stop { background: #e5534b; }
 .chat-send:disabled { opacity: 0.45; cursor: default; }
 .chat-menu { position: absolute; top: 48px; right: 44px; background: #fff; border-radius: 12px; box-shadow: 0 8px 24px rgba(30, 40, 80, 0.2); padding: 6px; display: flex; flex-direction: column; z-index: 4; }
