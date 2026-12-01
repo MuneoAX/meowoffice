@@ -42,6 +42,8 @@ jobs:
     continue-on-error: ${{ startsWith(matrix.os, 'macos') }}
     env:
       HAS_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+      # self-hosted 맥에는 CI 가 없어 tauri 가 DMG 꾸미기 AppleScript(Finder 제어)를 돌리다 서비스 계정에서 시간 초과(-1712) → CI=true 면 --skip-jenkins 로 건너뜀
+      CI: "true"
       # 붙일 릴리스 태그: 수동 실행은 입력값, 태그 push 는 그 태그
       TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
     steps:
