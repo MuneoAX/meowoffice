@@ -139,10 +139,8 @@ const OfficeTeam = (() => {
     })) });
     const data = dump();
     o.invoke('team_store_save', { data }).catch((e) => bad('store', e));
-    try { localStorage.setItem(STORE, data); } catch (e) {
-      const old = [...rooms.values()].filter((r) => r.ended && !showing(r)).sort((a, b) => a.lastAt - b.lastAt)[0];
-      if (old) { rooms.delete(old.id); try { localStorage.setItem(STORE, dump()); } catch (e2) { /* 비춰 두기만 못 할 뿐 파일에는 남는다 */ } }
-    }
+    // 사본(localStorage)이 차면 사본만 포기한다 — 방을 지우면 다음 저장 때 teams.json 에서도 사라진다. 불러오기는 파일·사본 중 늦은 쪽을 쓴다.
+    try { localStorage.setItem(STORE, data); } catch (e) { try { localStorage.removeItem(STORE); } catch (e2) { /* 저장소를 못 쓰는 환경 */ } }
   }
   const saveSoon = () => { if (!saveT) saveT = setTimeout(save, 400); };
   /**
