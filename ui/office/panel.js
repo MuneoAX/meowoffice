@@ -509,6 +509,11 @@ const OfficePanel = (() => {
    */
   const dockRect = () => { const d = root.querySelector('.chat-dock'); return d && !d.classList.contains('free') ? rectOf(d) : null; }; // 옮겨 둔 도크는 카드처럼 3) 에서
   /**
+   * 왼쪽 위 단추(새 대화·팀 채팅, office.js 가 #widgets 에 붙임)의 사각형들.
+   * @returns {Array<?Rect>} 보이지 않는 단추는 null
+   */
+  const topBtns = () => ['.chat-new-btn', '.team-btn'].map((q) => rectOf(root.querySelector(q)));
+  /**
    * 오른쪽 열이 비켜야 하는 도크 폭(px) — chat.js 가 #widgets 의 --dock-w 로 알린다.
    * @returns {number}
    */
@@ -541,9 +546,12 @@ const OfficePanel = (() => {
     const fixed = [rectOf(root.querySelector('.topbar')), dockRect()];
     const selHome = !wSel.classList.contains('free') ? rectOf(wSel) : null; // 기본 자리(왼쪽 아래)의 고른 고양이 카드
     if (selHome) fixed.push(selHome);
-    // 1) 왼쪽 열: 위 22px(좁은 창에서 위쪽 막대가 왼쪽 열 위까지 오면 그 아래)에서 아래 고정 영역 위까지
-    const lL = 22, lR = 22 + (leftCol.offsetWidth || 0), bar = fixed[0];
-    const lTop = bar && bar.l < lR + GAP ? bar.b + GAP : 22;
+    // 1) 왼쪽 열: 위 22px 에서 아래 고정 영역 위까지. 왼쪽 위 단추(새 대화·팀 채팅)나 좁은 창에서 왼쪽까지 온 위쪽 막대가 열 위에 있으면 그 아래부터
+    const lL = 22, lR = 22 + (leftCol.offsetWidth || 0);
+    const heads = [fixed[0], ...topBtns()];
+    let lTop = 22;
+    for (const f of heads) if (f && f.l < lR + GAP && f.r > lL) lTop = Math.max(lTop, f.b + GAP);
+    for (const f of heads.slice(1)) if (f) fixed.push(f); // 옮겨 둔 카드도 단추를 피한다
     leftCol.style.top = lTop + 'px';
     let lBottom = H - MARGIN;
     for (const f of fixed) if (f && f.t > lTop && f.l < lR && f.r > lL) lBottom = Math.min(lBottom, f.t - GAP);
@@ -589,7 +597,8 @@ const OfficePanel = (() => {
    * @returns {string[]} '이름 × 이름' 목록 (없으면 빈 배열)
    */
   function overlaps() {
-    const items = [['topbar', root.querySelector('.topbar')], ['left', root.querySelector('.wg-left')], ['right', root.querySelector('.wg-right')]];
+    const items = [['topbar', root.querySelector('.topbar')], ['newbtn', root.querySelector('.chat-new-btn')], ['teambtn', root.querySelector('.team-btn')],
+      ['left', root.querySelector('.wg-left')], ['right', root.querySelector('.wg-right')]];
     for (const el of cardsOf()) if (el.classList.contains('free') || el === wSel || el.dataset.id === 'dock') items.push([el.dataset.id, el]);
     const rs = items.map(([n, el]) => [n, el && getComputedStyle(el).display !== 'none' ? rectOf(el) : null]).filter(([, r]) => r);
     const out = [];
@@ -773,7 +782,7 @@ const OfficePanel = (() => {
     if (window.MutationObserver) {
       new MutationObserver(fitSoon).observe(root, { attributes: true, attributeFilter: ['style'] });
       // 도크가 붙는 순간만 본다(직계 자식만). 카드 본문·시계 같은 하위 변경으로는 다시 맞추지 않는다
-      new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.classList && n.classList.contains('chat-dock')) attachDock(n); })
+      new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.classList && n.classList.contains('chat-dock')) attachDock(n); else if (n.matches && n.matches('.chat-new-btn, .team-btn')) fitSoon(); }) // 왼쪽 위 단추가 붙으면 왼쪽 열을 그 아래로
         .observe(root, { childList: true });
     }
     root.querySelector('.wg-right').addEventListener('transitionend', fitSoon);

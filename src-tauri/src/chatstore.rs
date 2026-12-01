@@ -68,8 +68,11 @@ struct ChatsFile {
     chats: Vec<SavedChat>,
 }
 
-/// 데이터 폴더(로그 폴더의 부모).
+/// 데이터 폴더(로그 폴더의 부모). 시험(`cargo test`)에서는 임시 폴더 — 실행기 시험이 실제 `chats.dev.json` 에 가짜 대화를 남기지 않게.
 fn base() -> PathBuf {
+    if cfg!(test) {
+        return std::env::temp_dir().join(format!("meow-chatstore-test-{}", std::process::id()));
+    }
     let logs = crate::applog::dir();
     logs.parent().map(Path::to_path_buf).unwrap_or(logs)
 }

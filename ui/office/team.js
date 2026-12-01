@@ -732,6 +732,7 @@ const OfficeTeam = (() => {
         const op = await o.invoke('chat_open', { key: c.key });
         c.state = op.state || 'idle'; c.why = op.why || ''; c.canTake = !!(op.meta && op.meta.can_takeover);
         if (K().isBusyState(c.state)) { c.on = false; c.off = 'team.new.busy'; }
+        else if (c.why === 'bad_cwd') { c.on = false; c.off = 'team.new.unavail'; } // 작업 폴더가 없거나 쓸 수 없는 대화: 사본도 못 만든다
         else c.how = c.state === 'view_only' ? 'fork' : 'direct';
       } catch (e) { bad('check', e); c.on = false; c.off = 'team.new.unavail'; }
       c.checking = false;
