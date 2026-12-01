@@ -2,6 +2,8 @@
 #   npm run release -- --bump patch --notes-file dist/notes.md   (노트를 주석 태그 메시지로 넣어 push)
 #   또는 git tag -a v0.6.7 --cleanup=verbatim -F notes.md && git push origin v0.6.7
 # 흐름: build(두 OS, 초안에 올림) → publish(latest.json·서명 확인 후 게시). 확인에 실패하면 초안으로 남는다.
+# macOS 빌드가 실패·취소돼도(호스티드 러너를 못 잡는 일 등) Windows 만으로 게시한다. 맥은 나중에
+#   gh run rerun <run id> --failed  로 맥 빌드만 다시 돌리면 같은 릴리스에 파일·latest.json(darwin)이 붙는다.
 # 서명: 저장소 비밀값 TAURI_SIGNING_PRIVATE_KEY 가 있으면 자동 업데이트용 서명(.sig)·latest.json 까지 만든다.
 #       키가 없으면 업데이트 산출물을 끄고 설치 파일만 만들며 게시하지 않는다(맥 설치본은 업데이트를 못 받는다).
 # 앱의 업데이트 확인: releases/latest/download/latest.json 을 먼저(맥은 이것만), 응답이 없으면 muneo.co.kr 피드(Windows 만).
@@ -34,6 +36,8 @@ jobs:
             rust_targets: "aarch64-apple-darwin,x86_64-apple-darwin"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    # 맥이 실패해도 build 전체를 실패로 치지 않음 → Windows 만으로 publish 가 돈다
+    continue-on-error: ${{ startsWith(matrix.os, 'macos') }}
     env:
       HAS_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
     steps:
@@ -90,12 +94,13 @@ jobs:
           updaterJsonPreferNsis: true
           args: ${{ matrix.args }} ${{ env.NO_UPDATER_ARGS }}
 
-  # 두 OS 빌드가 모두 성공하면 게시한다 — 게시해야 releases/latest 로 잡혀 앱이 업데이트를 본다.
-  # 게시 전 확인: latest.json 버전 = 태그, 세 플랫폼이 다 있음(하나라도 빠지면 그 OS 는 확인 오류이고 muneo 로 넘어가지 않음),
+  # 빌드가 끝나면(맥이 실패·취소여도) 게시한다 — 게시해야 releases/latest 로 잡혀 앱이 업데이트를 본다.
+  # 게시 전 확인: latest.json 버전 = 태그, Windows 는 반드시 있음, 맥(darwin)은 있으면 확인하고 없으면 경고만
+  # (맥이 빠진 동안 맥 앱의 업데이트 확인은 실패로 끝나고, 맥 빌드를 다시 돌리면 채워진다),
   # 각 서명의 키 id 가 앱에 든 공개 키(tauri.conf.json)와 같음(다르면 내려받은 뒤 서명 확인 실패로 전원 설치 불가).
   publish:
     needs: build
-    if: github.ref_type == 'tag'
+    if: always() && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     env:
       HAS_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
@@ -116,10 +121,16 @@ jobs:
           want="$(keyid "$(jq -r '.plugins.updater.pubkey' src-tauri/tauri.conf.json)")"
           got="$(jq -r '.version' "$f")"
           [ "${got#v}" = "${tag#v}" ] || { echo "::error::latest.json 버전($got)이 $tag 와 다름"; exit 1; }
+          n=0
           for p in windows-x86_64 darwin-aarch64 darwin-x86_64; do
             sig="$(jq -r --arg p "$p" '.platforms[$p].signature // empty' "$f")"
-            [ -n "$sig" ] || { echo "::error::latest.json 에 $p 없음"; exit 1; }
+            if [ -z "$sig" ]; then
+              [ "$p" = windows-x86_64 ] && { echo "::error::latest.json 에 $p 없음"; exit 1; }
+              echo "::warning::latest.json 에 $p 없음 — 맥 빌드를 다시 돌리면 붙는다(gh run rerun $GITHUB_RUN_ID --failed)"
+              continue
+            fi
             [ "$(keyid "$sig")" = "$want" ] || { echo "::error::$p 서명 키가 앱 공개 키($want)와 다름"; exit 1; }
+            n=$((n+1))
           done
           gh release edit "$tag" --draft=false --latest
-          echo "게시: $tag (플랫폼 3, 키 $want)"
+          echo "게시: $tag (플랫폼 $n, 키 $want)"
