@@ -9,6 +9,8 @@
  * 도구 항목·결재 줄·안내 줄은 저장하지 않는다. 창을 닫을 때 돌던 바퀴는 끊긴 것으로 표시하고(cut) 다음 말에서 이어 간다. 상한: 방 20개, 방당 기록 300건·30만 자, 끝난 방은 30일 뒤 정리.
  * 회의록: '회의록' 단추(또는 끝내기) → 참가자 한 명(서기, 첫 참가자부터)에게 지금까지의 대화를 정해진 제목(요약·논의·결정·할 일·남은 쟁점)으로 정리하게 하고,
  * 머리(일시·참가자·작성자)와 대화 기록을 붙여 meetings/<날짜 시각> <방 이름>.md 로 저장한다(minutes_save). 회의록 답은 방 기록(log)에 넣지 않는다 — 다른 참가자에게 다시 전하지 않게.
+ * 방 화면은 제목 밑 탭 '대화 | 회의록' 으로 나눈다. 항목마다 pane('chat'|'min')이 있고 방은 r.items(대화)·r.mitems(회의록)에 따로 쌓는다.
+ * '회의록' 단추를 누르면 회의록 탭으로 넘어가 서기의 답이 그 탭에 실시간으로 써지고, 끝나면 파일 카드가 붙는다. 말을 보내면 대화 탭으로 돌아온다.
  * 화면: 대화 도크 안에 얹는다(OfficeChat.mountExtra). 말풍선·마크다운·도구 항목·결재 줄은 OfficeChat.kit 을 그대로 쓴다(항목에 speaker 를 붙이고 말한 이 머리는 kind 'speaker').
  * 방 목록은 업무 현황 카드의 '팀 업무' 탭(panel.js)이 list() 로 그린다. 사무실 연출: 방이 있는 동안 참가 고양이들은 방마다 다른 회의실에 모여 앉는다(opts.onStage → demo.setTeam).
  * 보안: 모델 출력은 글자로만 그린다(kit). 대화 본문을 로그로 보내지 않는다(오류는 종류만).
@@ -62,7 +64,7 @@ const OfficeTeam = (() => {
   const PROVIDER = { claude: 'claude', codex: 'chatgpt' };
   /** @type {TeamOpts} */
   let o = null;
-  let view, titleEl, partsEl, listEl, statusEl, formEl, ta, sendBtn, latestBtn, endBtn, minBtn;
+  let view, titleEl, tabChat, tabMin, emptyEl, partsEl, listEl, statusEl, formEl, ta, sendBtn, latestBtn, endBtn, minBtn;
   /**
    * 방 id → 방 { id, parts, log, items, running, cancel, stopping, cur, ended, cut, createdAt, lastAt, draft, minutes, minutesAt, minuting }.
    * minutes: [{ at, by, svc, file, text, pos }] (pos = 그 회의록을 만들 때의 log 길이), minutesAt: 마지막 회의록 때의 log 길이, minuting: 회의록 작성 중.
@@ -70,6 +72,7 @@ const OfficeTeam = (() => {
    */
   const rooms = new Map();
   let viewId = null; // 지금 방 화면에 붙어 있는 방
+  let tab = 'chat'; // 방 화면 탭: 'chat' 대화 | 'min' 회의록 (다른 방을 열면 대화로)
   let uid = 0, sticky = true, raf = 0, endArm = 0, saveT = 0;
   let loaded = false; // 저장본을 다 불러오기 전에는 쓰지 않는다 (빈 목록으로 덮어쓰지 않게)
   const dirty = new Set();
@@ -143,16 +146,16 @@ const OfficeTeam = (() => {
   }
   const saveSoon = () => { if (!saveT) saveT = setTimeout(save, 400); };
   /**
-   * 회의록을 방 화면에 다시 붙인다: 작성자 머리 + 회의록 본문 말풍선 + 파일 카드.
+   * 회의록을 방의 회의록 탭에 다시 붙인다: 작성자 머리 + 회의록 본문 말풍선 + 파일 카드.
    * @param {Object} r 방
    * @param {Object} m 회의록 { at, by, svc, file, text, pos }
    * @returns {void}
    */
   function addMinutes(r, m) {
     const sp = { service: m.svc, provider: PROVIDER[m.svc] || 'claude', name: m.by, sub: tr('team.min.sub') };
-    add(r, { kind: 'speaker', speaker: sp });
-    add(r, { kind: 'assistant', text: m.text, streaming: false, speaker: sp });
-    add(r, { kind: 'minutes', min: m });
+    add(r, { kind: 'speaker', speaker: sp, pane: 'min' });
+    add(r, { kind: 'assistant', text: m.text, streaming: false, speaker: sp, pane: 'min' });
+    add(r, { kind: 'minutes', min: m, pane: 'min' });
   }
   /**
    * 저장해 둔 방들을 불러온다 (창을 다시 열었을 때·앱을 다시 켰을 때). 데이터 폴더 파일과 localStorage 중 savedAt 이 늦은 쪽을 쓴다(파일이 없으면 localStorage — 예전 저장본).
@@ -179,13 +182,11 @@ const OfficeTeam = (() => {
       for (const p of parts) p.seen = Math.min(p.seen, log.length);
       rooms.set(r.id, r);
       note(r, tr('team.note.keep'));
-      let mi = 0;
-      log.forEach((m, i) => {
-        while (mi < mins.length && mins[mi].pos <= i) addMinutes(r, mins[mi++]);
+      for (const m of mins) addMinutes(r, m);
+      log.forEach((m) => {
         if (m.who < 0) add(r, { kind: 'user', text: m.text, speaker: { service: 'user', name: tr('team.prompt.user') } });
         else { const sp = speakerOf(parts[m.who]); add(r, { kind: 'speaker', speaker: sp }); add(r, { kind: 'assistant', text: m.text, streaming: false, speaker: sp }); }
       });
-      while (mi < mins.length) addMinutes(r, mins[mi++]);
       if (r.cut) note(r, tr('team.note.cut'));
     }
     loaded = true;
@@ -221,16 +222,25 @@ const OfficeTeam = (() => {
   const nearBottom = () => listEl.scrollHeight - listEl.scrollTop - listEl.clientHeight < 48;
   const toBottom = () => { listEl.scrollTop = listEl.scrollHeight; sticky = true; latestBtn.hidden = true; };
   /**
-   * 항목을 방의 맨 아래에 붙인다 (그 방이 화면에 붙어 있을 때만 요소를 만든다).
+   * 방의 탭별 항목 목록.
    * @param {Object} r 방
-   * @param {Object} it 항목 (chat.js 와 같은 모양 + speaker)
+   * @param {string} pane 'chat' 대화 | 'min' 회의록
+   * @returns {Object[]} r.items 또는 r.mitems
+   */
+  const itemsOf = (r, pane) => (pane === 'min' ? (r.mitems || (r.mitems = [])) : r.items);
+  /**
+   * 항목을 그 탭(it.pane, 기본 'chat')의 맨 아래에 붙인다 (그 방·그 탭이 화면에 보일 때만 요소를 만든다).
+   * @param {Object} r 방
+   * @param {Object} it 항목 (chat.js 와 같은 모양 + speaker, pane)
    * @returns {Object} 붙인 항목
    */
   function add(r, it) {
-    it.u = ++uid;
-    r.items.push(it);
-    while (r.items.length > 600) { const old = r.items.shift(); if (old.el) old.el.remove(); }
-    if (!showing(r)) return it;
+    it.u = ++uid; it.pane = it.pane || 'chat';
+    const arr = itemsOf(r, it.pane);
+    arr.push(it);
+    while (arr.length > 600) { const old = arr.shift(); if (old.el) old.el.remove(); }
+    if (!showing(r) || it.pane !== tab) return it;
+    emptyEl.remove();
     const stick = sticky;
     listEl.appendChild(build(it));
     if (stick) toBottom(); else latestBtn.hidden = false;
@@ -243,11 +253,18 @@ const OfficeTeam = (() => {
    * @returns {void}
    */
   function drop(r, it) {
-    const i = r.items.indexOf(it);
-    if (i >= 0) r.items.splice(i, 1);
+    const arr = itemsOf(r, it.pane), i = arr.indexOf(it);
+    if (i >= 0) arr.splice(i, 1);
     if (it.el) it.el.remove();
   }
-  const note = (r, text) => add(r, { kind: 'note', text });
+  /**
+   * 안내 한 줄.
+   * @param {Object} r 방
+   * @param {string} text 문구
+   * @param {string} [pane] 'chat'(기본) | 'min'
+   * @returns {Object} 붙인 항목
+   */
+  const note = (r, text, pane) => add(r, { kind: 'note', text, pane });
   /**
    * 답변 말풍선 다시 그리기 예약 (조각은 프레임당 한 번만). 화면에 붙어 있지 않은 방의 말풍선은 표시만 해 두고 그 방을 열 때 그린다.
    * @param {Object} it 답변 항목
@@ -265,19 +282,24 @@ const OfficeTeam = (() => {
     });
   }
   /**
-   * 방 화면을 방 r 의 것으로 바꿔 그린다 (항목 요소는 한 번 만든 것을 다시 붙인다).
+   * 방 화면을 방 r 의 지금 탭(tab) 것으로 바꿔 그린다 (항목 요소는 한 번 만든 것을 다시 붙인다). 다른 방으로 바뀌면 대화 탭부터.
+   * 회의록 탭이 비어 있으면 '회의록 단추를 누르면 정리해요' 안내를 보인다.
    * @param {Object} r 방
    * @returns {void}
    */
   function render(r) {
     const prev = viewed();
     if (prev && prev !== r) prev.draft = ta.value;
+    if (prev !== r) tab = 'chat';
     viewId = r.id;
     const frag = document.createDocumentFragment();
-    for (const it of r.items) {
+    const list = itemsOf(r, tab);
+    for (const it of list) {
       frag.appendChild(it.el || build(it));
       if (it.kind === 'assistant' && it.stale) { it.stale = false; K().paintAsst(it); }
     }
+    emptyEl.textContent = tr(r.ended ? 'team.min.empty_ended' : 'team.min.empty');
+    if (tab === 'min' && !list.length) frag.appendChild(emptyEl);
     listEl.replaceChildren(frag);
     if (prev !== r) { ta.value = r.draft || ''; autosize(); }
     disarm();
@@ -286,7 +308,19 @@ const OfficeTeam = (() => {
     toBottom();
   }
 
-  // ── 그리기: 머리·상태·입력 ───────────────────────────────
+  /**
+   * 방 화면 탭을 바꾼다 (같은 탭이면 그대로).
+   * @param {string} t 'chat' 대화 | 'min' 회의록
+   * @returns {void}
+   */
+  function setTab(t) {
+    if (tab === t) return;
+    tab = t;
+    const r = viewed();
+    if (r) render(r);
+  }
+
+  // ── 그리기: 머리·탭·상태·입력 ────────────────────────────
   /**
    * 화면에 붙은 방의 제목·참가자 칩(지금 말하는 이는 강조)·상태 줄("X 답변 중…")·입력창·보내기/중단 단추를 맞춘다. 끝난 방은 입력 없이 기록만 보인다.
    * @returns {void}
@@ -295,6 +329,9 @@ const OfficeTeam = (() => {
     const r = viewed();
     if (!r) return;
     titleEl.textContent = nameOf(r); titleEl.title = tr('team.title');
+    const nMin = (r.minutes || []).length;
+    tabChat.textContent = tr('team.tab.chat'); tabChat.classList.toggle('on', tab === 'chat');
+    tabMin.textContent = nMin ? tr('team.tab.min_n', { n: nMin }) : tr('team.tab.min'); tabMin.classList.toggle('on', tab === 'min');
     partsEl.replaceChildren();
     for (const p of r.parts) {
       const c = el('span', 'team-part' + (r.cur === p ? ' on' : '') + (p.bad ? ' bad' : ''));
@@ -382,24 +419,26 @@ const OfficeTeam = (() => {
    */
   async function speak(r, part, how) {
     const minutes = how === 'minutes';
+    const pane = minutes ? 'min' : 'chat'; // 회의록 작성은 회의록 탭에 그린다 (onEvent 가 part.pane 을 본다)
+    part.pane = pane;
     const me = r.parts.indexOf(part);
     const from = part.seen, upto = r.log.length;
     const text = compose(r, part, minutes ? tr('team.prompt.minutes', { name: part.name }) : undefined);
     r.cur = part; part.turn = []; part.byId = new Map(); part.active = false;
-    add(r, { kind: 'speaker', speaker: minutes ? { ...speakerOf(part), sub: tr('team.min.sub') } : speakerOf(part) });
+    add(r, { kind: 'speaker', speaker: minutes ? { ...speakerOf(part), sub: tr('team.min.sub') } : speakerOf(part), pane });
     touch(r);
     if (part.needOpen) { // 창을 다시 연 뒤 첫 말: 실행기가 이 세션을 다시 알게 한다 (앱을 다시 켠 뒤에는 등록부에 없다)
       part.needOpen = false;
       try { await o.invoke('chat_open', { key: part.key }); } catch (e) { bad('reopen', e); }
     }
-    if (r.cancel || r.ended) { note(r, tr('team.stopped', { name: part.name })); return { ok: false, text: '' }; } // 다시 여는 사이 중단·끝내기
+    if (r.cancel || r.ended) { note(r, tr('team.stopped', { name: part.name }), pane); return { ok: false, text: '' }; } // 다시 여는 사이 중단·끝내기
     part.waiting = true; part.from = from; part.sending = true;
     const ended = new Promise((res) => { part.wait = res; });
     const sentAt = Date.now();
     try { await o.invoke('chat_send', { key: part.key, text }); } catch (e) {
       part.sending = false; part.waiting = false; part.wait = null; part.bad = true;
       const k = K().kindOf(e); bad('send', e);
-      note(r, tr('team.fail', { name: part.name, why: k.includes('view_only') ? tr('team.why.view') : k.includes('not_found') ? tr('team.why.gone') : K().errText(k) }));
+      note(r, tr('team.fail', { name: part.name, why: k.includes('view_only') ? tr('team.why.view') : k.includes('not_found') ? tr('team.why.gone') : K().errText(k) }), pane);
       return { ok: false, text: '' };
     }
     part.sending = false;
@@ -419,9 +458,9 @@ const OfficeTeam = (() => {
     const said = part.turn.filter((it) => it.kind === 'assistant').map((it) => (it.text || '').trim()).filter(Boolean).join('\n\n');
     if (minutes) { // 회의록: 방 기록에 넣지 않는다 (실패하면 다음 서기가 같은 대화를 받게 seen 을 되돌린다)
       if (res.outcome === 'done' && said) { part.bad = false; return { ok: true, text: said }; }
-      if (res.outcome === 'interrupted') note(r, tr('team.stopped', { name: part.name }));
-      else if (res.outcome === 'done') note(r, tr('team.empty', { name: part.name }));
-      else { part.seen = from; part.bad = true; note(r, tr('team.fail', { name: part.name, why: K().errText(K().kindOf(res.error || 'failed')) })); }
+      if (res.outcome === 'interrupted') note(r, tr('team.stopped', { name: part.name }), pane);
+      else if (res.outcome === 'done') note(r, tr('team.empty', { name: part.name }), pane);
+      else { part.seen = from; part.bad = true; note(r, tr('team.fail', { name: part.name, why: K().errText(K().kindOf(res.error || 'failed')) }), pane); }
       return { ok: false, text: '' };
     }
     const clipped = said.length > CLIP ? said.slice(0, CLIP) + ' …' : said;
@@ -449,6 +488,7 @@ const OfficeTeam = (() => {
     const text = ta.value.trim();
     if (!r || r.ended || r.running || !text) return;
     ta.value = ''; r.draft = ''; autosize();
+    setTab('chat'); // 회의록 탭에서 말해도 답은 대화 탭에 쌓인다
     r.running = true; r.cancel = false; r.stopping = false; r.cut = false;
     r.log.push({ who: -1, text, at: Date.now() }); r.lastAt = Date.now();
     add(r, { kind: 'user', text, speaker: { service: 'user', name: tr('team.prompt.user') } });
@@ -506,7 +546,8 @@ const OfficeTeam = (() => {
    */
   async function makeMinutes(r) {
     if (!r || r.running || r.ended) return false;
-    if (!r.log.some((m) => m.who >= 0)) { note(r, tr('team.min.none')); return false; }
+    if (showing(r)) setTab('min'); // 서기의 답이 회의록 탭에 실시간으로 써지는 것을 보이게
+    if (!r.log.some((m) => m.who >= 0)) { note(r, tr('team.min.none'), 'min'); return false; }
     r.running = true; r.minuting = true; r.cancel = false; r.stopping = false; r.cut = false;
     touch(r);
     let text = '', by = null;
@@ -523,7 +564,7 @@ const OfficeTeam = (() => {
     const m = { at, by: by.name, svc: by.service, file, text, pos: r.log.length };
     r.minutes = (r.minutes || []).concat(m).slice(-MAX_MIN);
     r.minutesAt = r.log.length; r.lastAt = at;
-    add(r, { kind: 'minutes', min: m });
+    add(r, { kind: 'minutes', min: m, pane: 'min' });
     o.toast(tr(file ? 'team.min.saved' : 'team.min.save_fail'));
     touch(r);
     return true;
@@ -577,7 +618,7 @@ const OfficeTeam = (() => {
     const open = !!o && typeof OfficeChat !== 'undefined' && OfficeChat.extraOpen();
     return [...rooms.values()].sort((a, b) => b.lastAt - a.lastAt).map((r) => ({
       id: r.id, name: nameOf(r), parts: r.parts.map((p) => ({ provider: PROVIDER[p.service] || 'claude', name: p.name })),
-      status: r.ended ? 'ended' : r.running ? (r.items.some((it) => it.kind === 'perm') ? 'approval' : 'answering') : 'idle',
+      status: r.ended ? 'ended' : r.running ? (r.items.concat(r.mitems || []).some((it) => it.kind === 'perm') ? 'approval' : 'answering') : 'idle',
       speaker: r.running && r.cur ? r.cur.name : '', lastAt: r.lastAt, ended: !!r.ended, viewing: open && showing(r),
     }));
   }
@@ -603,7 +644,7 @@ const OfficeTeam = (() => {
     const sp = speakerOf(part);
     const asst = (id) => {
       let it = part.byId.get('m:' + id);
-      if (!it) { it = add(r, { kind: 'assistant', id, text: '', streaming: true, speaker: sp }); part.byId.set('m:' + id, it); part.turn.push(it); }
+      if (!it) { it = add(r, { kind: 'assistant', id, text: '', streaming: true, speaker: sp, pane: part.pane }); part.byId.set('m:' + id, it); part.turn.push(it); }
       return it;
     };
     switch (ev.t) {
@@ -618,7 +659,7 @@ const OfficeTeam = (() => {
       case 'delta': { const it = asst(ev.item); it.text += ev.text || ''; it.streaming = true; schedule(it); break; }
       case 'message': { const it = asst(ev.item); it.text = ev.text || ''; it.streaming = false; schedule(it); break; }
       case 'tool_start': {
-        const it = add(r, { kind: 'tool', id: ev.item, running: true, speaker: sp, tool: { kind: ev.kind || 'other', title: ev.title || '', detail: ev.detail || '', ok: null, summary: '' } });
+        const it = add(r, { kind: 'tool', id: ev.item, running: true, speaker: sp, pane: part.pane, tool: { kind: ev.kind || 'other', title: ev.title || '', detail: ev.detail || '', ok: null, summary: '' } });
         part.byId.set('t:' + ev.item, it); part.turn.push(it);
         break;
       }
@@ -628,7 +669,7 @@ const OfficeTeam = (() => {
         break;
       }
       case 'approval': { // 결재 대기: 1:1 과 같은 줄(수락/거절·질문 선택지)을 방 안에 그대로
-        const it = add(r, { kind: 'perm', permit: ev.permit, question: !!ev.question, info: null, speaker: sp });
+        const it = add(r, { kind: 'perm', permit: ev.permit, question: !!ev.question, info: null, speaker: sp, pane: part.pane });
         it.onGone = () => { drop(r, it); changed(); };
         part.byId.set('p:' + ev.permit, it); part.turn.push(it);
         K().fillPerm(null, it).then(() => { if (sticky && showing(r)) toBottom(); }); // 내용(도구·명령)이 채워져 줄이 길어지면 단추가 보이게 다시 맨 아래로
@@ -638,7 +679,7 @@ const OfficeTeam = (() => {
       case 'approval_done': { const it = part.byId.get('p:' + ev.permit); if (it) { part.byId.delete('p:' + ev.permit); drop(r, it); changed(); } break; }
       case 'notice': {
         const k = 'chat.notice.' + String(ev.code || '');
-        note(r, tr(k) !== k ? tr(k) : tr('chat.notice.other', { code: ev.code || '' }));
+        note(r, tr(k) !== k ? tr(k) : tr('chat.notice.other', { code: ev.code || '' }), part.pane);
         break;
       }
       case 'turn_end': finish(r, part, { outcome: ev.outcome || 'done', error: ev.error || null }); break;
@@ -904,6 +945,11 @@ const OfficeTeam = (() => {
     const x = el('button', 'chat-ib chat-x', '×'); x.type = 'button';
     x.addEventListener('click', () => OfficeChat.hide()); // 방은 그대로 두고 화면만 닫는다 (팀 업무 목록에서 다시 연다)
     head.append(titleEl, el('span', 'chat-sp'), minBtn, endBtn, x);
+    const tabsEl = el('div', 'chat-tabs team-tabs'); // 제목 밑 탭: 대화 | 회의록
+    tabChat = el('button', '', tr('team.tab.chat')); tabChat.type = 'button'; tabChat.addEventListener('click', () => setTab('chat'));
+    tabMin = el('button', '', tr('team.tab.min')); tabMin.type = 'button'; tabMin.addEventListener('click', () => setTab('min'));
+    tabsEl.append(tabChat, tabMin);
+    emptyEl = el('div', 'team-min-empty');
     partsEl = el('div', 'team-parts');
     const wrap = el('div', 'chat-listw');
     listEl = el('div', 'chat-list');
@@ -915,7 +961,7 @@ const OfficeTeam = (() => {
     ta = el('textarea', 'chat-ta'); ta.rows = 1;
     sendBtn = el('button', 'chat-send', tr('chat.send')); sendBtn.type = 'submit';
     formEl.append(ta, sendBtn);
-    view.append(head, partsEl, wrap, statusEl, formEl);
+    view.append(head, tabsEl, partsEl, wrap, statusEl, formEl);
     OfficeChat.mountExtra(view, () => { disarm(); const r = viewed(); if (r) r.draft = ta.value; changed(); });
 
     listEl.addEventListener('scroll', () => { sticky = nearBottom(); if (sticky) latestBtn.hidden = true; });
