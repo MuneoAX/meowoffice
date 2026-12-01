@@ -3169,7 +3169,8 @@ fn open_local_session(id: String, cwd: String, active: bool, tool: Option<String
     }
     let codex = tool.as_deref() == Some("codex");
     // 이어 가는 명령: 프로그램과 인자(id 는 위에서 영숫자·`-` 만 통과). Codex 는 PATH 밖(Windows 앱 패키지 등)에 있을 수 있어 앱이 찾은 경로로
-    let prog: String = if codex { codex::cli_path().map(|p| p.display().to_string()).unwrap_or_else(|| "codex".into()) } else { "claude".into() };
+    // 못 찾으면 터미널을 열어 봐야 'command not found' 만 뜨므로 설치 안내를 돌려준다(macOS 는 Codex 앱만 있고 CLI 가 PATH 에 없을 수 있음)
+    let prog: String = if codex { codex::cli_path().ok_or_else(|| i18n::t("err.codex_cli_missing"))?.display().to_string() } else { "claude".into() };
     let resume: [&str; 2] = if codex { ["resume", &id] } else { ["--resume", &id] };
     log::debug!("세션 열기: {} active={active}", if codex { "codex" } else { "claude" });
     if !codex && config::load().config.open_in_desktop && desktop_app_installed() {

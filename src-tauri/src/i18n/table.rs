@@ -98,6 +98,7 @@ pub const TABLE: &[(&str, &str, &str, &str)] = &[
     ("update.cancelled", "취소됨", "Cancelled", "キャンセルしました"),
     ("update.deferred", "채팅 답변이 진행 중이라 설치를 보류했습니다", "Installation was postponed because a chat reply is in progress", "チャットの返信が進行中のため、インストールを保留しました"),
     ("err.link_not_allowed", "허용되지 않은 링크", "Link not allowed", "許可されていないリンクです"),
+    ("err.codex_cli_missing", "Codex CLI 를 찾지 못해 터미널에서 이어 갈 수 없습니다. 터미널에서 npm i -g @openai/codex 로 설치한 뒤 다시 눌러 주세요.", "Couldn't find the Codex CLI, so this chat can't be continued in a terminal. Install it with npm i -g @openai/codex and try again.", "Codex CLI が見つからないため、ターミナルで続けられません。ターミナルで npm i -g @openai/codex を実行してインストールしてから、もう一度押してください。"),
     ("err.bad_session_id", "잘못된 세션 id", "Invalid session id", "セッション ID が正しくありません"),
     ("login.failed_pause", "로그인 실패 - Enter 를 누르면 창이 닫힙니다", "Sign-in failed - press Enter to close this window", "サインインに失敗しました - Enter を押すとウィンドウが閉じます"),
     ("tray.office", "오피스 열기", "Open office", "オフィスを開く"),
