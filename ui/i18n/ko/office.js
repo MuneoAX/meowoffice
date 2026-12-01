@@ -116,6 +116,7 @@ I18N.add('ko', {
   "office.open.desktop": "데스크톱 앱에서 여는 중",
   "office.open.list": "브라우저에서 Claude Code 세션 목록 여는 중 (원격 제어로 연결된 세션이 없음)",
   "office.open.terminal": "새 터미널에서 재개하는 중",
+  "office.open.busy": "답변 중이에요. 답변이 끝난 뒤에 터미널에서 열어 주세요",
   "office.open.web": "브라우저에서 세션 여는 중",
   "office.stamp.approve": "승인",
   "office.stamp.deny": "반려",

@@ -3148,12 +3148,14 @@ fn open_link(target: &str) -> Result<(), String> {
 /// 로컬 세션 카드 클릭. 데스크톱 앱에서 만든 세션이면(설정 켜짐) 앱의 해당 세션으로,
 /// 아니면 새 터미널에서 `claude --resume` 실행. 실행 중인 터미널 세션은 중복 실행을 피해 "active" 반환(프론트가 명령 복사).
 ///
-/// id 는 영숫자·하이픈만 허용한다. 데스크톱 앱 이동 → `active` 이면 "active" → Windows 는 Windows Terminal(`wt`), 없으면 새 PowerShell 콘솔 / macOS 는 Terminal.app 순으로 시도한다.
+/// id 는 영숫자·하이픈만 허용한다. 데스크톱 앱 이동(Claude 만) → `active` 이면 "active" → Windows 는 Windows Terminal(`wt`), 없으면 새 PowerShell 콘솔 / macOS 는 Terminal.app 순으로 시도한다.
+/// 이어 가는 명령은 Claude `claude --resume <id>`, Codex `codex resume <id>`.
 ///
 /// # 인자
-/// - `id`: Claude Code 세션 id(영숫자·`-` 만)
+/// - `id`: 세션 id(Claude 세션 id · Codex 스레드 id, 영숫자·`-` 만)
 /// - `cwd`: 세션 작업 폴더(폴더가 아니면 Windows 는 현재 폴더, macOS 는 홈)
-/// - `active`: 터미널에서 실행 중인 세션인지
+/// - `active`: 다른 곳에서 실행 중인 세션인지(그러면 새로 띄우지 않음)
+/// - `tool`: "claude"(기본·없음) | "codex"
 ///
 /// # 반환
 /// `Ok("desktop")`(앱으로 이동) | `Ok("active")`(실행 중이라 열지 않음) | `Ok("terminal")`(새 터미널에서 재개). id 가 잘못되면 `Err("잘못된 세션 id")`, 실행 실패는 오류 문자열.
@@ -3161,11 +3163,16 @@ fn open_link(target: &str) -> Result<(), String> {
 /// # 참조
 /// `desktop_session_for`, `open_link`. UI 의 `invoke('open_local_session')`(office/office.js) 가 호출.
 #[tauri::command(async)] // 메인 스레드 밖에서(외부 프로세스·파일 읽기 대기로 창이 멈추지 않게)
-fn open_local_session(id: String, cwd: String, active: bool) -> Result<&'static str, String> {
+fn open_local_session(id: String, cwd: String, active: bool, tool: Option<String>) -> Result<&'static str, String> {
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return Err(i18n::t("err.bad_session_id").into());
     }
-    if config::load().config.open_in_desktop && desktop_app_installed() {
+    let codex = tool.as_deref() == Some("codex");
+    // 이어 가는 명령: 프로그램과 인자(id 는 위에서 영숫자·`-` 만 통과). Codex 는 PATH 밖(Windows 앱 패키지 등)에 있을 수 있어 앱이 찾은 경로로
+    let prog: String = if codex { codex::cli_path().map(|p| p.display().to_string()).unwrap_or_else(|| "codex".into()) } else { "claude".into() };
+    let resume: [&str; 2] = if codex { ["resume", &id] } else { ["--resume", &id] };
+    log::debug!("세션 열기: {} active={active}", if codex { "codex" } else { "claude" });
+    if !codex && config::load().config.open_in_desktop && desktop_app_installed() {
         if let Some(local) = desktop_session_for(&id) {
             open_link(&format!("claude://claude.ai/epitaxy/{local}"))?;
             return Ok("desktop");
@@ -3179,13 +3186,15 @@ fn open_local_session(id: String, cwd: String, active: bool) -> Result<&'static 
         // wt 는 인자 안의 ';' 를 하위 명령 구분자로 해석하므로(폴더 이름에 ';' 가 있으면 명령 주입) 그런 경로는 쓰지 않는다.
         let dir = if std::path::Path::new(&cwd).is_dir() && !cwd.contains(';') { cwd } else { ".".into() };
         // Windows Terminal 우선, 없으면 새 PowerShell 콘솔.
-        let wt = std::process::Command::new("wt").args(["-d", &dir, "claude", "--resume", &id]).spawn();
-        if wt.is_err() {
+        let wt = if prog.contains(';') { None } else { std::process::Command::new("wt").args(["-d", &dir, &prog, resume[0], resume[1]]).spawn().ok() };
+        if wt.is_none() {
             use std::os::windows::process::CommandExt;
             /// Windows `CreateProcess` 플래그 — 새 콘솔 창에서 실행.
             const CREATE_NEW_CONSOLE: u32 = 0x10;
+            // 실행 파일 경로는 환경변수로 넘겨 인용 문제를 피한다(경로에 공백이 있어도 됨)
             std::process::Command::new("powershell")
-                .args(["-NoExit", "-Command", "claude", "--resume", &id])
+                .args(["-NoExit", "-Command", &format!("& $env:MEOWFFICE_RESUME {} {}", resume[0], resume[1])])
+                .env("MEOWFFICE_RESUME", &prog)
                 .current_dir(&dir)
                 .creation_flags(CREATE_NEW_CONSOLE)
                 .spawn()
@@ -3200,7 +3209,8 @@ fn open_local_session(id: String, cwd: String, active: bool) -> Result<&'static 
         } else {
             directories::BaseDirs::new().map(|b| b.home_dir().display().to_string()).unwrap_or_else(|| "/".into())
         };
-        shellpath::run_in_terminal(&format!("cd '{}' && claude --resume {id}", dir.replace('\'', r"'\''")))?;
+        let q = |x: &str| format!("'{}'", x.replace('\'', r"'\''"));
+        shellpath::run_in_terminal(&format!("cd {} && {} {} {}", q(&dir), q(&prog), resume[0], resume[1]))?;
     }
     Ok("terminal")
 }

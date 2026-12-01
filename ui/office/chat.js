@@ -22,6 +22,7 @@
  * @property {function(string, string):void} onRekey 세션 열쇠가 바뀜 (이전, 새)
  * @property {function(string):void} onChanged 세션 목록이 바뀔 만한 일이 있었음(닫기 등) — 목록 다시 읽기
  * @property {function(string):void} openTarget 세션을 터미널·앱에서 열기 (열쇠)
+ * @property {function(string):boolean} [canOpen] 그 세션을 열 방법이 있는지 (열쇠) — 없으면 메뉴의 '터미널·앱에서 열기'를 숨긴다
  */
 'use strict';
 
@@ -630,7 +631,10 @@ const OfficeChat = (() => {
     const sp = el('span', 'chat-sp'); headEl.appendChild(sp);
     if (capable(cur) && svcOf(cur) !== 'cloud') {
       const more = el('button', 'chat-ib', '⋯'); more.type = 'button'; more.setAttribute('aria-label', 'menu');
-      more.addEventListener('click', (e) => { e.stopPropagation(); menuEl.hidden = !menuEl.hidden; });
+      more.addEventListener('click', (e) => {
+        e.stopPropagation(); menuEl.hidden = !menuEl.hidden;
+        const ob = menuEl.querySelector('[data-open]'); if (ob) ob.hidden = !(cur && o.canOpen && o.canOpen(cur)); // 열 방법이 없는 세션(클라우드 링크 없음 등)
+      });
       headEl.appendChild(more);
     }
     const x = el('button', 'chat-ib chat-x', '×'); x.type = 'button';

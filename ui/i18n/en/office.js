@@ -116,6 +116,7 @@ I18N.add('en', {
   "office.open.desktop": "Opening in the desktop app",
   "office.open.list": "Opening the Claude Code session list in your browser (no remote-control session connected)",
   "office.open.terminal": "Resuming in a new terminal",
+  "office.open.busy": "It is answering now. Open it in a terminal after the reply finishes",
   "office.open.web": "Opening the session in your browser",
   "office.stamp.approve": "Approved",
   "office.stamp.deny": "Rejected",

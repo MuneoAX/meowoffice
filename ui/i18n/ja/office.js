@@ -116,6 +116,7 @@ I18N.add('ja', {
   "office.open.desktop": "デスクトップアプリで開いています",
   "office.open.list": "ブラウザで Claude Code のセッション一覧を開いています (リモート操作で接続されたセッションがありません)",
   "office.open.terminal": "新しいターミナルで再開しています",
+  "office.open.busy": "回答中です。回答が終わってからターミナルで開いてください",
   "office.open.web": "ブラウザでセッションを開いています",
   "office.stamp.approve": "承認",
   "office.stamp.deny": "却下",

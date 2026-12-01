@@ -1267,8 +1267,9 @@
     if (o.kind === 'local') {
       if (!inv) { window.open(o.url || 'https://claude.ai/code', '_blank'); return; }
       try {
-        const how = await inv('open_local_session', { id: o.id, cwd: o.cwd || '', active: !!o.active });
-        if (how === 'active') {
+        const how = await inv('open_local_session', { id: o.id, cwd: o.cwd || '', active: !!o.active, tool: o.tool || 'claude' });
+        if (how === 'active' && o.tool === 'codex') ui.toast(t('office.open.busy')); // 답변 중인 Codex 대화: 끝난 뒤에
+        else if (how === 'active') {
           // 실행 중인 터미널 세션: 명령 복사 대신 브라우저로. 원격 제어로 연결된 웹 세션이 있으면 그 세션, 없으면 Claude Code 세션 목록
           await inv('open_url', { url: o.url || 'https://claude.ai/code' });
           ui.toast(t(o.url ? 'office.open.web' : 'office.open.list'));
@@ -1876,7 +1877,9 @@
       for (const ps of snap.sessions || []) {
         if (!ps.status) continue;
         const k = 'P:' + n + ':' + ps.id;
-        seen.set(k, { key: k, provider: n, busy: ps.status === 'busy', project: ps.project, title: ps.title, lastAt: ps.last_at || '', startedAt: ps.started_at || '', open: ps.url ? { kind: 'url', url: ps.url } : null });
+        // 열기: 링크가 있으면 링크, Codex 는 터미널에서 `codex resume` (답변 중이면 열지 않음)
+        const open = ps.url ? { kind: 'url', url: ps.url } : n === 'chatgpt' && ps.id ? { kind: 'local', tool: 'codex', id: ps.id, cwd: ps.cwd || '', active: ps.status === 'busy' } : null;
+        seen.set(k, { key: k, provider: n, busy: ps.status === 'busy', project: ps.project, title: ps.title, lastAt: ps.last_at || '', startedAt: ps.started_at || '', open });
       }
     });
     syncSessions(seen, (k) => k.startsWith('P:'));
@@ -1930,6 +1933,7 @@
         chatRefreshSoon(); setTimeout(() => { if (all.some((c) => c.id === to)) focusCat(to); }, 1500); },
       onChanged: () => chatRefreshSoon(),
       openTarget: (k) => { const info = live.sessions.get(k); if (info && info.open) openTarget(info.open); },
+      canOpen: (k) => { const info = live.sessions.get(k); return !!(info && info.open); }, // 대화 메뉴의 '터미널·앱에서 열기'를 보일지
     });
     // 팀 채팅방(회의실): 같은 도크에 얹는 방 화면. 참가 고양이는 demo.setTeam 으로 한 회의실에 모은다
     OfficeTeam.init({
