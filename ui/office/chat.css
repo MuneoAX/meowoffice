@@ -197,6 +197,7 @@
 .team-bar { display: flex; align-items: center; gap: 8px; padding: 0 14px 0 8px; border-bottom: 1px solid var(--line); } /* 제목 밑 줄: 탭 + 회의록·끝내기 단추 */
 .team-tabs { flex: 1; min-width: 0; padding: 0; border-bottom: 0; }
 .team-acts { display: inline-flex; gap: 6px; flex: none; }
+.team-tabs button.ask::after { content: ''; display: inline-block; width: 6px; height: 6px; margin-left: 5px; border-radius: 50%; background: #e5534b; vertical-align: middle; } /* 그 탭에 결재 대기 */
 .team-bar + .team-parts { padding-top: 8px; }
 .team-min-empty { margin: 18px 6px; padding: 14px 16px; border: 1px dashed var(--line); border-radius: 12px; color: var(--sub); font-size: 12.5px; line-height: 1.6; text-align: center; }
 /* 업무 현황 카드의 탭(단일 업무 | 팀 업무)과 팀 업무 목록 (panel.js) */

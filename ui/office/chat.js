@@ -373,18 +373,18 @@ const OfficeChat = (() => {
     } catch (e) { bad('history', e); } finally { s.loadingOlder = false; olderBtn.disabled = false; }
   }
 
+  /**
+   * 토큰 수를 짧게 (1234 → 1.2k, 1234567 → 1.2M).
+   * @param {number} n 토큰 수
+   * @returns {string}
+   */
+  const fmtTok = (n) => (n >= 999950 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n));
   // ── 이벤트 적용 ─────────────────────────────────────────
   /**
    * 현재 턴의 시작 위치를 정한다(끝난 턴 뒤의 새 턴이면 이전 구간은 확정으로 둠).
    * @param {Object} s 세션
    * @returns {void}
    */
-  /**
-   * 토큰 수를 짧게 (1234 → 1.2k, 1234567 → 1.2M).
-   * @param {number} n 토큰 수
-   * @returns {string}
-   */
-  const fmtTok = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n));
   function beginTurn(s) {
     if (s.turnEnded) { s.liveStart = -1; s.turnEnded = false; s.liveUser = ''; s.tok = null; } // 새 턴: 지난 답변의 토큰 표시는 내린다
     if (s.liveStart < 0) s.liveStart = s.items.length;
@@ -476,7 +476,7 @@ const OfficeChat = (() => {
         break;
       }
       case 'approval_done': { const it = s.byId.get('p:' + ev.permit); if (it) { s.byId.delete('p:' + ev.permit); dropItem(s, it); } break; }
-      // 토큰 사용량: Claude 는 턴 끝에 그 턴 합계 한 번, Codex 는 모델 응답마다 그 응답의 값 — 둘 다 마지막 값을 보인다
+      // 토큰 사용량: Claude 는 턴 끝에 그 턴 합계 한 번, Codex 는 모델 응답마다 그 응답의 값 — 둘 다 마지막 값을 보인다(문구도 '이번 답변'이라 하지 않음)
       case 'usage': s.tok = { in: ev.input || 0, cached: ev.cached || 0, out: ev.output || 0 }; s.ctx = ev.context_pct != null ? ev.context_pct : null; break;
       case 'turn_end': {
         for (const it of s.items) if (it.kind === 'assistant' && it.streaming) { it.streaming = false; schedule(it); }

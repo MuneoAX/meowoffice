@@ -66,7 +66,7 @@ const OfficeTeam = (() => {
   let o = null;
   let view, titleEl, tabChat, tabMin, emptyEl, partsEl, listEl, statusEl, formEl, ta, sendBtn, latestBtn, endBtn, minBtn;
   /**
-   * 방 id → 방 { id, parts, log, items, running, cancel, stopping, cur, ended, cut, createdAt, lastAt, draft, minutes, minutesAt, minuting }.
+   * 방 id → 방 { id, parts, log, items(대화 탭), mitems(회의록 탭), running, cancel, stopping, cur, ended, cut, createdAt, lastAt, draft, minutes, minutesAt, minuting }.
    * minutes: [{ at, by, svc, file, text, pos }] (pos = 그 회의록을 만들 때의 log 길이), minutesAt: 마지막 회의록 때의 log 길이, minuting: 회의록 작성 중.
    * @type {Map<string, Object>}
    */
@@ -330,8 +330,9 @@ const OfficeTeam = (() => {
     if (!r) return;
     titleEl.textContent = nameOf(r); titleEl.title = tr('team.title');
     const nMin = (r.minutes || []).length;
-    tabChat.textContent = tr('team.tab.chat'); tabChat.classList.toggle('on', tab === 'chat');
-    tabMin.textContent = nMin ? tr('team.tab.min_n', { n: nMin }) : tr('team.tab.min'); tabMin.classList.toggle('on', tab === 'min');
+    const asks = (pane) => itemsOf(r, pane).some((it) => it.kind === 'perm'); // 그 탭에 결재 대기 줄이 있으면 탭에 빨간 점 (다른 탭을 보고 있어도 알게)
+    tabChat.textContent = tr('team.tab.chat'); tabChat.classList.toggle('on', tab === 'chat'); tabChat.classList.toggle('ask', asks('chat'));
+    tabMin.textContent = nMin ? tr('team.tab.min_n', { n: nMin }) : tr('team.tab.min'); tabMin.classList.toggle('on', tab === 'min'); tabMin.classList.toggle('ask', asks('min'));
     partsEl.replaceChildren();
     for (const p of r.parts) {
       const c = el('span', 'team-part' + (r.cur === p ? ' on' : '') + (p.bad ? ' bad' : ''));
@@ -654,13 +655,14 @@ const OfficeTeam = (() => {
       }
       case 'approval': { // 결재 대기: 1:1 과 같은 줄(수락/거절·질문 선택지)을 방 안에 그대로
         const it = add(r, { kind: 'perm', permit: ev.permit, question: !!ev.question, info: null, speaker: sp, pane: part.pane });
-        it.onGone = () => { drop(r, it); changed(); };
+        it.onGone = () => { drop(r, it); if (showing(r)) paint(); changed(); };
         part.byId.set('p:' + ev.permit, it); part.turn.push(it);
         K().fillPerm(null, it).then(() => { if (sticky && showing(r)) toBottom(); }); // 내용(도구·명령)이 채워져 줄이 길어지면 단추가 보이게 다시 맨 아래로
+        if (showing(r)) paint(); // 탭의 결재 점
         changed();
         break;
       }
-      case 'approval_done': { const it = part.byId.get('p:' + ev.permit); if (it) { part.byId.delete('p:' + ev.permit); drop(r, it); changed(); } break; }
+      case 'approval_done': { const it = part.byId.get('p:' + ev.permit); if (it) { part.byId.delete('p:' + ev.permit); drop(r, it); if (showing(r)) paint(); changed(); } break; }
       case 'notice': {
         const k = 'chat.notice.' + String(ev.code || '');
         note(r, tr(k) !== k ? tr(k) : tr('chat.notice.other', { code: ev.code || '' }), part.pane);

@@ -166,7 +166,7 @@ I18N.add('ja', {
   'chat.takeover': 'ここで引き継ぐ',
   'chat.takeover.confirm': '別のウィンドウでこの会話を閉じたときだけ押してください。2 か所で同時に書き込むと記録が壊れることがあります。',
   'chat.recheck': '再確認',
-  'chat.tokens': 'この回答のトークン: 入力 {in} · キャッシュ {cached} · 出力 {out}',
+  'chat.tokens': 'トークン使用: 入力 {in} · キャッシュ {cached} · 出力 {out}',
   'chat.tokens.ctx': 'コンテキスト {n}%',
   'chat.trust': 'このフォルダーで初めて会話します。フォルダー内の Claude 設定（フック・MCP サーバー）は確認なしで実行される可能性があるため、今回の会話では読み込みません。',
   'chat.codex.note': 'Codex は作業フォルダー内の変更を確認せずに進めます（ユーザーの Codex 設定）。',

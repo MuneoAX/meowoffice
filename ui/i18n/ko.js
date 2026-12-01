@@ -166,7 +166,7 @@ I18N.add('ko', {
   'chat.takeover': '여기서 이어받기',
   'chat.takeover.confirm': '다른 창에서 이 대화를 닫았을 때만 누르세요. 두 곳에서 동시에 쓰면 기록이 꼬일 수 있어요.',
   'chat.recheck': '다시 확인',
-  'chat.tokens': '이번 답변 토큰: 입력 {in} · 캐시 {cached} · 출력 {out}',
+  'chat.tokens': '토큰 사용: 입력 {in} · 캐시 {cached} · 출력 {out}',
   'chat.tokens.ctx': '문맥 {n}%',
   'chat.trust': '이 폴더에서 처음 대화합니다. 폴더 안의 Claude 설정(훅·MCP 서버)은 확인 없이 실행될 수 있어 이번 대화에서는 불러오지 않습니다.',
   'chat.codex.note': 'Codex 는 작업 폴더 안 수정을 묻지 않고 진행합니다(사용자 Codex 설정).',

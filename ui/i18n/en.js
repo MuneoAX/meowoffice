@@ -164,7 +164,7 @@ I18N.add('en', {
   'chat.takeover': 'Take over here',
   'chat.takeover.confirm': 'Only do this if the chat is closed in the other window. Using it in two places at once can tangle the history.',
   'chat.recheck': 'Check again',
-  'chat.tokens': 'Tokens this reply: input {in} · cached {cached} · output {out}',
+  'chat.tokens': 'Tokens: input {in} · cached {cached} · output {out}',
   'chat.tokens.ctx': 'context {n}%',
   'chat.trust': 'First chat in this folder. Its Claude settings (hooks, MCP servers) could run without confirmation, so they are not loaded for this chat.',
   'chat.codex.note': 'Codex edits files in the working folder without asking (your Codex settings).',
