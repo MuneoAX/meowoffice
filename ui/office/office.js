@@ -1290,7 +1290,8 @@
   OfficePanel.init(document.getElementById('stage'), {
     onFocus: focusCat, onUnselect: unfocus, onOpen: openTarget, onAlertsShown: () => appBits && appBits.onAlertsShown(), clock: () => day.state,
     // 채팅 도크(실시간 모드만): 고른 고양이 상세는 도크의 '정보' 탭, 고르면 대화 탭이 열린다. 시연 모드는 예전 상세 카드
-    ...(LIVE ? { onChat: (id) => { if (id) OfficeChat.show(id); else OfficeChat.hide(); }, onInfo: (c, html, extra) => OfficeChat.setInfo(c, html, extra) } : {}),
+    ...(LIVE ? { onChat: (id) => { if (id) OfficeChat.show(id); else OfficeChat.hide(); }, onInfo: (c, html, extra) => OfficeChat.setInfo(c, html, extra),
+      onTeam: (act, id) => { if (act === 'new') OfficeTeam.openNew(); else if (act === 'del') OfficeTeam.remove(id); else OfficeTeam.open(id); } } : {}),
   });
 
   // ── 아래 상태 바: 왼쪽 시스템 사용률, 오른쪽 확대 막대 (statusbar.js). 3D 화면은 상태 바 높이만큼 줄어든다
@@ -1422,6 +1423,7 @@
    */
   function refreshPanel() {
     OfficePanel.update({
+      teams: LIVE && typeof OfficeTeam !== 'undefined' ? OfficeTeam.list() : null, // 팀 채팅방 목록 (업무 현황 '팀 업무' 탭). 시연 모드는 탭 없음
       name: live.name || (LIVE ? '' : '시연 계정'),
       plan: live.plan || (LIVE ? null : DEMO_PLAN),
       ended: live.ended || [],
@@ -1818,10 +1820,10 @@
       else demo.setBusy(k, info.busy, info, true); // 채팅 세션은 완료를 turn_done 으로만 센다
       live.sessions.set(k, info);
     }
-    if (teamKeys) demo.setTeam(teamKeys); // 팀 채팅 중: 방금 출근한 참가 고양이도 회의실로 (이미 앉은 고양이는 그대로)
+    for (const [id, keys] of teamKeys) demo.setTeam(id, keys); // 팀 채팅 중: 방금 출근한 참가 고양이도 그 방의 회의실로 (이미 앉은 고양이는 그대로)
   }
-  // 팀 채팅(team.js) 참가 세션 열쇠들 — 방이 있는 동안 그 고양이들은 한 회의실에 모여 앉는다 (없으면 null)
-  let teamKeys = null;
+  // 팀 채팅(team.js): 방 id → 참가 세션 열쇠들 — 방이 있는 동안 그 고양이들은 방마다 다른 회의실에 모여 앉는다
+  const teamKeys = new Map();
   let chatRefreshTimer = 0;
   /**
    * 채팅 세션 목록을 곧(0.3초 뒤 한 번) 다시 읽는다 (상태 이벤트가 몰려도 한 번만).
@@ -1941,9 +1943,10 @@
       nameOf: (key) => { const c = all.find((x) => x.id === key); return CatModel.breedName(c ? c.breed : breedFor(key)); },
       recentFolders,
       onCreated: () => pollChat(),
-      onStage: (keys) => { teamKeys = keys && keys.length ? keys.slice() : null; return demo.setTeam(teamKeys); },
+      onStage: (id, keys) => { if (keys && keys.length) teamKeys.set(id, keys.slice()); else teamKeys.delete(id); return demo.setTeam(id, keys && keys.length ? keys : null); },
       onRekey: (from, to) => { setCatPick(to, breedFor(from)); chatRefreshSoon(); }, // 열쇠가 바뀌어도 같은 고양이(이름)로
-      onActive: () => { if (window.__teamBtnPaint) window.__teamBtnPaint(); },
+      onChange: () => refreshPanel(), // 방 목록·상태가 바뀜 → 업무 현황 '팀 업무' 탭 다시 그리기
+      onListed: () => OfficePanel.setWorkTab('team'), // 새 방을 만들면 목록이 보이게 팀 업무 탭으로
       onShow: () => clearSelection(),
     });
     if (ev) ev.listen('chat', (e) => {
@@ -2201,17 +2204,15 @@
         nb.onclick = () => OfficeChat.openNew();
         window.addEventListener('meow-lang', paintNb);
         document.getElementById('widgets').appendChild(nb);
-        // '팀 채팅' 단추: 새 대화 단추 바로 옆. 방이 없으면 만들기 창, 있으면 그 방을 연다(방이 있는 동안 색으로 표시)
+        // '팀 채팅' 단추: 새 대화 단추 바로 옆. 팀 채팅 만들기 창을 연다 (만든 방들은 업무 현황의 '팀 업무' 탭에서 연다)
         const tb = document.createElement('button');
         tb.className = 'team-btn';
         const paintTb = () => {
-          const on = OfficeTeam.active();
-          tb.textContent = t(on ? 'team.open.on' : 'team.open'); tb.title = t('team.title'); tb.classList.toggle('on', on);
+          tb.textContent = t('team.open'); tb.title = t('team.new.title');
           tb.style.left = (nb.offsetLeft + nb.offsetWidth + 10) + 'px';
         };
-        tb.onclick = () => OfficeTeam.open();
+        tb.onclick = () => OfficeTeam.openNew();
         window.addEventListener('meow-lang', () => requestAnimationFrame(paintTb));
-        window.__teamBtnPaint = paintTb;
         document.getElementById('widgets').appendChild(tb);
         paintTb(); requestAnimationFrame(paintTb);
       }

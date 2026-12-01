@@ -469,32 +469,40 @@ const OfficeDemo = (() => {
      */
     const home = (a) => a.team || a.desk;
     /**
-     * 팀 채팅 연출: ids 의 고양이들을 한 회의실(같은 s.room 의 meeting 자리)에 모아 앉히고 방이 끝날 때까지 머물게 한다. null 이면 끝 — 모두 제 책상으로.
+     * 팀 채팅방 id → 그 방이 쓰는 회의실 이름(s.room). 방마다 다른 회의실에 모인다.
+     * @type {Map<string, string>}
+     */
+    const teamRooms = new Map();
+    /**
+     * 팀 채팅 연출: 방 teamId 의 고양이들(ids)을 한 회의실(같은 s.room 의 meeting 자리)에 모아 앉히고 방이 끝날 때까지 머물게 한다. ids 가 null 이면 그 방 끝 — 모두 제 책상으로.
+     * 방이 여럿이면 방마다 다른 회의실을 쓴다(다른 방이 쓰는 회의실은 고르지 않는다). 회의실이 모자라면 false — 그 방 고양이들은 제 책상에서 일한다.
      * 여러 번 불러도 된다(참가 고양이가 나중에 출근하거나 열쇠가 바뀔 때): 이미 앉힌 고양이는 그대로 두고 새로 온 고양이만 같은 방의 남은 자리에 앉힌다.
      * 자리는 s.team(고양이 id)으로 맡아 두어 free() 가 다른 고양이에게 내주지 않는다(결재 줄에 다녀오는 사이에도). 실제 이동은 tick 이 한다(내려오는 중인 고양이는 착지 뒤).
-     * @param {?string[]} ids 참가 고양이 id 들 (null·빈 배열 = 팀 채팅 끝)
-     * @returns {boolean} 모두 앉힐 자리를 맡았으면 true (한 방에 자리가 모자라 못 앉힌 고양이가 있으면 false — 그 고양이는 제 책상에서 일한다)
+     * @param {string} teamId 팀 채팅방 id
+     * @param {?string[]} ids 참가 고양이 id 들 (null·빈 배열 = 그 방 끝)
+     * @returns {boolean} 모두 앉힐 자리를 맡았으면 true (회의실·자리가 모자라 못 앉힌 고양이가 있으면 false)
      * @see home, work
      */
-    function setTeam(ids) {
+    function setTeam(teamId, ids) {
       const want = new Set(ids || []);
       for (const a of agents) {
-        if (a.team && !want.has(a.cat.id)) { // 방에서 빠짐: 자리를 내놓고 제 책상으로
-          a.team.team = null; a.team = null;
+        if (a.team && a.teamId === teamId && !want.has(a.cat.id)) { // 방에서 빠짐: 자리를 내놓고 제 책상으로
+          a.team.team = null; a.team = null; a.teamId = null;
           if (!a.alert && !a.held && !a.leaving && !a.cat.landing && !a.reacting) work(a);
         }
       }
-      if (!want.size) return true;
-      const mine = agents.filter((a) => want.has(a.cat.id) && !a.leaving);
-      const seated = mine.find((a) => a.team);
+      if (!want.size) { teamRooms.delete(teamId); return true; }
+      const mine = agents.filter((a) => want.has(a.cat.id) && !a.leaving && (!a.team || a.teamId === teamId)); // 다른 방에 앉은 고양이는 건드리지 않는다
       const open = (s) => !s.team && (!s.taken || want.has(s.taken)); // 빈 자리, 또는 참가 고양이가 마침 앉아 있는 자리
-      let room = seated ? seated.team.room : null;
+      let room = teamRooms.get(teamId) || null;
       if (!room) {
+        const others = new Set([...teamRooms.values()]);
         const rooms = {};
-        for (const s of office.byKind('meeting')) if (open(s)) (rooms[s.room] = rooms[s.room] || []).push(s);
-        const fit = Object.entries(rooms).filter(([, r]) => r.length >= want.size).sort((x, y) => y[1].length - x[1].length);
+        for (const s of office.byKind('meeting')) if (!others.has(s.room) && open(s)) (rooms[s.room] = rooms[s.room] || []).push(s);
+        const fit = Object.entries(rooms).filter(([, r]) => r.length >= want.size).sort((x, y) => y[1].length - x[1].length || String(x[0]).localeCompare(String(y[0])));
         if (!fit.length) return false;
         room = fit[0][0];
+        teamRooms.set(teamId, room);
       }
       let ok = true;
       for (const a of mine) {
@@ -504,7 +512,7 @@ const OfficeDemo = (() => {
         const seats = office.byKind('meeting').filter((s) => s.room === room && open(s)).sort((x, y) => seatRank(x) - seatRank(y));
         const s = seats[0];
         if (!s) { ok = false; continue; }
-        s.team = a.cat.id; a.team = s;
+        s.team = a.cat.id; a.team = s; a.teamId = teamId;
       }
       return ok;
     }
@@ -1388,7 +1396,7 @@ const OfficeDemo = (() => {
       if (a.alert) { leaveQueue(a); a.alert = null; OfficeCat.setSignal(a.cat, null); a.cat.signalText = null; OfficeCat.setProp(a.cat, null); }
       a.autoN = 0;
       if (owed) addPoints(owed, t('office.demo.why.auto'), a);
-      if (a.team) { a.team.team = null; a.team = null; } // 맡아 둔 회의실 자리를 내놓는다
+      if (a.team) { a.team.team = null; a.team = null; a.teamId = null; } // 맡아 둔 회의실 자리를 내놓는다
       a.leaving = true;
       /**
        * 퇴근 마무리: 일꾼을 목록·줄·자리에서 빼고 gone 을 부른다.

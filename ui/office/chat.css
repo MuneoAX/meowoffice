@@ -184,8 +184,19 @@
 .team-btn { position: absolute; top: 22px; left: 150px; height: 42px; padding: 0 16px; display: inline-flex; align-items: center; gap: 7px; border: 0; border-radius: 21px; cursor: pointer; pointer-events: auto;
   background: rgba(255, 255, 255, 0.92); color: #5a48c8; font: 700 13.5px/1 var(--font); box-shadow: 0 6px 18px rgba(60, 50, 140, 0.16); transition: filter 0.12s ease, transform 0.12s ease; }
 .team-btn:hover { filter: brightness(1.03); transform: translateY(-1px); }
-.team-btn.on { background: linear-gradient(135deg, #8b6dff 0%, #5b8cff 100%); color: #fff; }
-.team-btn.on::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: #7dffb0; }
+.team-title { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.team-status.ro { color: var(--sub); font-weight: 500; }
+.team-status.ro::before { display: none; }
+/* 업무 현황 카드의 탭(단일 업무 | 팀 업무)과 팀 업무 목록 (panel.js) */
+.wk-tabs { margin-bottom: 8px; }
+.tm-logos { display: inline-flex; flex: none; }
+.tm-logos .pv-logo { width: 18px; height: 18px; margin-left: -5px; border-radius: 50%; background-color: #fff; box-shadow: 0 0 0 2px #fff; }
+.tm-logos .pv-logo:first-child { margin-left: 0; }
+.tm-row .chip { max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tm-new { display: block; width: 100%; margin-top: 10px; padding: 8px 10px; border: 1px dashed #c9c3ee; border-radius: 12px; background: none; color: var(--pri); font: 700 12.5px/1 var(--font); cursor: pointer; }
+.tm-new:hover { background: var(--pri-soft); }
+.tm-del { border: 0; cursor: pointer; font-size: 15px; line-height: 1; }
+.end-row.tm-row.on { opacity: 1; background: var(--pri-soft); }
 /* 팀 채팅 만들기 창: 참가자 줄 */
 .team-rows { display: flex; flex-direction: column; gap: 6px; max-height: 240px; overflow-y: auto; }
 .team-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 7px 10px; border-radius: 12px; border: 1px solid var(--line); background: #fff; cursor: pointer; font-size: 12.5px; text-align: left; width: 100%; font-family: var(--font); color: var(--ink); }

@@ -101,13 +101,15 @@ const OfficePanel = (() => {
   const lc = () => (typeof I18N !== 'undefined' ? I18N.lang() : 'ko'); // 날짜·시간 표기 언어
   const PROJ_COLORS = ['#f0a35e', '#5b8def', '#d9b44a', '#7a6ff0', '#4fb08a', '#e0708f'];
 
-  let root, onFocus = () => {}, onUnselect = () => {}, onOpen = () => {}, onAlertsShown = () => {}, clockFn = null, onUsage = () => {}, onChat = () => {}, onInfo = () => {}, docked = false;
+  let root, onFocus = () => {}, onUnselect = () => {}, onOpen = () => {}, onAlertsShown = () => {}, clockFn = null, onUsage = () => {}, onChat = () => {}, onInfo = () => {}, onTeam = () => {}, docked = false;
   const collapsed = (() => { try { return JSON.parse(localStorage.getItem('office.collapsed') || '{}'); } catch (e) { return {}; } })();
   const history = []; // 활성 세션 수 추이 (1분마다)
   let lastSample = 0;
   let selected = null;
   // 저장값이 서비스 이름이 아니면(0.6.0 에서 대화 도크의 정보/대화 탭 클릭이 'info'·'chat' 으로 저장되던 문제) '전체'로
   const okTab = (v) => (v === 'all' || Object.prototype.hasOwnProperty.call(PROVIDER, v) ? v : 'all');
+  // 업무 현황 카드의 탭: 'solo'(단일 업무 — 고양이별 목록) | 'team'(팀 업무 — 팀 채팅방 목록). 마지막 탭은 office.workTab
+  let workTab = (() => { try { return localStorage.getItem('office.workTab') === 'team' ? 'team' : 'solo'; } catch (e) { return 'solo'; } })();
   let overTab = (() => { try { return okTab(localStorage.getItem('office.overTab') || 'all'); } catch (e) { return 'all'; } })();
 
   /**
@@ -189,7 +191,7 @@ const OfficePanel = (() => {
     onUnselect = opts.onUnselect || onUnselect;
     onOpen = opts.onOpen || onOpen;
     onAlertsShown = opts.onAlertsShown || onAlertsShown;
-    onChat = opts.onChat || onChat; onInfo = opts.onInfo || onInfo; docked = !!opts.onChat; // 채팅 도크가 있으면 고른 고양이 상세는 도크의 '정보' 탭에
+    onChat = opts.onChat || onChat; onInfo = opts.onInfo || onInfo; onTeam = opts.onTeam || onTeam; docked = !!opts.onChat; // 채팅 도크가 있으면 고른 고양이 상세는 도크의 '정보' 탭에
     clockFn = opts.clock || null;
     root = document.createElement('div');
     root.id = 'widgets';
@@ -234,6 +236,14 @@ const OfficePanel = (() => {
      * @see select, unselect, update, onOpen, onFocus, onUsage
      */
     root.addEventListener('click', (e) => {
+      // 업무 현황 카드의 탭·팀 업무 행 (서비스 탭 data-tab 과 겹치지 않게 다른 속성을 쓴다)
+      const wt = e.target.closest('[data-wtab]');
+      if (wt) { setWorkTab(wt.dataset.wtab); return; }
+      const td = e.target.closest('[data-team-del]');
+      if (td) { onTeam('del', td.dataset.teamDel); return; }
+      if (e.target.closest('[data-team-new]')) { onTeam('new'); return; }
+      const tm = e.target.closest('[data-team]');
+      if (tm) { onTeam('open', tm.dataset.team); return; }
       const tab = e.target.closest('[data-tab]');
       if (tab && !tab.closest('.chat-dock')) { overTab = okTab(tab.dataset.tab); try { localStorage.setItem('office.overTab', overTab); } catch (err) { /* 무시 */ } lastOver = ''; if (lastData) update(lastData); return; }
       const op = e.target.closest('[data-open-cat]');
@@ -934,7 +944,28 @@ const OfficePanel = (() => {
     const ended = (data.ended || []).map((x, i) => `<div class="end-row" data-ended="${i}" title="${t('panel.row.resume')}">
         <div class="cat-m"><div class="cat-t">${esc(x.title || x.project || t('panel.row.untitled'))}</div><div class="cat-s">${esc([x.project, x.lastAt ? agoText(x.lastAt) : ''].filter(Boolean).join(' · '))}</div></div>
         <span class="row-open">${OPEN_IC}</span></div>`).join('');
-    const catsHtml = (rows || `<div class="wg-empty">${t('panel.ov.noSessions')}</div>`) + (ended ? `<div class="end-h">${t('panel.row.ended')}</div>${ended}` : '');
+    const soloHtml = (rows || `<div class="wg-empty">${t('panel.ov.noSessions')}</div>`) + (ended ? `<div class="end-h">${t('panel.row.ended')}</div>${ended}` : '');
+    // 팀 업무: 팀 채팅방 목록 (data.teams 가 있을 때만 탭이 생긴다). 진행 중인 방이 위, 끝난 방은 아래 '끝난 팀 업무'
+    const teams = Array.isArray(data.teams) ? data.teams : null;
+    let catsHtml = soloHtml;
+    if (teams) {
+      const liveT = teams.filter((x) => !x.ended), endT = teams.filter((x) => x.ended);
+      const TCHIP = { answering: 'busy', approval: 'perm', idle: 'idle', ended: 'off' };
+      const tLogos = (x) => `<span class="tm-logos">${(x.parts || []).map((q) => logo(q.provider)).join('')}</span>`;
+      const tSub = (x) => esc([(x.parts || []).map((q) => q.name).join(', '), x.lastAt ? agoText(new Date(x.lastAt).toISOString()) : ''].filter(Boolean).join(' · '));
+      const tChip = (x) => `<span class="chip ${TCHIP[x.status] || 'idle'}">${esc(x.status === 'answering' && x.speaker ? t('panel.team.answering', { name: x.speaker }) : t('panel.team.st.' + (TCHIP[x.status] ? x.status : 'idle')))}</span>`;
+      const tRows = liveT.map((x) => `<div class="cat-row tm-row ${x.viewing ? 'on' : ''}" data-team="${esc(x.id)}" title="${t('panel.team.open')}">${tLogos(x)}
+        <div class="cat-m"><div class="cat-t">${esc(x.name)}</div><div class="cat-s">${tSub(x)}</div></div>${tChip(x)}</div>`).join('');
+      const tEnded = endT.map((x) => `<div class="end-row tm-row ${x.viewing ? 'on' : ''}" data-team="${esc(x.id)}" title="${t('panel.team.view')}">${tLogos(x)}
+        <div class="cat-m"><div class="cat-t">${esc(x.name)}</div><div class="cat-s">${tSub(x)}</div></div>
+        <button class="row-open tm-del" data-team-del="${esc(x.id)}" title="${t('panel.team.del')}">×</button></div>`).join('');
+      const teamHtml = (tRows || `<div class="wg-empty">${t('panel.team.none')}</div>`)
+        + `<button class="tm-new" data-team-new>${t('panel.team.start')}</button>`
+        + (tEnded ? `<div class="end-h">${t('panel.team.ended')}</div>${tEnded}` : '');
+      const tabsW = `<div class="ov-tabs wk-tabs" role="tablist">`
+        + [['solo', 'panel.work.solo', cats.length], ['team', 'panel.work.team', liveT.length]].map(([k, lab, n]) => `<button role="tab" data-wtab="${k}" class="${workTab === k ? 'on' : ''}" aria-selected="${workTab === k}">${t(lab)}<small>${n}</small></button>`).join('') + `</div>`;
+      catsHtml = tabsW + (workTab === 'team' ? teamHtml : soloHtml);
+    }
     if (catsHtml !== lastCats) { wCats.querySelector('.wg-b').innerHTML = catsHtml; lastCats = catsHtml; }
     wCats.querySelector('.wg-n').textContent = cats.length || '';
     // 최근 알림
@@ -972,6 +1003,16 @@ const OfficePanel = (() => {
    * 최근 알림 카드가 펼쳐져 보이는지 (읽음 처리 판단용).
    * @returns {boolean}
    */
+  /**
+   * 업무 현황 카드의 탭을 바꾼다 ('solo' 단일 업무 | 'team' 팀 업무). 마지막 탭은 office.workTab 에 저장.
+   * @param {string} name "solo" | "team"
+   * @returns {void}
+   */
+  function setWorkTab(name) {
+    workTab = name === 'team' ? 'team' : 'solo';
+    try { localStorage.setItem('office.workTab', workTab); } catch (e) { /* 무시 */ }
+    lastCats = ''; if (lastData) update(lastData);
+  }
   function alertsVisible() { return !!wAlerts && !wAlerts.classList.contains('closed'); }
 
   /**
@@ -982,5 +1023,5 @@ const OfficePanel = (() => {
   // 언어가 바뀌면 캐시를 비우고 본문을 다시 그린다 (카드 제목·툴팁은 data-i18n 으로 I18N.apply 가 채움)
   window.addEventListener('meow-lang', () => { lastOver = lastCats = lastAlerts = lastSel = ''; if (lastData) update(lastData); });
 
-  return { init, resetLayout, update, select, unselect, alertsVisible, overlaps, onUsage: (fn) => { onUsage = fn; } };
+  return { init, resetLayout, update, select, unselect, alertsVisible, overlaps, setWorkTab, onUsage: (fn) => { onUsage = fn; } };
 })();
