@@ -3,7 +3,10 @@
 #   또는 git tag -a v0.6.7 --cleanup=verbatim -F notes.md && git push origin v0.6.7
 # 흐름: build(두 OS, 초안에 올림) → publish(latest.json·서명 확인 후 게시). 확인에 실패하면 초안으로 남는다.
 # macOS 빌드가 실패·취소돼도(호스티드 러너를 못 잡는 일 등) Windows 만으로 게시한다. 맥은 나중에
-#   gh run rerun <run id> --failed  로 맥 빌드만 다시 돌리면 같은 릴리스에 파일·latest.json(darwin)이 붙는다.
+#   Actions › release › Run workflow 에 태그(예: v0.6.16)를 넣고 돌리면 맥 빌드만 그 태그 코드로 만들어 같은 릴리스·latest.json(darwin)에 붙인다
+#   (gh workflow run release.yml -f tag=v0.6.16). rerun 은 태그 당시 워크플로를 그대로 쓰니 러너 변경이 반영되지 않는다.
+# 맥 빌드는 맥 담당 PC 의 self-hosted 러너(라벨 meowffice-mac)에서 돈다 — GitHub 호스티드 맥(arm64) 러너가 계속 잡히지 않아서.
+#   공개 저장소라 이 러너를 pull_request 트리거 워크플로에 쓰지 말 것(외부 PR 코드가 그 PC 에서 돈다).
 # 서명: 저장소 비밀값 TAURI_SIGNING_PRIVATE_KEY 가 있으면 자동 업데이트용 서명(.sig)·latest.json 까지 만든다.
 #       키가 없으면 업데이트 산출물을 끄고 설치 파일만 만들며 게시하지 않는다(맥 설치본은 업데이트를 못 받는다).
 # 앱의 업데이트 확인: releases/latest/download/latest.json 을 먼저(맥은 이것만), 응답이 없으면 muneo.co.kr 피드(Windows 만).
@@ -14,6 +17,10 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "이미 있는 릴리스 태그(예: v0.6.16) — 맥 빌드만 만들어 그 릴리스에 붙인다"
+        required: true
 
 permissions:
   contents: write
@@ -27,30 +34,29 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-            args: ""
-            rust_targets: ""
-          - os: macos-latest
-            args: "--target universal-apple-darwin"
-            rust_targets: "aarch64-apple-darwin,x86_64-apple-darwin"
-    runs-on: ${{ matrix.os }}
+        # 태그 push: Windows(호스티드) + 맥(self-hosted). 수동 실행: 맥만(이미 있는 릴리스에 붙이기)
+        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '[{"os":"macos","runner":["self-hosted","macOS","meowffice-mac"],"args":"--target universal-apple-darwin","rust_targets":"aarch64-apple-darwin,x86_64-apple-darwin"}]' || '[{"os":"windows","runner":"windows-latest","args":"","rust_targets":""},{"os":"macos","runner":["self-hosted","macOS","meowffice-mac"],"args":"--target universal-apple-darwin","rust_targets":"aarch64-apple-darwin,x86_64-apple-darwin"}]') }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     # 맥이 실패해도 build 전체를 실패로 치지 않음 → Windows 만으로 publish 가 돈다
     continue-on-error: ${{ startsWith(matrix.os, 'macos') }}
     env:
       HAS_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+      # 붙일 릴리스 태그: 수동 실행은 입력값, 태그 push 는 그 태그
+      TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       # 릴리스 노트 = 주석 태그 메시지(scripts/release.mjs 가 --notes 로 만든다). checkout 은 주석 태그를 가벼운 태그로 덮어써서 다시 받는다.
       - name: 릴리스 노트(태그 메시지)
-        if: github.ref_type == 'tag'
+        if: env.TAG != ''
         shell: bash
         run: |
-          git fetch --force origin "refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
-          body="$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME")"
-          [ "$(git cat-file -t "$GITHUB_REF_NAME")" = tag ] && [ -n "$body" ] || body="변경 내용은 커밋 기록을 참고하세요."
+          git fetch --force origin "refs/tags/${TAG}:refs/tags/${TAG}"
+          body="$(git tag -l --format='%(contents)' "$TAG")"
+          [ "$(git cat-file -t "$TAG")" = tag ] && [ -n "$body" ] || body="변경 내용은 커밋 기록을 참고하세요."
           { echo "RELEASE_NOTES<<__NOTES__"; echo "$body"; echo "__NOTES__"; } >> "$GITHUB_ENV"
 
       - uses: actions/setup-node@v5
@@ -83,8 +89,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
-          releaseName: "Meowffice ${{ github.ref_name }}"
+          tagName: ${{ env.TAG }}
+          releaseName: "Meowffice ${{ env.TAG }}"
           # 본문은 latest.json 의 notes 로도 들어가 앱 업데이트 창에 그대로 보인다
           releaseBody: ${{ env.RELEASE_NOTES || '변경 내용은 커밋 기록을 참고하세요.' }}
           releaseDraft: true
