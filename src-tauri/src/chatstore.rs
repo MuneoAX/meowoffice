@@ -231,7 +231,8 @@ pub fn minutes_save(title: String, body: String) -> Result<String, String> {
 /// UI 의 `invoke('minutes_open')`(office/team.js) 가 호출.
 #[tauri::command(async)]
 pub fn minutes_open(file: String) -> Result<(), String> {
-    if file.is_empty() || file.contains(['/', '\\']) || file.contains("..") || !file.ends_with(".md") {
+    // `/`·`\` 를 막으면 폴더 밖으로 못 나간다 — ".." 은 "음... 그래서" 같은 제목에 흔해서 막지 않는다. `:` 는 Windows 드라이브 상대 경로(C:x.md) 방지
+    if file.is_empty() || file.contains(['/', '\\', ':']) || !file.ends_with(".md") {
         return Err("bad_name".into());
     }
     let p = meetings_dir().join(&file);
@@ -308,5 +309,11 @@ mod tests {
         assert_eq!(safe_name("a/b\\c:d*?\"<>|e"), "a b c d e");
         assert_eq!(safe_name("  ..  "), "meeting");
         assert_eq!(safe_name(&"가".repeat(60)).chars().count(), 40);
+        // 제목 가운데 "..." 은 남고, 그 이름으로 [열기]가 거부되지 않아야 한다
+        assert_eq!(safe_name("음... 이거 어떻게 할까"), "음... 이거 어떻게 할까");
+        assert_eq!(minutes_open("2026-12-01 1830 음... 이거.md".into()), Err("not_found".into()));
+        for bad in ["../x.md", "a/b.md", "a\\b.md", "C:x.md", "x.txt", ""] {
+            assert_eq!(minutes_open(bad.into()), Err("bad_name".into()), "{bad}");
+        }
     }
 }
