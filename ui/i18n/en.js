@@ -303,6 +303,5 @@ I18N.add('en', {
   'team.min.who': 'Participants',
   'team.min.by': 'Written by',
   'team.min.log': 'Conversation log',
-  'team.end.confirm_min': 'Save minutes and end?',
   'team.prompt.minutes': 'As {name}, write meeting minutes of everything discussed in this room so far. Use Markdown with these headings in this order: ## Summary (3–5 lines), ## Discussion (key points per topic and who said what), ## Decisions, ## Action items (owner and task; write “TBD” if not decided), ## Open issues. Write “None” under any heading with nothing to report. Do not invent anything that was not said, and do not create or edit files — reply with the minutes only.',
 });

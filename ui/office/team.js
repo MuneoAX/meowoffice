@@ -7,7 +7,7 @@
  * 저장: 방 목록·참가자 열쇠·방 기록(사용자 말·참가자 답 본문, 참가자별 seen)·회의록을 데이터 폴더의 teams.json(team_store_save, chatstore.rs)에 두고
  * localStorage(office.teams)에도 같은 것을 비춰 둔다(창이 닫히는 순간 파일 쓰기가 못 끝나도 남게) — 불러올 때는 savedAt 이 늦은 쪽을 쓴다. 앱을 껐다 켜도 목록과 기록이 남고 이어서 말할 수 있다.
  * 도구 항목·결재 줄·안내 줄은 저장하지 않는다. 창을 닫을 때 돌던 바퀴는 끊긴 것으로 표시하고(cut) 다음 말에서 이어 간다. 상한: 방 20개, 방당 기록 300건·30만 자, 끝난 방은 30일 뒤 정리.
- * 회의록: '회의록' 단추(또는 끝내기) → 참가자 한 명(서기, 첫 참가자부터)에게 지금까지의 대화를 정해진 제목(요약·논의·결정·할 일·남은 쟁점)으로 정리하게 하고,
+ * 회의록: '회의록' 단추 → 참가자 한 명(서기, 첫 참가자부터)에게 지금까지의 대화를 정해진 제목(요약·논의·결정·할 일·남은 쟁점)으로 정리하게 하고,
  * 머리(일시·참가자·작성자)와 대화 기록을 붙여 meetings/<날짜 시각> <방 이름>.md 로 저장한다(minutes_save). 회의록 답은 방 기록(log)에 넣지 않는다 — 다른 참가자에게 다시 전하지 않게.
  * 방 화면은 제목 밑 탭 '대화 | 회의록' 으로 나눈다. 항목마다 pane('chat'|'min')이 있고 방은 r.items(대화)·r.mitems(회의록)에 따로 쌓는다.
  * '회의록' 단추를 누르면 회의록 탭으로 넘어가 서기의 답이 그 탭에 실시간으로 써지고, 끝나면 파일 카드가 붙는다. 말을 보내면 대화 탭으로 돌아온다.
@@ -533,12 +533,6 @@ const OfficeTeam = (() => {
     return out.join('\n');
   }
   /**
-   * 지난 회의록 뒤로 참가자가 말한 대화가 있는지 (끝낼 때 회의록을 남길지).
-   * @param {Object} r 방
-   * @returns {boolean}
-   */
-  const needMinutes = (r) => r.log.slice(r.minutesAt || 0).some((m) => m.who >= 0);
-  /**
    * 회의록을 만든다: 서기(첫 참가자부터, 답하지 못한 참가자는 뒤로)에게 정리를 부탁하고, 실패하면 다음 참가자에게 넘긴다.
    * 받은 회의록에 머리·대화 기록을 붙여 파일로 저장하고(minutes_save) 방 화면에 회의록 카드를 붙인다. 도는 동안 입력은 막고 중단만 받는다.
    * @param {Object} r 방
@@ -568,16 +562,6 @@ const OfficeTeam = (() => {
     o.toast(tr(file ? 'team.min.saved' : 'team.min.save_fail'));
     touch(r);
     return true;
-  }
-  /**
-   * 끝내기 (확인 뒤): 지난 회의록 뒤로 나눈 대화가 있으면 회의록을 먼저 남기고 끝낸다. 답변이 도는 중이면 바로 끊고 끝낸다.
-   * @param {Object} r 방
-   * @returns {Promise<void>}
-   */
-  async function closeRoom(r) {
-    if (!r || r.ended) return;
-    if (!r.running && needMinutes(r)) await makeMinutes(r);
-    end(r.id);
   }
   /**
    * 방을 끝낸다: 도는 중이면 끊고, 고양이들을 제자리로 돌려보낸다. 방은 '끝난 팀 업무'로 남아 기록을 볼 수 있다(읽기 전용). 참가자들의 1:1 대화는 그대로 남는다.
@@ -938,8 +922,8 @@ const OfficeTeam = (() => {
     endBtn.addEventListener('click', () => { // 한 번 더 눌러야 끝난다·지워진다 (3초 안)
       const r = viewed();
       if (!r) return;
-      if (endArm) { disarm(); if (r.ended) remove(r.id); else closeRoom(r); return; }
-      endBtn.textContent = tr(r.ended ? 'team.del.confirm' : !r.running && needMinutes(r) ? 'team.end.confirm_min' : 'team.end.confirm'); endBtn.classList.add('pri');
+      if (endArm) { disarm(); if (r.ended) remove(r.id); else end(r.id); return; } // 끝내기는 끝내기만 (회의록은 '회의록' 단추로 따로)
+      endBtn.textContent = tr(r.ended ? 'team.del.confirm' : 'team.end.confirm'); endBtn.classList.add('pri');
       endArm = setTimeout(() => { endArm = 0; endBtn.classList.remove('pri'); paint(); }, 3000);
     });
     const x = el('button', 'chat-ib chat-x', '×'); x.type = 'button';
