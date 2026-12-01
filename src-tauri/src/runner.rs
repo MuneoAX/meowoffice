@@ -788,6 +788,8 @@ pub struct Runner {
     /// 보관함(`chatstore`)에 적어 둔 1:1 대화 정보(열쇠 → 정보). 앱을 다시 켜면 여기서 세션을 되살린다.
     /// 잠금 순서: `sessions` → `saved` (거꾸로 잡지 않는다).
     saved: Mutex<HashMap<String, SavedChat>>,
+    /// 보관함 파일 쓰기를 한 줄로 세운다(늦게 뜬 옛 사본이 새 사본을 덮지 않게). 잠금 순서: `flushing` → `saved`.
+    flushing: Mutex<()>,
     app: OnceLock<AppHandle>,
     stopping: AtomicBool,
 }
@@ -845,6 +847,7 @@ impl Runner {
             owned: Mutex::new(HashMap::new()),
             codex: Mutex::new(CodexSlot::default()),
             saved: Mutex::new(HashMap::new()),
+            flushing: Mutex::new(()),
             app: OnceLock::new(),
             stopping: AtomicBool::new(false),
         })
@@ -885,8 +888,9 @@ impl Runner {
         true
     }
 
-    /// 보관함을 파일에 쓴다(잠금 밖에서 쓰기).
+    /// 보관함을 파일에 쓴다(`sessions`·`saved` 잠금 밖에서 호출). 사본 뜨기부터 쓰기까지 `flushing` 을 쥔다.
     fn flush(&self) {
+        let _one = self.flushing.lock().unwrap_or_else(|e| e.into_inner());
         let v: Vec<SavedChat> = self.saved.lock().unwrap().values().cloned().collect();
         chatstore::save_chats(v);
     }
@@ -1325,7 +1329,8 @@ impl Runner {
         // 보관함에 있으면(이 앱에서 만들었거나 이어 쓴 대화) 저장된 승인 방식·작업 폴더·사본 출처로 되살린다 — 첫 턴 전이라 기록 파일이 없어도 된다.
         let kept = self.saved.lock().unwrap().get(key).cloned();
         if let Some(c) = kept {
-            let (s, _) = session_from_saved(&c);
+            let (mut s, _) = session_from_saved(&c);
+            s.last_touch = Instant::now(); // 지금 연 대화: 정리 시간(PRUNE_AFTER)을 지금부터 센다(되돌린 시각이면 다음 정리에 바로 빠짐)
             self.sessions.lock().unwrap().entry(key.to_string()).or_insert(s);
             return Ok(());
         }
@@ -1510,6 +1515,8 @@ impl Runner {
         if text.is_empty() {
             return Err("empty".into());
         }
+        // 오래 쉬어 등록부에서 정리된 세션(PRUNE_AFTER)도 보관함·기록 파일에서 다시 등록한다 — 화면은 열어 둔 채라 chat_open 을 다시 부르지 않는다.
+        self.ensure_session(key)?;
         let sn = self.snap(key).ok_or("not_found")?;
         let conflict = if sn.turn_active { None } else { self.judge(&sn) };
         // init 만 보고 started 가 켜져도 첫 메시지 기록 전에 끊기면 기록 파일이 없다 — 파일이 있을 때만 `--resume`.
@@ -1617,7 +1624,14 @@ impl Runner {
     pub fn chat_close(self: &Arc<Self>, key: &str) -> Result<(), String> {
         let (service, id, loaded) = {
             let mut g = self.sessions.lock().unwrap();
-            let s = g.get(key).ok_or("not_found")?;
+            let Some(s) = g.get(key) else {
+                drop(g);
+                // 이미 정리된 세션: 보관함에서만 지운다(not_found 로 돌려주면 화면이 '답변 중' 으로 오해한다)
+                if self.saved.lock().unwrap().remove(key).is_some() {
+                    self.flush();
+                }
+                return Ok(());
+            };
             if s.state.is_active() {
                 return Err("turn_running".into());
             }

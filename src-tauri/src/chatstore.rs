@@ -11,7 +11,14 @@
 use crate::runner::{Mode, Service};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
+
+/// 상태 파일 쓰기를 한 줄로 세운다(임시 파일 이름이 파일마다 하나라 동시에 쓰면 서로 덮거나 깨진 내용이 본 파일이 된다).
+static WRITING: Mutex<()> = Mutex::new(());
+/// 마지막으로 쓴 팀 채팅방 보관본의 `savedAt`(epoch ms). 비동기 명령이 순서를 바꿔 닿아도 옛 사본이 새 사본을 덮지 않게.
+/// 잠금 순서: `TEAM_AT` → `WRITING`.
+static TEAM_AT: Mutex<u64> = Mutex::new(0);
 
 /// 1:1 대화 정보를 남겨 두는 기간(마지막 활동 기준).
 const KEEP: Duration = Duration::from_secs(30 * 86400);
@@ -77,8 +84,13 @@ pub fn meetings_dir() -> PathBuf {
     base().join("meetings")
 }
 
-/// 임시 파일에 쓴 뒤 바꿔 끼운다(쓰다 끊겨도 이전 파일이 남게).
+/// 임시 파일에 쓴 뒤 바꿔 끼운다(쓰다 끊겨도 이전 파일이 남게). 쓰기는 `WRITING` 으로 한 번에 하나만.
+///
+/// # 인자
+/// - `path`: 본 파일 경로
+/// - `data`: 쓸 내용
 fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d)?;
     }
@@ -136,7 +148,10 @@ pub fn team_store_load() -> Option<String> {
     std::fs::read_to_string(state_file("teams")).ok().filter(|s| serde_json::from_str::<serde_json::Value>(s).is_ok())
 }
 
-/// 팀 채팅방 보관본을 쓴다. JSON 이 아니거나 너무 크면 거부한다.
+/// 팀 채팅방 보관본을 쓴다. JSON 이 아니거나 너무 크면 거부하고, 이미 쓴 것보다 옛 사본(`savedAt` 이 작음)이면 건너뛴다.
+///
+/// # 인자
+/// - `data`: team.js 가 만든 JSON 문자열(`{ v, savedAt, rooms }`)
 ///
 /// # 참조
 /// UI 의 `invoke('team_store_save')`(office/team.js save) 가 호출.
@@ -145,11 +160,19 @@ pub fn team_store_save(data: String) -> Result<(), String> {
     if data.len() > MAX_TEAM_BYTES {
         return Err("too_large".into());
     }
-    serde_json::from_str::<serde_json::Value>(&data).map_err(|_| "bad_json".to_string())?;
+    let v = serde_json::from_str::<serde_json::Value>(&data).map_err(|_| "bad_json".to_string())?;
+    let at = v.get("savedAt").and_then(serde_json::Value::as_u64).unwrap_or(0);
+    let mut last = TEAM_AT.lock().unwrap_or_else(|e| e.into_inner());
+    if at < *last {
+        log::debug!("팀 채팅방 저장 건너뜀: 더 새 사본을 이미 씀");
+        return Ok(());
+    }
     write_atomic(&state_file("teams"), data.as_bytes()).map_err(|e| {
         log::warn!("팀 채팅방 저장 실패({}바이트): {}", data.len(), e.kind());
         e.to_string()
-    })
+    })?;
+    *last = at;
+    Ok(())
 }
 
 /// 파일 이름에 쓸 수 없는 글자를 빼고 앞 40자만.

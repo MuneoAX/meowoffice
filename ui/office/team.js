@@ -36,6 +36,7 @@
  * @property {string} name 방에서 쓰는 이름(고양이 이름, 겹치면 번호)
  * @property {number} seen 이 참가자에게 이미 전한 대화 기록 수(room.log 의 앞에서부터)
  * @property {boolean} waiting 지금 이 참가자의 답을 기다리는 중
+ * @property {boolean} [sending] chat_send 응답을 기다리는 중 (이때 중단은 보낸 뒤에 건다)
  *
  * @typedef {Object} TeamListItem 목록 한 줄 (list() 결과)
  * @property {string} id 방 id
@@ -391,18 +392,23 @@ const OfficeTeam = (() => {
       part.needOpen = false;
       try { await o.invoke('chat_open', { key: part.key }); } catch (e) { bad('reopen', e); }
     }
-    part.waiting = true; part.from = from;
+    if (r.cancel || r.ended) { note(r, tr('team.stopped', { name: part.name })); return { ok: false, text: '' }; } // 다시 여는 사이 중단·끝내기
+    part.waiting = true; part.from = from; part.sending = true;
     const ended = new Promise((res) => { part.wait = res; });
     const sentAt = Date.now();
     try { await o.invoke('chat_send', { key: part.key, text }); } catch (e) {
-      part.waiting = false; part.wait = null; part.bad = true;
+      part.sending = false; part.waiting = false; part.wait = null; part.bad = true;
       const k = K().kindOf(e); bad('send', e);
       note(r, tr('team.fail', { name: part.name, why: k.includes('view_only') ? tr('team.why.view') : k.includes('not_found') ? tr('team.why.gone') : K().errText(k) }));
       return { ok: false, text: '' };
     }
+    part.sending = false;
     part.seen = upto;
+    if (r.cancel || r.ended) { // 보내는 사이 중단·끝내기(stop 은 보내는 중이면 기다린다): 막 시작한 턴을 끊는다
+      o.invoke('chat_interrupt', { key: part.key }).catch((e) => { bad('interrupt', e); finish(r, part, { outcome: 'interrupted', error: null }); });
+    }
     // 안전망: 이벤트를 놓쳐도 영영 기다리지 않게 5초마다 상태를 묻는다 (chat_open 은 진행 중 턴을 건드리지 않는다)
-    part.watch = setInterval(async () => {
+    if (part.waiting) part.watch = setInterval(async () => { // (끝내기로 이미 풀렸으면 두지 않는다)
       if (!part.waiting || Date.now() - sentAt < 4000) return;
       try {
         const op = await o.invoke('chat_open', { key: part.key });
@@ -465,7 +471,7 @@ const OfficeTeam = (() => {
     if (!r || !r.running || r.stopping) return;
     r.cancel = true; r.stopping = true; touch(r);
     const p = r.cur;
-    if (!p || !p.waiting) return;
+    if (!p || !p.waiting || p.sending) return; // 보내는 중이면 speak 가 보낸 뒤 끊는다 (지금 끊으면 not_running 으로 풀리고 턴은 그대로 돈다)
     try { await o.invoke('chat_interrupt', { key: p.key }); } catch (e) { bad('interrupt', e); finish(r, p, { outcome: 'interrupted', error: null }); } // 이미 끝난 턴이면 바로 푼다
   }
   /**
