@@ -90,7 +90,7 @@
 .chat-perm-opts, .chat-perm-acts { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
 .chat-cost { padding: 2px 16px; font-size: 11px; color: var(--sub); }
 .chat-form { display: flex; align-items: stretch; gap: 8px; padding: 8px 12px 12px; border-top: 1px solid var(--line); }
-.chat-ta { flex: 1; resize: none; border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; font: 13.5px/20px var(--font); background: rgba(255, 255, 255, 0.9); color: var(--ink); outline: none; max-height: 176px; }
+.chat-ta { flex: 1; resize: none; border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; font: 13.5px/20px var(--font); background: rgba(255, 255, 255, 0.9); color: var(--ink); outline: none; min-height: 50px; max-height: 176px; } /* 처음부터 2.5줄(줄 20px × 2.5)이 보이게, 보내기 단추는 이 높이를 따라감 */
 .chat-ta:focus { border-color: var(--pri); }
 .chat-ta:disabled { opacity: 0.6; }
 .chat-send { border: 0; border-radius: 12px; padding: 0 16px; /* 높이는 입력창을 따라감(.chat-form stretch) */ background: var(--pri-grad); color: #fff; font: 700 13px/1 var(--font); cursor: pointer; flex: none; }
