@@ -1058,6 +1058,13 @@ const OfficeChat = (() => {
         sv.appendChild(b);
       }
       card.appendChild(sv);
+      const curSvc = rows.find((r) => r.id === st.svc);
+      if (curSvc && curSvc.installed && (curSvc.logged_in === false || (curSvc.id === 'antigravity' && curSvc.logged_in !== true))) { // 로그인이 필요할 때만(Antigravity 는 알 수 없어 늘) 안내 — 고른 칩 바로 밑(설치 줄보다 먼저)
+        const g = el('button', 'chat-link', tr('chat.new.login')); g.type = 'button';
+        const login = { claude: () => o.invoke('claude_login'), codex: () => o.invoke('provider_login', { name: 'chatgpt' }), antigravity: () => o.invoke('agy_login') }[curSvc.id];
+        g.addEventListener('click', () => { login().catch((e) => { bad('login', e); o.toast(tr('chat.login.fail')); }); });
+        card.appendChild(g);
+      }
       for (const r of rows.filter((x) => !x.installed)) { // 설치 안 된 서비스: [설치] (공식 설치 명령), 실패하면 출력 꼬리 + 직접 설치 주소
         const b = el('div', 'chat-svc');
         const lab = el('button', 'chat-svc-b', tr('chat.svc.' + r.id)); lab.type = 'button'; lab.disabled = true;
@@ -1078,13 +1085,6 @@ const OfficeChat = (() => {
           b.appendChild(el('div', 'chat-svc-n chat-addr', INSTALL_URL[r.id])); // 복사할 수 있는 주소
         }
         card.appendChild(b);
-      }
-      const curSvc = rows.find((r) => r.id === st.svc);
-      if (curSvc && curSvc.installed && (curSvc.logged_in === false || (curSvc.id === 'antigravity' && curSvc.logged_in !== true))) { // 로그인이 필요할 때만(Antigravity 는 알 수 없어 늘) 안내
-        const g = el('button', 'chat-link', tr('chat.new.login')); g.type = 'button';
-        const login = { claude: () => o.invoke('claude_login'), codex: () => o.invoke('provider_login', { name: 'chatgpt' }), antigravity: () => o.invoke('agy_login') }[curSvc.id];
-        g.addEventListener('click', () => { login().catch((e) => { bad('login', e); o.toast(tr('chat.login.fail')); }); });
-        card.appendChild(g);
       }
       // 작업 폴더: 지금 고른 폴더 하나 + [폴더 고르기] (최근 폴더 목록은 '옵션 더보기' 안)
       card.appendChild(el('div', 'chat-lb', tr('chat.new.folder')));
