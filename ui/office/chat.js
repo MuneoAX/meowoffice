@@ -524,9 +524,9 @@ const OfficeChat = (() => {
       if (j < 0) return;
       const tail = arr.slice(j).map(fromHist);
       const removed = s.items.splice(mark);
-      for (const it of removed) { if (it.el) it.el.remove(); dirty.delete(it); }
+      for (const it of removed) { if (it.el) it.el.remove(); it.el = null; dirty.delete(it); }
       for (const [k, it] of [...s.byId]) if (removed.includes(it)) s.byId.delete(k);
-      s.items.push(...tail);
+      s.items.push(...tail, ...removed.filter((it) => it.kind === 'note')); // 앱이 붙인 안내(중단됨·재시도·거절 뒤 멈춤)는 기록에 없으니 턴 뒤에 다시 붙인다
       if (s.start > s.items.length) s.start = Math.max(0, s.items.length - MAX_DOM);
       s.liveStart = -1; s.turnEnded = false; s.liveUser = '';
       if (s.key === cur) { const stick = sticky; paintAll(s); if (!stick) { latestBtn.hidden = false; } }
