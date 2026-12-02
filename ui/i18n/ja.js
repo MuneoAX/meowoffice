@@ -185,6 +185,7 @@ I18N.add('ja', {
   'chat.notice.retry': '一時的な問題が発生したため、再試行しています。',
   'chat.notice.denied': 'エージェント側の権限設定がリクエスト 1 件をブロックしました (作業フォルダー外のファイル読み取りなど)。ユーザーが拒否したものではありません — ツール項目を開くと理由が表示されます。',
   'chat.notice.quiet': '5 分間応答がありません。まだ作業中の可能性があります。',
+  'chat.interrupted': '回答を中断しました。',
   'chat.notice.denied_stop': '拒否した後も別の作業を続けようとしたため停止しました。',
   'chat.notice.other': '通知：{code}',
   'chat.install.go': 'インストール',

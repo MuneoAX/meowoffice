@@ -1627,7 +1627,24 @@ const OfficeDemo = (() => {
       a.what = name;
       return act[2](a);
     }
-    return { tick, click, clickDesk, state, queue, agents, add, setBusy, remove, syncPermits, autoPermit, giveTreats, markDone, turnDone, grab, drop, levelOf, feed, balance, startAct, setTeam };
+    /**
+     * 세션 열쇠가 바뀐 고양이(대화 id 확정): 고양이 id 와 그 고양이가 잡아 둔 자리 표시를 새 열쇠로 옮긴다(자리·품종 그대로).
+     * @param {string} from 옛 열쇠
+     * @param {string} to 새 열쇠
+     * @returns {boolean} 옮겼으면 true
+     */
+    function rekey(from, to) {
+      const a = agents.find((x) => x.cat.id === from);
+      if (!a) return false;
+      for (const s of [a.desk, a.spot, a.at, a.team, a.book && a.book.shelf, ...((a.leading && a.leading.spots) || [])]) {
+        if (!s) continue;
+        if (s.taken === from) s.taken = to;
+        if (s.team === from) s.team = to;
+      }
+      a.cat.id = to;
+      return true;
+    }
+    return { tick, click, clickDesk, state, queue, agents, add, setBusy, remove, syncPermits, autoPermit, giveTreats, markDone, turnDone, grab, drop, levelOf, feed, balance, startAct, setTeam, rekey };
   }
 
   return { start };

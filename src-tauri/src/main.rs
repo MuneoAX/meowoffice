@@ -3305,7 +3305,8 @@ fn find_claude() -> Option<std::path::PathBuf> {
     dirs.iter().flat_map(|d| ["claude.exe", "claude.cmd"].map(|n| d.join(n))).find(|p| p.is_file())
 }
 
-/// Antigravity CLI 로그인: 새 터미널 창에서 `agy` 를 띄운다(로그인 안내는 agy 가 함). 홈 폴더에서 연다.
+/// Antigravity CLI 로그인: 새 터미널 창에서 로그인 전용 `agy acp --login` 을 띄운다(주소를 열어 받은 코드를 붙여 넣으면 끝남).
+/// 앱 데이터 아래 빈 전용 폴더에서 연다 — 일반 `agy` 를 홈에서 띄우면 로그인 뒤 홈 폴더 전체를 신뢰할지 물어 사용자가 수락하기 쉬움.
 ///
 /// # 반환
 /// 실행을 시작했으면 `Ok(())`. agy 를 찾지 못하면 `Err("not_installed")`, 실행 실패는 오류 문자열.
@@ -3315,17 +3316,18 @@ fn find_claude() -> Option<std::path::PathBuf> {
 #[tauri::command(async)]
 fn agy_login() -> Result<(), String> {
     let exe = runner_agy::agy_exe().ok_or("not_installed")?;
+    let dir = applog::dir().with_file_name("agy-login");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let mut cmd = std::process::Command::new(&exe);
-        if let Some(b) = directories::BaseDirs::new() {
-            cmd.current_dir(b.home_dir());
-        }
-        cmd.creation_flags(0x10).spawn().map_err(|e| e.to_string())?; // CREATE_NEW_CONSOLE
+        std::process::Command::new(&exe).args(["acp", "--login"]).current_dir(&dir).creation_flags(0x10).spawn().map_err(|e| e.to_string())?; // CREATE_NEW_CONSOLE
     }
     #[cfg(target_os = "macos")]
-    shellpath::run_in_terminal(&format!("cd ~ && '{}'", exe.display().to_string().replace('\'', r"'\''")))?;
+    {
+        let q = |p: &std::path::Path| format!("'{}'", p.display().to_string().replace('\'', r"'\''"));
+        shellpath::run_in_terminal(&format!("cd {} && {} acp --login", q(&dir), q(&exe)))?;
+    }
     log::info!("Antigravity CLI 로그인 실행");
     Ok(())
 }

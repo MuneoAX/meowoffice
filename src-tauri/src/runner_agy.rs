@@ -154,6 +154,8 @@ impl LineParser {
                 let out = s.pointer("/tool_info/output").and_then(Value::as_str).unwrap_or("");
                 vec![AgentEvent::ToolEnd { item, ok: state == "DONE", summary: truncate_bytes(out, 2048) }]
             }
+            // 실측: 모델 서버가 바쁘면(503 No capacity) 재시도마다 error_message 단계가 온다
+            "error_message" => vec![AgentEvent::Notice { code: "retry".into() }],
             _ => vec![],
         }
     }
@@ -287,6 +289,8 @@ pub fn history(id: &str, cursor: Option<&str>, limit: usize) -> Option<HistPage>
 /// 기록 줄들 → 항목들(오래된 → 최신).
 fn history_items(text: &str) -> Vec<HistItem> {
     let mut out = Vec::new();
+    // 도구 호출 결과는 뒤따르는 GENERIC 단계에 차례로 온다(status DONE·ERROR) — 아직 결과를 못 받은 도구 항목들
+    let mut waiting: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
     for line in text.lines() {
         let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
         let step = v.get("step_index").and_then(Value::as_u64).unwrap_or(0);
@@ -318,9 +322,17 @@ fn history_items(text: &str) -> Vec<HistItem> {
                         })
                         .collect();
                     let (kind, title, detail) = tool_summary(c.get("name").and_then(Value::as_str).unwrap_or(""), &Value::Object(args));
-                    let mut it = item("tool", String::new(), Some(HistTool { kind, title, detail, ok: true, summary: String::new() }));
+                    let mut it = item("tool", String::new(), Some(HistTool { kind, title, detail, ok: false, summary: String::new() }));
                     it.id = format!("h{step}-t{i}");
+                    waiting.push_back(out.len());
                     out.push(it);
+                }
+            }
+            "GENERIC" => {
+                if let Some(t) = waiting.pop_front().and_then(|i| out[i].tool.as_mut()) {
+                    t.ok = v.get("status").and_then(Value::as_str) == Some("DONE");
+                    t.summary =
+                        truncate_bytes(if t.ok { content } else { v.get("error").and_then(Value::as_str).unwrap_or(content) }, 2048);
                 }
             }
             _ => {}
@@ -394,6 +406,11 @@ mod tests {
         let ev = p.feed(r#"{"event":"result","result":{"status":"ERROR","error":"authentication failed or timed out"}}"#);
         assert_eq!(ev.last().unwrap(), &AgentEvent::TurnEnd { turn: "t1".into(), outcome: Outcome::Failed, error: Some(ErrCode::Auth) });
         assert!(p.feed("{broken").is_empty());
+        // 모델 서버가 바빠 재시도
+        assert_eq!(
+            p.feed(r#"{"event":"step_update","step_update":{"step_index":5,"state":"DONE","step_type":"error_message"}}"#),
+            vec![AgentEvent::Notice { code: "retry".into() }]
+        );
     }
 
     #[test]
@@ -448,15 +465,23 @@ mod tests {
         let t = concat!(
             r#"{"step_index":0,"type":"USER_INPUT","created_at":"2026-12-02T06:32:11Z","content":"<USER_REQUEST>\n목록 보여 줘\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nx\n</ADDITIONAL_METADATA>"}"#,
             "\n",
-            r#"{"step_index":1,"type":"PLANNER_RESPONSE","thinking":"t","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"echo hello\"","toolSummary":"\"Run echo\""}}]}"#,
+            r#"{"step_index":1,"type":"PLANNER_RESPONSE","thinking":"t","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"echo hello\"","toolSummary":"\"Run echo\""}},{"name":"write_file","args":{"Path":"\"C:/x/z.txt\""}}]}"#,
             "\n",
-            r#"{"step_index":2,"type":"GENERIC","content":"Command output"}"#,
+            r#"{"step_index":2,"type":"GENERIC","status":"DONE","content":"Command output"}"#,
+            "\n",
+            r#"{"step_index":3,"type":"GENERIC","status":"ERROR","error":"denied by hook"}"#,
+            "\n",
+            r#"{"step_index":4,"type":"ERROR_MESSAGE","status":"DONE","error":"API error (attempt 1): 503"}"#,
             "\n",
             r#"{"step_index":3,"type":"PLANNER_RESPONSE","content":"끝났어요"}"#,
             "\n",
         );
         let items = history_items(t);
-        assert_eq!(items.len(), 3);
+        assert_eq!(items.len(), 4);
+        // 거절·실패한 도구는 실패로(뒤따르는 GENERIC 결과 차례대로)
+        let w = items[2].tool.as_ref().unwrap();
+        assert!(items[1].tool.as_ref().unwrap().ok && !w.ok && w.summary == "denied by hook" && w.title == "write_file z.txt");
+        let items: Vec<_> = items.into_iter().filter(|i| i.id != "h1-t1").collect();
         assert_eq!((items[0].role, items[0].text.as_str()), ("user", "목록 보여 줘"));
         let tool = items[1].tool.as_ref().unwrap();
         assert_eq!(

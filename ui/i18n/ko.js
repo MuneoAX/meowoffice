@@ -185,6 +185,7 @@ I18N.add('ko', {
   'chat.notice.retry': '잠시 문제가 있어 다시 시도하는 중이에요.',
   'chat.notice.denied': '에이전트 쪽 권한 설정이 요청 한 건을 막았어요(작업 폴더 밖 파일 읽기 등). 사용자가 거절한 것은 아니에요 — 도구 항목을 펼치면 이유가 보여요.',
   'chat.notice.quiet': '5분째 소식이 없어요. 아직 작업 중일 수 있어요.',
+  'chat.interrupted': '답변을 중단했어요.',
   'chat.notice.denied_stop': '거절한 뒤에도 다른 작업을 이어가려 해서 멈췄어요.',
   'chat.notice.other': '알림: {code}',
   'chat.install.go': '설치',

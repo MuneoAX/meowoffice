@@ -1082,6 +1082,24 @@
    */
   const breedFor = (key) => (BREEDS.includes(catPick[key]) ? catPick[key] : BREEDS[hash(key) % BREEDS.length]);
   /**
+   * 세션 열쇠가 바뀜(Antigravity 첫 턴의 대화 id 확정): 같은 고양이(품종·이름·자리·말풍선)와 세션 정보를 새 열쇠로 옮기고 옛 열쇠 항목은 지운다.
+   * 옮기지 않으면 새 열쇠로 다른 품종 고양이가 하나 더 출근했다가 옛 고양이가 퇴근한다.
+   * @param {string} from 옛 열쇠
+   * @param {string} to 새 열쇠
+   * @returns {void}
+   */
+  function rekeyCat(from, to) {
+    if (!from || !to || from === to) return;
+    setCatPick(to, breedFor(from));
+    const cat = all.find((c) => c.id === from);
+    if (cat && !all.some((c) => c.id === to) && demo.rekey(from, to)) {
+      for (const m of cat.root.getChildMeshes()) if (m.metadata && m.metadata.catId === from) m.metadata = { ...m.metadata, catId: to };
+      const el = bubbles.get(from); if (el) { bubbles.delete(from); bubbles.set(to, el); }
+    }
+    for (const m of [live.sessions, chatSeen]) if (m.has(from)) { m.set(to, { ...m.get(from), key: to }); m.delete(from); }
+    for (const [id, keys] of teamKeys) teamKeys.set(id, keys.map((k) => (k === from ? to : k)));
+  }
+  /**
    * 세션 하나를 고양이로 출근시키기.
    * 아직 퇴근 중인 같은 세션이면 건너뛴다(퇴근 뒤 despawn 이 다시 내려오게 한다). 열쇠 해시로 품종을 정해 만들고 빈 책상이 없으면 되돌린다.
    * 책상이 있으면 패러글라이더로 내려오는 연출과 서비스 동전을 단다.
@@ -1929,11 +1947,12 @@
       toast: (m) => ui.toast(m),
       onClose: () => clearSelection(),
       chatInfo: (k) => chatSeen.get(k) || null,
+      nameOf: (key) => { const c = all.find((x) => x.id === key); return CatModel.breedName(c ? c.breed : breedFor(key)); },
       recentFolders,
       onCreated: (key, svc, breed) => { if (breed) setCatPick(key, breed); chatCreated(key).catch(() => {}); },
       catPreview: typeof OfficeCatPreview !== 'undefined' ? OfficeCatPreview.create(scene) : null,
       catChoices: () => BREEDS.map((b) => ({ id: b, name: CatModel.breedName(b), level: demo.levelOf(b).level })),
-      onRekey: (from, to) => { if (catPick[from]) setCatPick(to, catPick[from]); // 열쇠가 바뀌어도 고른 고양이 그대로
+      onRekey: (from, to) => { rekeyCat(from, to); // 열쇠가 바뀌어도 같은 고양이 그대로
         chatRefreshSoon(); setTimeout(() => { if (all.some((c) => c.id === to)) focusCat(to); }, 1500); },
       onChanged: () => chatRefreshSoon(),
       openTarget: (k) => { const info = live.sessions.get(k); if (info && info.open) openTarget(info.open); },
@@ -1954,7 +1973,7 @@
       recentFolders,
       onCreated: () => pollChat(),
       onStage: (id, keys) => { if (keys && keys.length) teamKeys.set(id, keys.slice()); else teamKeys.delete(id); return demo.setTeam(id, keys && keys.length ? keys : null); },
-      onRekey: (from, to) => { setCatPick(to, breedFor(from)); chatRefreshSoon(); }, // 열쇠가 바뀌어도 같은 고양이(이름)로
+      onRekey: (from, to) => { rekeyCat(from, to); chatRefreshSoon(); }, // 열쇠가 바뀌어도 같은 고양이(이름·자리)로
       onChange: () => refreshPanel(), // 방 목록·상태가 바뀜 → 업무 현황 '팀 업무' 탭 다시 그리기
       onListed: () => OfficePanel.setWorkTab('team'), // 새 방을 만들면 목록이 보이게 팀 업무 탭으로
       onShow: () => clearSelection(),

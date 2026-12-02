@@ -1,6 +1,6 @@
 /**
  * @file 채팅 답변용 최소 마크다운 렌더러 (MeowMd). 모델 출력은 신뢰할 수 없는 입력이므로 innerHTML 을 쓰지 않고
- * createElement/textContent 로만 조립한다. 원시 HTML 은 글자로 보이고, 링크는 http/https 만 <a> 가 되며 클릭은 open_url 로 연다.
+ * createElement/textContent 로만 조립한다. 원시 HTML 은 글자로 보이고, 링크는 http/https 만 <a> 가 되며 클릭은 open_url 로 연다(그 밖의 스킴은 링크 글만, 주소는 툴팁).
  * 지원: 코드 펜스(닫히지 않은 펜스도 코드로), # ~ ###### 제목, 목록(-, *, +, 1. — 번호 목록은 시작 번호 유지), 인용(>), 구분선, 표(| 머리 | … | + |---| 구분 줄, 칸 정렬 :--:), 문단,
  * 인라인(`코드`, **굵게**, *기울임*, ~~취소선~~, [글](주소)). 그림 문법(![..](..))은 "그림: 주소" 글자로만. 구문 강조는 하지 않는다.
  * 공개 API: MeowMd.render(text, opts) → DocumentFragment.
@@ -69,7 +69,7 @@ const MeowMd = (() => {
         inline(a, m[6]);
         parent.appendChild(a);
       } else {
-        parent.appendChild(document.createTextNode(m[0])); // 그 외 스킴은 글자
+        const sp = document.createElement('span'); sp.title = m[7]; inline(sp, m[6]); parent.appendChild(sp); // 열 수 없는 스킴(file: 등): 링크 글만, 열지 않음
       }
       rest = rest.slice(m.index + m[0].length);
     }

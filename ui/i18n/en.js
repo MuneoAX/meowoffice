@@ -183,6 +183,7 @@ I18N.add('en', {
   'chat.notice.retry': 'Hit a temporary problem, retrying.',
   'chat.notice.denied': "The agent's own permission settings blocked a request (for example reading files outside the work folder). You didn't deny it — expand the tool item to see why.",
   'chat.notice.quiet': 'No news for 5 minutes. It may still be working.',
+  'chat.interrupted': 'Stopped the answer.',
   'chat.notice.denied_stop': 'Stopped because it kept working after you denied a request.',
   'chat.notice.other': 'Notice: {code}',
   'chat.install.go': 'Install',
