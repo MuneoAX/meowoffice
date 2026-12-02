@@ -450,6 +450,8 @@ pub fn agy_guard_dirs() -> Vec<PathBuf> {
 }
 
 /// `child` 가 `base` 와 같거나 그 아래인지(대소문자·구분자 무시, `..` 은 글자 그대로 접어서 비교). `child` 가 상대 경로면 `cwd` 기준.
+/// 둘 다 실제 위치로 비교한다: `child` 는 존재하는 가장 긴 조상을 실제 경로로 바꾼 뒤 나머지를 붙인다 — 작업 폴더 안 바로가기(심볼릭 링크·정션)가
+/// 보호 폴더를 가리키면 그 너머 쓰기가 보호 폴더 안으로, 작업 폴더 밖으로 판정되게.
 pub fn path_under(child: &str, base: &Path, cwd: &Path) -> bool {
     let mut out = PathBuf::new();
     for c in cwd.join(child).components() {
@@ -461,8 +463,25 @@ pub fn path_under(child: &str, base: &Path, cwd: &Path) -> bool {
             c => out.push(c),
         }
     }
-    let c = norm(&out);
-    is_under(&c, &norm(base)) || is_under(&c, &norm_canon(base)) // 바로가기(심볼릭 링크) 너머 실제 경로로 적힌 경우도
+    is_under(&norm(&real_path(&out)), &norm_canon(base))
+}
+
+/// 존재하는 가장 긴 조상을 실제 경로(바로가기 해석)로 바꾸고 아직 없는 나머지를 붙인다. 아무 조상도 못 풀면 그대로.
+fn real_path(p: &Path) -> PathBuf {
+    let mut rest = Vec::new();
+    let mut cur = p;
+    loop {
+        if let Ok(r) = std::fs::canonicalize(cur) {
+            return rest.iter().rev().fold(r, |acc: PathBuf, x| acc.join(x));
+        }
+        match (cur.file_name(), cur.parent()) {
+            (Some(n), Some(par)) => {
+                rest.push(n.to_os_string());
+                cur = par;
+            }
+            _ => return p.to_path_buf(),
+        }
+    }
 }
 
 /// 홈 폴더.
@@ -2095,6 +2114,28 @@ pub async fn pick_folder(window: tauri::WebviewWindow) -> Option<String> {
 mod tests {
     use super::*;
     use ChatState as S;
+
+    /// 작업 폴더 안 바로가기(Windows 정션·unix 심볼릭 링크)가 보호 폴더를 가리키면 그 너머는 보호 폴더 안·작업 폴더 밖이고, 아직 없는 파일도 실제 위치로 판정한다.
+    #[test]
+    fn path_under_follows_links_to_real_place() {
+        let root = std::env::temp_dir().join(format!("meow-pu-{}", std::process::id()));
+        let (ws, guard) = (root.join("ws"), root.join("guard"));
+        std::fs::create_dir_all(&ws).unwrap();
+        std::fs::create_dir_all(&guard).unwrap();
+        let link = ws.join("link");
+        #[cfg(windows)]
+        let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&guard).output().map(|o| o.status.success()).unwrap_or(false);
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(&guard, &link).is_ok();
+        assert!(made, "바로가기를 만들지 못함");
+        assert!(path_under("a.txt", &ws, &ws), "작업 폴더 안 새 파일");
+        assert!(path_under("new/dir/b.txt", &ws, &ws), "없는 하위 폴더도 안");
+        assert!(!path_under("../guard/c.txt", &ws, &ws), "글자로 밖");
+        assert!(path_under("link/hooks.json", &guard, &ws), "바로가기 너머는 보호 폴더 안");
+        assert!(!path_under("link/hooks.json", &ws, &ws), "바로가기 너머는 작업 폴더 밖");
+        let _ = std::fs::remove_dir(&link);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     fn ok_send() -> Trigger {
         Trigger::Send { conflict: false, capacity: true }
