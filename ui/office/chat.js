@@ -623,7 +623,7 @@ const OfficeChat = (() => {
     headEl.replaceChildren();
     const logo = el('span', 'chat-logo');
     if (curInfo && curInfo.logo) logo.innerHTML = curInfo.logo; // 패널이 만든 고정 로고 마크업(모델 출력 아님)
-    const name = el('span', 'chat-name', (curInfo && curInfo.c && curInfo.c.name) || (o.nameOf && o.nameOf(cur)) || (ci && (ci.title || ci.project)) || svcOf(cur));
+    const name = el('span', 'chat-name', (curInfo && curInfo.c && curInfo.c.name) || (ci && (ci.title || ci.project)) || (o.nameOf && o.nameOf(cur)) || svcOf(cur));
     headEl.append(logo, name);
     if (s && s.loaded && tab === 'chat' && !s.noBackend) {
       const k = STATE_KEY[s.state] || 'idle';
@@ -716,7 +716,7 @@ const OfficeChat = (() => {
     sendBtn.classList.toggle('stop', stopMode);
     sendBtn.disabled = stopMode ? s.state === 'interrupting' : !can;
     const ci = o.chatInfo ? o.chatInfo(cur) : null;
-    ta.placeholder = tr('chat.placeholder', { name: (curInfo && curInfo.c && curInfo.c.name) || (o.nameOf && o.nameOf(cur)) || (ci && ci.title) || '' });
+    ta.placeholder = tr('chat.placeholder', { name: (curInfo && curInfo.c && curInfo.c.name) || (ci && ci.title) || (o.nameOf && o.nameOf(cur)) || '' });
     const tk = s && s.tok;
     costEl.hidden = !tk;
     if (tk) costEl.textContent = tr('chat.tokens', { in: fmtTok(tk.in), cached: fmtTok(tk.cached), out: fmtTok(tk.out) }) + (s.ctx != null ? ' · ' + tr('chat.tokens.ctx', { n: Math.round(s.ctx) }) : '');
