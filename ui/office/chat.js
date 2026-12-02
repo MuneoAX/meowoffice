@@ -909,7 +909,7 @@ const OfficeChat = (() => {
   let modal = null, opening = false;
   const LOAD = typeof OfficeLoading !== 'undefined' ? OfficeLoading : null; // 공통 로딩 표시 (loading.js)
   /**
-   * 새 대화 창을 연다: 고양이 · 서비스 · 작업 폴더만 보이고, 승인 방식·최근 폴더·설치 안내·과금 안내는 '옵션 더보기' 로 접어 둔다(신뢰·자동 수락 경고는 해당될 때 늘 보임).
+   * 새 대화 창을 연다: 고양이 · 서비스(설치 안 된 서비스의 [설치] 포함) · 작업 폴더만 보이고, 승인 방식·최근 폴더·과금 안내는 '옵션 더보기' 로 접어 둔다(신뢰·자동 수락 경고는 해당될 때 늘 보임).
    * @returns {Promise<void>}
    */
   async function openNew() {
@@ -1045,7 +1045,7 @@ const OfficeChat = (() => {
       card.appendChild(x);
       // 고양이: 이 대화를 맡을 고양이(품종)를 고른다. '아무나' 면 예전처럼 알아서 정해진다
       if (catBox) { card.appendChild(catBox); if (catBox.recenter) requestAnimationFrame(catBox.recenter); } // 한 번 만든 것을 다시 붙인다 (미리보기 화면이 그리기마다 새로 만들어지지 않게). 떼었다 붙이면 줄 위치가 처음으로 돌아가므로 다시 맞춘다
-      // 서비스: 쓸 수 있는 것만 단추 한 줄로 (설치 안 된 서비스·설치 안내는 '옵션 더보기' 안)
+      // 서비스: 쓸 수 있는 것은 단추 한 줄로, 설치 안 된 서비스는 바로 밑에 [설치] (접어 두면 설치할 수 있는 줄 모름)
       card.appendChild(el('div', 'chat-lb', tr('chat.new.service')));
       const sv = el('div', 'chat-modes');
       for (const r of rows.filter((x) => x.installed)) {
@@ -1054,6 +1054,26 @@ const OfficeChat = (() => {
         sv.appendChild(b);
       }
       card.appendChild(sv);
+      for (const r of rows.filter((x) => !x.installed)) { // 설치 안 된 서비스: [설치] (공식 설치 명령), 실패하면 출력 꼬리 + 직접 설치 주소
+        const b = el('div', 'chat-svc');
+        const lab = el('button', 'chat-svc-b', tr('chat.svc.' + r.id)); lab.type = 'button'; lab.disabled = true;
+        b.appendChild(lab);
+        const busy = st.installing === r.id;
+        const g = el('button', 'chat-btn', tr(busy ? 'chat.install.running' : 'chat.install.go')); g.type = 'button'; g.disabled = !!st.installing;
+        g.addEventListener('click', () => install(r.id));
+        b.appendChild(g);
+        b.appendChild(el('div', 'chat-svc-n', tr(busy ? 'chat.install.wait' : 'chat.install.note')));
+        const fail = st.instFail[r.id];
+        if (fail != null) {
+          b.appendChild(el('div', 'chat-svc-n', tr('chat.install.fail')));
+          if (fail) { const tl = el('div', 'chat-svc-n chat-addr', fail.slice(-600)); tl.style.whiteSpace = 'pre-wrap'; b.appendChild(tl); } // 설치 출력 끝부분
+          const m = el('button', 'chat-link', tr('chat.new.install')); m.type = 'button';
+          m.addEventListener('click', () => { o.invoke('open_url', { url: INSTALL_URL[r.id] }).catch(() => { o.toast(INSTALL_URL[r.id]); }); }); // 막히면 주소를 보여 준다
+          b.appendChild(m);
+          b.appendChild(el('div', 'chat-svc-n chat-addr', INSTALL_URL[r.id])); // 복사할 수 있는 주소
+        }
+        card.appendChild(b);
+      }
       const curSvc = rows.find((r) => r.id === st.svc);
       if (curSvc && curSvc.installed && (curSvc.logged_in === false || (curSvc.id === 'antigravity' && curSvc.logged_in !== true))) { // 로그인이 필요할 때만(Antigravity 는 알 수 없어 늘) 안내
         const g = el('button', 'chat-link', tr('chat.new.login')); g.type = 'button';
@@ -1072,7 +1092,7 @@ const OfficeChat = (() => {
       // 꼭 알아야 하는 경고만 늘 보인다: 처음 쓰는 폴더의 신뢰 안내, 자동 수락 경고
       if (st.svc === 'claude' && st.cwd && !recent.includes(st.cwd)) card.appendChild(el('div', 'chat-ban note', tr('chat.trust')));
       if (((st.svc === 'claude' && cfg && cfg.auto_allow) || (st.svc === 'codex' && codexAuto) || (st.svc === 'antigravity' && cfg && cfg.agy_auto_allow)) && !warned) card.appendChild(el('div', 'chat-ban warn', tr('chat.new.auto_warn')));
-      // 옵션 더보기: 승인 방식 · 최근 폴더 · 설치 안 된 서비스 · Codex 안내 (평소엔 접어 둔다)
+      // 옵션 더보기: 승인 방식 · 최근 폴더 · Codex 안내 (평소엔 접어 둔다)
       const moreB = el('button', 'chat-link chat-more', tr(st.more ? 'chat.new.less' : 'chat.new.more')); moreB.type = 'button';
       moreB.addEventListener('click', () => { st.more = !st.more; paint(); });
       card.appendChild(moreB);
@@ -1094,26 +1114,6 @@ const OfficeChat = (() => {
             rf.appendChild(b);
           }
           card.appendChild(rf);
-        }
-        for (const r of rows.filter((x) => !x.installed)) { // 설치 안 된 서비스: [설치] (공식 설치 명령), 실패하면 출력 꼬리 + 직접 설치 주소
-          const b = el('div', 'chat-svc');
-          const lab = el('button', 'chat-svc-b', tr('chat.svc.' + r.id)); lab.type = 'button'; lab.disabled = true;
-          b.appendChild(lab);
-          const busy = st.installing === r.id;
-          const g = el('button', 'chat-btn', tr(busy ? 'chat.install.running' : 'chat.install.go')); g.type = 'button'; g.disabled = !!st.installing;
-          g.addEventListener('click', () => install(r.id));
-          b.appendChild(g);
-          b.appendChild(el('div', 'chat-svc-n', tr(busy ? 'chat.install.wait' : 'chat.install.note')));
-          const fail = st.instFail[r.id];
-          if (fail != null) {
-            b.appendChild(el('div', 'chat-svc-n', tr('chat.install.fail')));
-            if (fail) { const tl = el('div', 'chat-svc-n chat-addr', fail.slice(-600)); tl.style.whiteSpace = 'pre-wrap'; b.appendChild(tl); } // 설치 출력 끝부분
-            const m = el('button', 'chat-link', tr('chat.new.install')); m.type = 'button';
-            m.addEventListener('click', () => { o.invoke('open_url', { url: INSTALL_URL[r.id] }).catch(() => { o.toast(INSTALL_URL[r.id]); }); }); // 막히면 주소를 보여 준다
-            b.appendChild(m);
-            b.appendChild(el('div', 'chat-svc-n chat-addr', INSTALL_URL[r.id])); // 복사할 수 있는 주소
-          }
-          card.appendChild(b);
         }
         if (st.svc === 'codex') card.appendChild(el('div', 'chat-ban note', tr('chat.codex.note')));
       }
