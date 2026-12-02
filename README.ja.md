@@ -24,12 +24,12 @@ Windows 10/11 · macOS (Rust + Tauri v2、素の HTML·CSS·JS、Babylon.js)
 </p>
 
 <!-- download:start — scripts/release.mjs updates the version on each release -->
-### ⬇ 最新バージョン v0.6.16 をダウンロード
+### ⬇ 最新バージョン v0.6.17 をダウンロード
 
 | OS | ファイル |
 |---|---|
-| Windows 10/11 | [Meowffice_0.6.16_x64-setup.exe](https://github.com/MuneoAX/meowoffice/releases/download/v0.6.16/Meowffice_0.6.16_x64-setup.exe) |
-| macOS (Intel · Apple Silicon) | [Meowffice_0.6.16_universal.dmg](https://github.com/MuneoAX/meowoffice/releases/download/v0.6.16/Meowffice_0.6.16_universal.dmg) |
+| Windows 10/11 | [Meowffice_0.6.17_x64-setup.exe](https://github.com/MuneoAX/meowoffice/releases/download/v0.6.17/Meowffice_0.6.17_x64-setup.exe) |
+| macOS (Intel · Apple Silicon) | [Meowffice_0.6.17_universal.dmg](https://github.com/MuneoAX/meowoffice/releases/download/v0.6.17/Meowffice_0.6.17_universal.dmg) |
 
 他のバージョンは [すべてのリリース](https://github.com/MuneoAX/meowoffice/releases) から。セットアップの注意点は [インストール](#インストール) をご覧ください。
 <!-- download:end -->
