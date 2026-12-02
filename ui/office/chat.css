@@ -67,6 +67,14 @@
 .md-table th, .md-table td { border: 1px solid rgba(120, 120, 140, 0.28); padding: 5px 9px; text-align: left; vertical-align: top; }
 .md-table th { background: rgba(120, 120, 140, 0.1); font-weight: 600; white-space: nowrap; }
 .md-table tbody tr:nth-child(even) td { background: rgba(120, 120, 140, 0.04); }
+/* 회의록 탭의 넓은 표(5칸 이상): 줄마다 카드로 세로로 쌓고 칸 앞에 머리글, 같은 결정의 반복 칸은 숨김 */
+.chat-list.min .md-wide thead { display: none; }
+.chat-list.min .md-wide table, .chat-list.min .md-wide tbody, .chat-list.min .md-wide tr, .chat-list.min .md-wide td { display: block; }
+.chat-list.min .md-wide tr { border: 1px solid rgba(120, 120, 140, 0.28); border-radius: 8px; padding: 4px 0; margin: 0 0 6px; }
+.chat-list.min .md-wide tr.md-new { margin-top: 12px; }
+.chat-list.min .md-wide td, .chat-list.min .md-wide tbody tr:nth-child(even) td { border: 0; background: none; padding: 2px 10px; }
+.chat-list.min .md-wide td::before { content: attr(data-label); display: block; font-size: 11px; font-weight: 600; color: var(--sub); }
+.chat-list.min .md-wide td.md-same { display: none; }
 .md-copy { position: absolute; top: 6px; right: 6px; border: 0; border-radius: 8px; padding: 3px 8px; background: rgba(255, 255, 255, 0.16); color: #e6e9f2; font: 600 11px/1.2 var(--font); cursor: pointer; }
 .md-copy:hover { background: rgba(255, 255, 255, 0.3); }
 .chat-tool { border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, 0.6); font-size: 12px; }

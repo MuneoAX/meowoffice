@@ -130,21 +130,31 @@ const MeowMd = (() => {
   const isSep = (ln) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(ln) && ln.includes('-');
   /**
    * 표 만들기(가로로 넘치면 그 안에서만 스크롤).
+   * 5칸 이상이면 md-wide 를 붙이고 칸마다 머리글(data-label), 앞 칸부터 윗줄과 같은 칸(md-same)·첫 칸이 바뀐 줄(md-new)을 표시한다 — 좁은 회의록 탭이 줄을 카드로 쌓아 보일 때 쓴다(chat.css).
    * @param {string[]} head 머리 칸
    * @param {string[]} aligns 칸 정렬 ('left'|'center'|'right'|'')
    * @param {string[][]} rows 본문 줄들
    * @returns {HTMLElement}
    */
   function table(head, aligns, rows) {
-    const wrap = document.createElement('div'); wrap.className = 'md-table';
+    const wrap = document.createElement('div'); wrap.className = head.length > 4 ? 'md-table md-wide' : 'md-table';
     const tb = document.createElement('table');
     const tr0 = document.createElement('tr');
     head.forEach((h, k) => { const th = document.createElement('th'); if (aligns[k]) th.style.textAlign = aligns[k]; inline(th, h); tr0.appendChild(th); });
     const thead = document.createElement('thead'); thead.appendChild(tr0); tb.appendChild(thead);
     const tbody = document.createElement('tbody');
+    let prev = null;
     for (const r of rows) {
       const trr = document.createElement('tr');
-      head.forEach((_, k) => { const td = document.createElement('td'); if (aligns[k]) td.style.textAlign = aligns[k]; inline(td, r[k] || ''); trr.appendChild(td); });
+      let same = !!prev; // 앞 칸부터 윗줄과 같은 동안 (마지막 칸은 빼서 빈 카드가 없게)
+      if (prev && (r[0] || '') !== (prev[0] || '')) trr.className = 'md-new';
+      head.forEach((h, k) => {
+        const td = document.createElement('td'); if (aligns[k]) td.style.textAlign = aligns[k]; td.dataset.label = h;
+        same = same && k < head.length - 1 && (r[k] || '') === (prev[k] || '');
+        if (same) td.className = 'md-same';
+        inline(td, r[k] || ''); trr.appendChild(td);
+      });
+      prev = r;
       tbody.appendChild(trr);
     }
     tb.appendChild(tbody); wrap.appendChild(tb);
