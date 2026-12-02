@@ -163,7 +163,10 @@ const OfficeChat = (() => {
    */
   function paintAsst(it) {
     if (!it.bub) return;
-    it.bub.replaceChildren(MeowMd.render(it.text || ''));
+    // 회의록 탭(pane 'min')은 결정 표를 접히는 카드로. 스트리밍 중 다시 그려도 펼친 카드는 순서대로 그대로 둔다
+    const open = [...it.bub.querySelectorAll('details.md-acc')].map((d) => d.open);
+    it.bub.replaceChildren(MeowMd.render(it.text || '', { acc: it.pane === 'min' }));
+    it.bub.querySelectorAll('details.md-acc').forEach((d, k) => { if (open[k]) d.open = true; });
     it.bub.classList.toggle('streaming', !!it.streaming);
     it.painted = Date.now();
   }

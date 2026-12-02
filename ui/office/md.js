@@ -130,34 +130,65 @@ const MeowMd = (() => {
   const isSep = (ln) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(ln) && ln.includes('-');
   /**
    * 표 만들기(가로로 넘치면 그 안에서만 스크롤).
-   * 5칸 이상이면 md-wide 를 붙이고 칸마다 머리글(data-label), 앞 칸부터 윗줄과 같은 칸(md-same)·첫 칸이 바뀐 줄(md-new)을 표시한다 — 좁은 회의록 탭이 줄을 카드로 쌓아 보일 때 쓴다(chat.css).
    * @param {string[]} head 머리 칸
    * @param {string[]} aligns 칸 정렬 ('left'|'center'|'right'|'')
    * @param {string[][]} rows 본문 줄들
    * @returns {HTMLElement}
    */
   function table(head, aligns, rows) {
-    const wrap = document.createElement('div'); wrap.className = head.length > 4 ? 'md-table md-wide' : 'md-table';
+    const wrap = document.createElement('div'); wrap.className = 'md-table';
     const tb = document.createElement('table');
     const tr0 = document.createElement('tr');
     head.forEach((h, k) => { const th = document.createElement('th'); if (aligns[k]) th.style.textAlign = aligns[k]; inline(th, h); tr0.appendChild(th); });
     const thead = document.createElement('thead'); thead.appendChild(tr0); tb.appendChild(thead);
     const tbody = document.createElement('tbody');
-    let prev = null;
     for (const r of rows) {
       const trr = document.createElement('tr');
-      let same = !!prev; // 앞 칸부터 윗줄과 같은 동안 (마지막 칸은 빼서 빈 카드가 없게)
-      if (prev && (r[0] || '') !== (prev[0] || '')) trr.className = 'md-new';
-      head.forEach((h, k) => {
-        const td = document.createElement('td'); if (aligns[k]) td.style.textAlign = aligns[k]; td.dataset.label = h;
-        same = same && k < head.length - 1 && (r[k] || '') === (prev[k] || '');
-        if (same) td.className = 'md-same';
-        inline(td, r[k] || ''); trr.appendChild(td);
-      });
-      prev = r;
+      head.forEach((_, k) => { const td = document.createElement('td'); if (aligns[k]) td.style.textAlign = aligns[k]; inline(td, r[k] || ''); trr.appendChild(td); });
       tbody.appendChild(trr);
     }
     tb.appendChild(tbody); wrap.appendChild(tb);
+    return wrap;
+  }
+
+  /** 빈 칸·대시만 있는 칸(버린 것 없음 표시) */
+  const blank = (c) => /^s*[-–—]?s*$/.test(c || '');
+  /**
+   * 회의록 결정 표를 결정마다 접히는 카드로 그린다(첫 칸이 같은 줄끼리 한 카드, 첫 칸이 빈 줄은 앞 카드에 붙임).
+   * 카드 머리: 첫 칸(결정)·둘째 칸(고른 것)·셋째 머리 칸 개수. 펼치면 줄마다 셋째 칸을 굵게, 넷째 칸부터 "머리글 + 값".
+   * 넷째 칸부터 모두 비었거나 대시인 한 줄짜리 결정은 펼칠 게 없는 카드(div)로 그린다.
+   * @param {string[]} head 머리 칸
+   * @param {string[][]} rows 본문 줄들
+   * @returns {HTMLElement}
+   */
+  function accordion(head, rows) {
+    const groups = [];
+    for (const r of rows) {
+      const g = groups[groups.length - 1];
+      if (g && (blank(r[0]) || (r[0] || '') === g[0][0])) g.push(r); else groups.push([r]);
+    }
+    const wrap = document.createElement('div'); wrap.className = 'md-accs';
+    for (const g of groups) {
+      const opts = g.filter((r) => !r.slice(3).every(blank));
+      const card = document.createElement(opts.length ? 'details' : 'div'); card.className = 'md-acc';
+      const sum = document.createElement(opts.length ? 'summary' : 'div'); sum.className = 'md-acc-h';
+      const t = document.createElement('b'); inline(t, g[0][0] || ''); sum.appendChild(t);
+      const c = document.createElement('span'); c.className = 'md-acc-pick'; inline(c, g[0][1] || ''); sum.appendChild(c);
+      if (opts.length) { const n = document.createElement('small'); n.className = 'md-acc-n'; n.textContent = `${head[2] || ''} ${opts.length}`; sum.appendChild(n); }
+      card.appendChild(sum);
+      for (const r of opts) {
+        const o = document.createElement('div'); o.className = 'md-acc-o';
+        const name = document.createElement('b'); inline(name, r[2] || ''); o.appendChild(name);
+        for (let k = 3; k < head.length; k++) {
+          const row = document.createElement('div');
+          const l = document.createElement('span'); l.className = 'md-acc-l'; inline(l, head[k]);
+          const v = document.createElement('span'); inline(v, r[k] || '');
+          row.append(l, v); o.appendChild(row);
+        }
+        card.appendChild(o);
+      }
+      wrap.appendChild(card);
+    }
     return wrap;
   }
 
@@ -169,7 +200,7 @@ const MeowMd = (() => {
    * @returns {DocumentFragment}
    * @see inline, codeBlock
    */
-  function render(text) {
+  function render(text, opts) {
     const frag = document.createDocumentFragment();
     const src = String(text == null ? '' : text).replace(/\r\n?/g, '\n').split('\n');
     let i = 0;
@@ -201,7 +232,7 @@ const MeowMd = (() => {
         i += 2;
         const rows = [];
         while (i < src.length && src[i].trim() && src[i].includes('|')) { rows.push(cells(src[i])); i++; }
-        frag.appendChild(table(head, aligns, rows));
+        frag.appendChild(opts && opts.acc && head.length > 4 ? accordion(head, rows) : table(head, aligns, rows));
         continue;
       }
       if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(ln)) { flush(); frag.appendChild(document.createElement('hr')); i++; continue; }

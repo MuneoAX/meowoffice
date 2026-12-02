@@ -299,7 +299,6 @@ const OfficeTeam = (() => {
     emptyEl.textContent = tr(r.ended ? 'team.min.empty_ended' : 'team.min.empty');
     if (tab === 'min' && !list.length) frag.appendChild(emptyEl);
     listEl.replaceChildren(frag);
-    listEl.classList.toggle('min', tab === 'min'); // 회의록 탭: 넓은 표를 카드로 쌓아 보임 (chat.css)
     if (prev !== r) { ta.value = r.draft || ''; autosize(); }
     disarm();
     sticky = true;
