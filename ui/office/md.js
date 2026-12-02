@@ -152,11 +152,17 @@ const MeowMd = (() => {
   }
 
   /** 빈 칸·대시만 있는 칸(버린 것 없음 표시) */
-  const blank = (c) => /^s*[-–—]?s*$/.test(c || '');
+  const blank = (c) => /^\s*[-–—]?\s*$/.test(c || '');
+  /** '논의 안 됨' 류(회의록 언어와 화면 언어가 다를 수 있어 세 말 모두) — 다시 볼 조건에서는 숨긴다 */
+  const undiscussed = (c) => /^\s*(논의\s*안\s*됨|not discussed|議論なし)\.?\s*$/i.test(c || '');
+  /** "김밥 (바로 먹을 수 있음)" → ['김밥', '바로 먹을 수 있음'] — 끝이 ')' 일 때 첫 ' (' 에서 나눔(괄호 안 괄호 허용) */
+  const splitParen = (c) => { const s = (c || '').trim(), i = s.indexOf(' ('); return i > 0 && s.endsWith(')') ? [s.slice(0, i), s.slice(i + 2, -1)] : [s, '']; };
   /**
    * 회의록 결정 표를 결정마다 접히는 카드로 그린다(첫 칸이 같은 줄끼리 한 카드, 첫 칸이 빈 줄은 앞 카드에 붙임).
-   * 카드 머리: 첫 칸(결정)·둘째 칸(고른 것)·셋째 머리 칸 개수. 펼치면 줄마다 셋째 칸을 굵게, 넷째 칸부터 "머리글 + 값".
-   * 넷째 칸부터 모두 비었거나 대시인 한 줄짜리 결정은 펼칠 게 없는 카드(div)로 그린다.
+   * 머리: 결정 + 후보 칩(✓ 고른 것 · ✕ 버린 것) — 접혀 있어도 무엇끼리 비교했는지 보인다.
+   * 펼치면 후보마다 ✓/✕ · 이름 · 한 줄 이유, 처음 낸 사람·논의 중 다른 이유·다시 볼 조건('논의 안 됨'이면 뺌)은 작은 회색 한 줄.
+   * 칸 순서(.md 표 머리 그대로): 결정 | 고른 것 (이유) | 버린 선택지 | 처음 낸 사람 | 버린 이유 | 다시 볼 조건.
+   * 펼칠 것(버린 것·고른 이유)이 없으면 펼치지 않는 카드(div).
    * @param {string[]} head 머리 칸
    * @param {string[][]} rows 본문 줄들
    * @returns {HTMLElement}
@@ -167,25 +173,40 @@ const MeowMd = (() => {
       const g = groups[groups.length - 1];
       if (g && (blank(r[0]) || (r[0] || '') === g[0][0])) g.push(r); else groups.push([r]);
     }
-    const wrap = document.createElement('div'); wrap.className = 'md-accs';
+    const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) inline(e, text); return e; };
+    const wrap = el('div', 'md-accs');
     for (const g of groups) {
       const opts = g.filter((r) => !r.slice(3).every(blank));
-      const card = document.createElement(opts.length ? 'details' : 'div'); card.className = 'md-acc';
-      const sum = document.createElement(opts.length ? 'summary' : 'div'); sum.className = 'md-acc-h';
-      const t = document.createElement('b'); inline(t, g[0][0] || ''); sum.appendChild(t);
-      const c = document.createElement('span'); c.className = 'md-acc-pick'; inline(c, g[0][1] || ''); sum.appendChild(c);
-      if (opts.length) { const n = document.createElement('small'); n.className = 'md-acc-n'; n.textContent = `${head[2] || ''} ${opts.length}`; sum.appendChild(n); }
+      const [pick, pickWhy] = splitParen(g[0][1]);
+      const open = opts.length || pickWhy;
+      const card = el(open ? 'details' : 'div', 'md-acc');
+      const sum = el(open ? 'summary' : 'div', 'md-acc-h');
+      sum.appendChild(el('b', '', g[0][0] || ''));
+      if (open) { const tg = el('span', 'md-acc-t'); tg.append(el('span', 'o', tr('office.md.acc.open')), el('span', 'c', tr('office.md.acc.close'))); sum.appendChild(tg); }
+      const chips = el('div', 'md-chips');
+      if (pick) chips.appendChild(el('span', 'md-chip keep', '✓ ' + pick));
+      for (const r of opts) chips.appendChild(el('span', 'md-chip drop', '✕ ' + (r[2] || '')));
+      sum.appendChild(chips);
       card.appendChild(sum);
-      for (const r of opts) {
-        const o = document.createElement('div'); o.className = 'md-acc-o';
-        const name = document.createElement('b'); inline(name, r[2] || ''); o.appendChild(name);
-        for (let k = 3; k < head.length; k++) {
-          const row = document.createElement('div');
-          const l = document.createElement('span'); l.className = 'md-acc-l'; inline(l, head[k]);
-          const v = document.createElement('span'); inline(v, r[k] || '');
-          row.append(l, v); o.appendChild(row);
+      if (open) {
+        const body = el('div', 'md-opts');
+        const row = (keep, name, why, meta) => {
+          const o = el('div', 'md-opt ' + (keep ? 'keep' : 'drop'));
+          o.append(el('span', 'mk', keep ? '✓' : '✕'), el('b', '', name));
+          if (why) o.appendChild(el('span', 'why', why));
+          if (meta.length) o.appendChild(el('small', 'meta', meta.join(' · ')));
+          body.appendChild(o);
+        };
+        if (pick) row(true, pick, pickWhy, []);
+        for (const r of opts) {
+          const [why, more] = splitParen(r[4]);
+          const meta = [];
+          if (!blank(r[3])) meta.push(`${head[3] || ''}: ${r[3]}`);
+          if (more) meta.push(more);
+          if (!blank(r[5]) && !undiscussed(r[5])) meta.push(`${head[5] || ''}: ${r[5]}`);
+          row(false, r[2] || '', why, meta);
         }
-        card.appendChild(o);
+        card.appendChild(body);
       }
       wrap.appendChild(card);
     }

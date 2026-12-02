@@ -601,6 +601,7 @@
     volOn: '<path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>',
     volOff: '<path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="m22 9-6 6"/><path d="m16 9 6 6"/>',
     gauge: '<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>',
+    menu: '<path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/>',
     help: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
     bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
     sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
@@ -670,11 +671,13 @@
         if (k === lastHud) return;
         lastHud = k;
         const q = t('office.hud.q.' + QUALITY);
-        hud.innerHTML = `<button class="ib h-q" title="${t('office.hud.queue', { n: queue })}">${svg('stamp')}${queue ? `<em class="bad">${queue}</em>` : ''}</button>`
+        // ☰ 메뉴 안의 줄: 아이콘 · 이름(.lb) · 오른쪽 값(배지·개수·켬/끔·화질)
+        const lb = (k) => `<span class="lb">${t(k)}</span>`;
+        hud.innerHTML = `<button class="ib h-q" title="${t('office.hud.queue', { n: queue })}">${svg('stamp')}${lb('office.menu.queue')}${queue ? `<em class="bad">${queue}</em>` : ''}</button>`
           // 안내 문구에 큰따옴표가 있어 속성값에 그대로 넣으면 그 자리에서 title 이 끊긴다 → 속성용으로 바꿔 넣는다
-          + `<button class="ib h-p" title="${`${t('office.hud.treats', { n: points })}${this.treatHint ? ' · ' + t(this.treatHint) : ''}`.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}">${svg('fish')}<em class="cnt">${points}</em></button>`
-          + `<button class="ib h-snd" title="${t('office.hud.sound', { state: t(OfficeSound.isOn() ? 'office.hud.on' : 'office.hud.off') })}">${svg(OfficeSound.isOn() ? 'volOn' : 'volOff')}</button>`
-          + `<button class="ib h-q2" title="${t('office.hud.quality', { q })}">${pixels({ low: 3, mid: 4, high: 5 }[QUALITY])}</button>`;
+          + `<button class="ib h-p" title="${`${t('office.hud.treats', { n: points })}${this.treatHint ? ' · ' + t(this.treatHint) : ''}`.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}">${svg('fish')}${lb('office.menu.treats')}<em class="cnt">${points}</em></button>`
+          + `<button class="ib h-snd" title="${t('office.hud.sound', { state: t(OfficeSound.isOn() ? 'office.hud.on' : 'office.hud.off') })}">${svg(OfficeSound.isOn() ? 'volOn' : 'volOff')}${lb('office.menu.sound')}<i class="val">${t(OfficeSound.isOn() ? 'office.hud.on' : 'office.hud.off')}</i></button>`
+          + `<button class="ib h-q2" title="${t('office.hud.quality', { q })}">${pixels({ low: 3, mid: 4, high: 5 }[QUALITY])}${lb('office.menu.quality')}<i class="val">${q}</i></button>`;
         hud.querySelector('.h-q').onclick = () => { if (typeof focusCat === 'function') focusCat('boss'); };
         hud.querySelector('.h-q2').onclick = () => {
           const next = { low: 'mid', mid: 'high', high: 'low' }[QUALITY];
@@ -2147,16 +2150,17 @@
   fsBtn.innerHTML = svg('max');
   fsBtn.onclick = async () => setFull(!(await isFull()));
   (document.querySelector('.topbar') || document.getElementById('stage')).appendChild(fsBtn); // 위쪽 막대 안으로
-  // 오류 신고: 설정 › 정보의 로그 보내기 작성 칸을 바로 연다
+  // 오류 제보: 설정 › 정보의 로그 보내기 작성 칸을 바로 연다. 아래 상태 바 맨 오른쪽(확대 막대 뒤)의 작은 단추
   const reportBtn = document.createElement('button');
   reportBtn.type = 'button';
-  reportBtn.className = 'ib';
+  reportBtn.className = 'sb-rep';
   reportBtn.dataset.i18nTitle = 'office.report';
   reportBtn.title = t('office.report');
-  reportBtn.setAttribute('aria-label', t('office.report'));
-  reportBtn.innerHTML = svg('bug');
+  reportBtn.setAttribute('data-i18n-aria-label', 'office.report');
+  reportBtn.innerHTML = svg('bug') + '<span data-i18n="office.report.short"></span>';
+  I18N.apply(reportBtn);
   reportBtn.onclick = () => settings && settings.open('report');
-  fsBtn.before(reportBtn);
+  (document.querySelector('#statusbar .sb-zoom') || document.querySelector('.topbar') || document.getElementById('stage')).appendChild(reportBtn);
   window.addEventListener('keydown', async (e) => {
     if (e.key === 'F11' || (I18N.mac && e.metaKey && e.ctrlKey && e.code === 'KeyF')) { e.preventDefault(); setFull(!(await isFull())); } // preventDefault: 기본 메뉴의 ⌃⌘F(toggleFullScreen, Dock 없는 앱엔 무효)로 넘기지 않음
     else if (e.key === 'Escape' && tauriWin && (await isFull())) setFull(false);
@@ -2187,26 +2191,6 @@
     gear.dataset.i18nTitle = 'office.gear'; gear.title = t('office.gear');
     gear.innerHTML = svg('settings');
     gear.onclick = () => settings.toggle();
-    const help = document.createElement('button');
-    help.className = 'ib';
-    help.dataset.i18nTitle = 'office.help'; help.title = t('office.help');
-    help.innerHTML = svg('help');
-    // [?] 메뉴: 처음 안내 다시 보기 · 마우스 조작 안내
-    const helpMenu = document.createElement('div');
-    helpMenu.className = 'help-menu';
-    helpMenu.hidden = true;
-    helpMenu.innerHTML = '<button data-h="tour" data-i18n="office.help.tour"></button><button data-h="mouse" data-i18n="office.help.mouse"></button><button data-h="layout" data-i18n="office.help.layout"></button>';
-    I18N.apply(helpMenu);
-    help.onclick = (e) => { e.stopPropagation(); helpMenu.hidden = !helpMenu.hidden; };
-    helpMenu.onclick = (e) => {
-      const b = e.target.closest('[data-h]');
-      if (!b) return;
-      helpMenu.hidden = true;
-      if (b.dataset.h === 'tour') OfficeTour.start();
-      else if (b.dataset.h === 'layout') OfficePanel.resetLayout();
-      else if (window.__officeHint) window.__officeHint();
-    };
-    document.addEventListener('click', (e) => { if (!helpMenu.hidden && !helpMenu.contains(e.target)) helpMenu.hidden = true; });
     const bar = document.querySelector('.topbar');
     if (bar) {
       if (LIVE) { // 위쪽 막대 '＋ 새 대화' (실시간 모드만)
@@ -2231,10 +2215,55 @@
         document.getElementById('widgets').appendChild(tb);
         paintTb(); requestAnimationFrame(paintTb);
       }
-      bar.insertBefore(help, bar.querySelector('#fsBtn')); bar.insertBefore(gear, bar.querySelector('#fsBtn')); bar.appendChild(helpMenu);
+      bar.insertBefore(gear, bar.querySelector('#fsBtn'));
     }
     window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && settings.isOpen()) settings.close(); });
   } catch (e) { console.warn('설정 화면 준비 실패', e); }
+  // ☰ 메뉴: 밖에는 설정·업데이트·전체 화면만 두고(오류 제보는 아래 상태 바 맨 오른쪽), 결재함·간식·소리·화질·알림·도움말은 이 팝오버 안에 (아이콘 + 이름)
+  const topBar = document.querySelector('.topbar');
+  if (topBar) {
+    const menuBtn = document.createElement('button');
+    menuBtn.type = 'button';
+    menuBtn.className = 'ib menu-btn';
+    menuBtn.dataset.i18nTitle = 'office.menu'; menuBtn.title = t('office.menu');
+    menuBtn.setAttribute('aria-haspopup', 'true'); menuBtn.setAttribute('aria-expanded', 'false');
+    menuBtn.innerHTML = svg('menu') + '<em class="dot" hidden></em>';
+    const menu = document.createElement('div');
+    menu.className = 'top-menu';
+    menu.hidden = true;
+    const hudEl = document.getElementById('hud');
+    if (hudEl) menu.appendChild(hudEl);
+    const bell = topBar.querySelector('.h-bell');
+    if (bell) menu.appendChild(bell);
+    const helpBox = document.createElement('div');
+    helpBox.className = 'tm-help';
+    helpBox.innerHTML = `<div class="tm-h">${svg('help')}<span data-i18n="office.menu.help"></span></div>`
+      + '<button data-h="tour" data-i18n="office.help.tour"></button><button data-h="mouse" data-i18n="office.help.mouse"></button><button data-h="layout" data-i18n="office.help.layout"></button>';
+    I18N.apply(helpBox);
+    menu.appendChild(helpBox);
+    const setOpen = (on) => {
+      menu.hidden = !on; menuBtn.setAttribute('aria-expanded', String(on));
+      if (on) menu.style.right = (topBar.getBoundingClientRect().right - menuBtn.getBoundingClientRect().right) + 'px'; // ☰ 오른쪽 끝에 맞춤
+    };
+    menuBtn.onclick = (e) => { e.stopPropagation(); setOpen(menu.hidden); };
+    menu.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      if (!b.classList.contains('h-snd')) setOpen(false); // 소리는 켬/끔을 바로 보이게 열어 둔다
+      if (b.dataset.h === 'tour') OfficeTour.start();
+      else if (b.dataset.h === 'layout') OfficePanel.resetLayout();
+      else if (b.dataset.h === 'mouse' && window.__officeHint) window.__officeHint();
+    });
+    document.addEventListener('click', (e) => { if (!menu.hidden && !menu.contains(e.target)) setOpen(false); });
+    window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.hidden) setOpen(false); });
+    // 안쪽에 빨간 배지(결재 대기·새 알림)가 있으면 ☰ 에 점
+    const dot = menuBtn.querySelector('.dot');
+    const syncDot = () => { dot.hidden = !menu.querySelector('.bad:not([hidden])'); };
+    new MutationObserver(syncDot).observe(menu, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden'] });
+    syncDot();
+    topBar.insertBefore(menuBtn, topBar.querySelector('.pill') ? topBar.querySelector('.pill').nextSibling : topBar.firstChild);
+    topBar.appendChild(menu);
+  }
   // 업데이트 단추·업데이트 완료 안내·로그인 안내·알림 읽음 (예전 관리 창 기능)
   appBits = OfficeApp.start({
     invoke: LIVE ? window.__TAURI__.core.invoke : null,

@@ -78,7 +78,7 @@ const OfficeTour = (() => {
       text: 'tour.cats.text',
     },
     {
-      target: () => rectOf('#hud .h-q') || rectOf('.topbar'),
+      target: () => rectOf('.topbar .menu-btn') || rectOf('.topbar'),
       title: 'tour.permit.title',
       text: 'tour.permit.text',
     },

@@ -203,9 +203,9 @@ const OfficePanel = (() => {
     clockEl = top.querySelector('.clock');
     for (const id of ['hud', 'fsBtn']) { const el = document.getElementById(id); if (el) top.appendChild(el); }
     bellBtn = document.createElement('button');
-    bellBtn.className = 'ib';
+    bellBtn.className = 'ib h-bell'; // office.js 가 ☰ 메뉴 안으로 옮긴다
     bellBtn.title = t('panel.bell'); bellBtn.setAttribute('data-i18n-title', 'panel.bell');
-    bellBtn.innerHTML = (window.__icon ? window.__icon('bell') : '🔔') + '<em class="bad" hidden></em>';
+    bellBtn.innerHTML = (window.__icon ? window.__icon('bell') : '🔔') + `<span class="lb" data-i18n="panel.bell">${t('panel.bell')}</span><em class="bad" hidden></em>`;
     /**
      * 알림 단추: 최근 알림 카드 접기/펼치기.
      * 접힘 상태를 office.collapsed 에 저장하고, 펼쳐지면 onAlertsShown 을 부른다.

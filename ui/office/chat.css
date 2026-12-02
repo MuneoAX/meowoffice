@@ -69,19 +69,24 @@
 .md-table tbody tr:nth-child(even) td { background: rgba(120, 120, 140, 0.04); }
 /* 회의록 결정 카드(접힘 기본): 머리 = 결정·고른 것·버린 선택지 수, 펼치면 버린 선택지마다 이유·조건 */
 .md-accs { margin: 0 0 8px; }
-.md-acc { border: 1px solid rgba(120, 120, 140, 0.28); border-radius: 10px; margin: 0 0 6px; background: rgba(255, 255, 255, 0.5); }
-.md-acc-h { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 7px 10px 7px 26px; position: relative; list-style: none; }
+.md-acc { border: 1px solid rgba(120, 120, 140, 0.28); border-radius: 10px; margin: 0 0 6px; padding: 8px 10px; background: rgba(255, 255, 255, 0.5); }
+.md-acc-h { display: grid; grid-template-columns: 1fr auto; gap: 6px 8px; align-items: center; list-style: none; }
 .md-acc-h::-webkit-details-marker { display: none; }
 summary.md-acc-h { cursor: pointer; }
-summary.md-acc-h::before { content: "▸"; position: absolute; left: 9px; top: 6px; font-size: 14px; color: var(--ink); }
-details[open] > summary.md-acc-h::before { content: "▾"; }
-summary.md-acc-h:focus-visible { outline: 2px solid var(--pri); outline-offset: -2px; border-radius: 10px; }
-.md-acc-h b { grid-column: 1; }
-.md-acc-pick { grid-column: 1; font-size: 12.5px; color: var(--sub); }
-.md-acc-n { grid-column: 2; grid-row: 1; font-size: 11px; color: var(--sub); white-space: nowrap; }
-.md-acc-o { margin: 0 10px 8px 26px; padding: 6px 0 0; border-top: 1px dashed rgba(120, 120, 140, 0.28); font-size: 12.5px; }
-.md-acc-o > div { display: grid; grid-template-columns: 7.5em 1fr; gap: 6px; }
-.md-acc-l { color: var(--sub); }
+summary.md-acc-h:focus-visible { outline: 2px solid var(--pri); outline-offset: 4px; border-radius: 6px; }
+.md-acc-t { font-size: 11.5px; color: var(--sub); white-space: nowrap; }
+.md-acc-t .o::before { content: "▸ "; } .md-acc-t .c::before { content: "▾ "; }
+.md-acc-t .c, details[open] .md-acc-t .o { display: none; }
+details[open] .md-acc-t .c { display: inline; }
+.md-chips { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 5px; }
+.md-chip { display: inline-flex; align-items: center; border-radius: 999px; padding: 2px 9px; font-size: 12px; line-height: 1.5; }
+.md-chip.keep { background: #e3f3ea; color: #1f7a4d; font-weight: 700; }
+.md-chip.drop { background: rgba(120, 120, 140, 0.12); color: #7d7a8c; text-decoration: line-through; text-decoration-thickness: 1px; }
+.md-opts { display: grid; gap: 7px; margin-top: 8px; padding-top: 8px; border-top: 1px dashed rgba(120, 120, 140, 0.28); font-size: 12.5px; }
+.md-opt { display: grid; grid-template-columns: 16px 1fr; gap: 1px 4px; }
+.md-opt .mk { font-weight: 700; } .md-opt.keep .mk { color: #1f7a4d; } .md-opt.drop .mk { color: #8a8799; }
+.md-opt .why, .md-opt .meta { grid-column: 2; }
+.md-opt .meta { font-size: 11px; color: var(--sub); }
 .md-copy { position: absolute; top: 6px; right: 6px; border: 0; border-radius: 8px; padding: 3px 8px; background: rgba(255, 255, 255, 0.16); color: #e6e9f2; font: 600 11px/1.2 var(--font); cursor: pointer; }
 .md-copy:hover { background: rgba(255, 255, 255, 0.3); }
 .chat-tool { border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, 0.6); font-size: 12px; }

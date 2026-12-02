@@ -434,12 +434,27 @@ html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; }
 .mh-x:hover { background: rgba(255, 255, 255, 0.24); }
 @keyframes mh-in { from { opacity: 0; transform: translate(-50%, 8px); } }
 
-/* [?] 메뉴 */
-.help-menu { position: absolute; top: 48px; right: 100px; display: flex; flex-direction: column; min-width: 180px; padding: 6px;
-  border-radius: 14px; background: #fff; box-shadow: 0 10px 30px rgba(30, 40, 80, 0.18); pointer-events: auto; z-index: 6; }
-.help-menu[hidden] { display: none; }
-.help-menu button { text-align: left; border: 0; background: none; padding: 10px 12px; border-radius: 10px; font: 600 13px/1.2 var(--font); color: var(--ink); cursor: pointer; }
-.help-menu button:hover { background: var(--pri-soft); color: var(--pri); }
+/* 위쪽 막대 ☰ 메뉴 */
+.topbar .menu-btn .dot { position: absolute; top: 7px; right: 7px; width: 9px; height: 9px; border-radius: 50%; background: #e5534b; box-shadow: 0 0 0 2px #fff; }
+.topbar .menu-btn .dot[hidden] { display: none; }
+.top-menu { position: absolute; top: 52px; right: 0; display: flex; flex-direction: column; min-width: 220px; padding: 6px;
+  border-radius: 16px; background: #fff; box-shadow: 0 10px 30px rgba(30, 40, 80, 0.18); pointer-events: auto; z-index: 6; }
+.top-menu[hidden] { display: none; }
+.topbar .top-menu #hud { display: flex; flex-direction: column; gap: 0; }
+/* 메뉴 안의 단추: 둥근 아이콘 단추를 아이콘 · 이름 · 값 한 줄로 */
+.topbar .top-menu .ib, .topbar .top-menu #hud button {
+  width: 100%; height: 40px; justify-content: flex-start; gap: 10px; padding: 0 12px !important; border-radius: 10px !important;
+  background: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; color: var(--ink); font: 600 13px/1 var(--font); }
+.topbar .top-menu .ib:hover, .topbar .top-menu #hud button:hover { background: var(--pri-soft); color: var(--pri); }
+.topbar .top-menu .ib svg { width: 18px; height: 18px; flex: none; }
+.topbar .top-menu .lb, .topbar .top-menu #hud .lb { flex: 1; text-align: left; height: auto; padding: 0; background: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; border-radius: 0; color: inherit; font: inherit; } /* #hud span 의 알약 모양 끄기 */
+.topbar .top-menu .ib .bad, .topbar .top-menu .ib .cnt { position: static; box-shadow: none; }
+.top-menu .val { font-style: normal; font-weight: 500; color: #6b7183; }
+.tm-help { display: flex; flex-direction: column; margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
+.tm-h { display: flex; align-items: center; gap: 10px; padding: 8px 12px 4px; font: 600 12px/1 var(--font); color: #6b7183; }
+.tm-h svg { width: 18px; height: 18px; }
+.tm-help button { text-align: left; border: 0; background: none; padding: 9px 12px 9px 40px; border-radius: 10px; font: 600 13px/1.2 var(--font); color: var(--ink); cursor: pointer; }
+.tm-help button:hover { background: var(--pri-soft); color: var(--pri); }
 
 /* 처음 사용자 안내 (tour.js) */
 .tour { position: fixed; inset: 0; z-index: 50; font-family: var(--font); color: #1f2430; }
@@ -623,6 +638,12 @@ body.has-sb #stage { height: calc(100% - var(--sb-h)); }
 #statusbar .zn-1 { height: 20px; padding: 0 8px; border: 1px solid var(--line); border-radius: 10px; background: transparent; color: var(--panel-fg); font: 600 11px/1 var(--font); cursor: pointer; }
 #statusbar .zn-1:hover { background: var(--line); }
 #statusbar .z1 .zn-1 { opacity: 0.45; } /* 이미 1배 */
+/* 오류 제보: 상태 바 맨 오른쪽 (확대 막대 뒤) */
+#statusbar .sb-zoom { display: flex; align-items: center; }
+#statusbar .sb-rep { display: inline-flex; align-items: center; gap: 4px; height: 20px; margin-left: 12px; padding: 0 8px; border: 1px solid var(--line); border-radius: 10px;
+  background: transparent; color: var(--panel-fg); font: 600 11px/1 var(--font); cursor: pointer; white-space: nowrap; }
+#statusbar .sb-rep:hover { background: var(--line); }
+#statusbar .sb-rep svg { width: 12px; height: 12px; }
 
 /* 간식 주기 단추 (office.js placeFeed): 고른 고양이 머리 위 동전 바로 왼쪽. 오른쪽 끝이 동전에 닿게 */
 .feed-btn { position: absolute; transform: translate(-100%, -50%); pointer-events: auto; border: 0; border-radius: 14px; padding: 6px 12px;
