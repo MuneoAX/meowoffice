@@ -186,7 +186,7 @@ I18N.add('en', {
   'chat.notice.denied_stop': 'Stopped because it kept working after you denied a request.',
   'chat.notice.other': 'Notice: {code}',
   'chat.install.go': 'Install',
-  'chat.install.running': 'Installing…',
+  'chat.install.running': 'Installing… {s}s',
   'chat.install.note': 'Downloads and runs the official installer.',
   'chat.install.wait': 'Downloading and installing (up to 10 minutes).',
   'chat.install.fail': 'Could not install. Install it yourself from the address below.',

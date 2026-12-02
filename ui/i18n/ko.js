@@ -188,7 +188,7 @@ I18N.add('ko', {
   'chat.notice.denied_stop': '거절한 뒤에도 다른 작업을 이어가려 해서 멈췄어요.',
   'chat.notice.other': '알림: {code}',
   'chat.install.go': '설치',
-  'chat.install.running': '설치 중…',
+  'chat.install.running': '설치 중… {s}초',
   'chat.install.note': '공식 설치 파일을 받아 설치해요.',
   'chat.install.wait': '내려받아 설치하는 중이에요(최대 10분).',
   'chat.install.fail': '설치하지 못했어요. 아래 주소에서 직접 설치하세요.',

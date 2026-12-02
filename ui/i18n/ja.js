@@ -188,7 +188,7 @@ I18N.add('ja', {
   'chat.notice.denied_stop': '拒否した後も別の作業を続けようとしたため停止しました。',
   'chat.notice.other': '通知：{code}',
   'chat.install.go': 'インストール',
-  'chat.install.running': 'インストール中…',
+  'chat.install.running': 'インストール中… {s} 秒',
   'chat.install.note': '公式インストーラーをダウンロードしてインストールします。',
   'chat.install.wait': 'ダウンロードしてインストールしています（最大 10 分）。',
   'chat.install.fail': 'インストールできませんでした。下のアドレスから手動でインストールしてください。',

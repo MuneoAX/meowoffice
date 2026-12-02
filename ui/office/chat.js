@@ -934,11 +934,15 @@ const OfficeChat = (() => {
      * @param {string} id 서비스
      * @returns {Promise<void>}
      */
+    /** 설치 단추 글: "설치 중… 12초" (공식 스크립트가 조용히 받아 % 는 알 수 없어 지난 시간만) */
+    const runTxt = () => tr('chat.install.running', { s: Math.max(0, Math.round((Date.now() - st.instAt) / 1000)) });
     const install = async (id) => {
       if (st.installing) return;
-      st.installing = id; delete st.instFail[id]; paint();
+      st.installing = id; st.instAt = Date.now(); delete st.instFail[id]; paint();
+      const tick = setInterval(() => { const b = card.querySelector('[data-inst]'); if (b) b.textContent = runTxt(); }, 1000); // 지난 시간만 1초마다 (창 전체를 다시 그리지 않게)
       let r = null;
       try { r = await o.invoke('svc_install', { service: id }); } catch (e) { bad('install', e); r = { ok: false, tail: kindOf(e) === 'busy' ? tr('chat.install.busy') : '' }; }
+      clearInterval(tick);
       try { have = new Map(((await o.invoke('chat_services')) || []).map((x) => [String(x.service).toLowerCase(), x])); rows = rowsOf(); } catch (e) { bad('services', e); }
       st.installing = '';
       if (r && r.ok) { st.svc = id; o.toast(tr('chat.install.done', { svc: tr('chat.svc.' + id) })); } else st.instFail[id] = (r && r.tail) || '';
@@ -1059,7 +1063,8 @@ const OfficeChat = (() => {
         const lab = el('button', 'chat-svc-b', tr('chat.svc.' + r.id)); lab.type = 'button'; lab.disabled = true;
         b.appendChild(lab);
         const busy = st.installing === r.id;
-        const g = el('button', 'chat-btn', tr(busy ? 'chat.install.running' : 'chat.install.go')); g.type = 'button'; g.disabled = !!st.installing;
+        const g = el('button', 'chat-btn', busy ? runTxt() : tr('chat.install.go')); g.type = 'button'; g.disabled = !!st.installing;
+        if (busy) g.dataset.inst = '1';
         g.addEventListener('click', () => install(r.id));
         b.appendChild(g);
         b.appendChild(el('div', 'chat-svc-n', tr(busy ? 'chat.install.wait' : 'chat.install.note')));
