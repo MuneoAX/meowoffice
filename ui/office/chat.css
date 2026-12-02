@@ -73,7 +73,7 @@
 .md-acc-h { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 7px 10px 7px 26px; position: relative; list-style: none; }
 .md-acc-h::-webkit-details-marker { display: none; }
 summary.md-acc-h { cursor: pointer; }
-summary.md-acc-h::before { content: "▸"; position: absolute; left: 10px; top: 7px; color: var(--sub); }
+summary.md-acc-h::before { content: "▸"; position: absolute; left: 9px; top: 6px; font-size: 14px; color: var(--ink); }
 details[open] > summary.md-acc-h::before { content: "▾"; }
 summary.md-acc-h:focus-visible { outline: 2px solid var(--pri); outline-offset: -2px; border-radius: 10px; }
 .md-acc-h b { grid-column: 1; }
