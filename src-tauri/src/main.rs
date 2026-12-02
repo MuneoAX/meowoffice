@@ -40,6 +40,7 @@ mod exports;
 mod health;
 mod i18n;
 mod hook;
+mod install;
 mod jobobj;
 mod local;
 mod mcpreg;
@@ -52,6 +53,7 @@ mod ptokens;
 mod relay;
 mod remotelog;
 mod runner;
+mod runner_agy;
 mod runner_claude;
 mod runner_codex;
 #[cfg(target_os = "macos")]
@@ -236,15 +238,16 @@ impl permit::Host for PermitHost {
     fn owned(&self, session: &str) -> bool {
         self.0.state::<AppState>().runner.is_owned(session)
     }
-    /// 채팅 승인 자동 수락 여부 — Claude 는 `auto_allow`, Codex 는 `codex_auto_allow` 설정(각 서비스의 훅 켜짐과 무관).
+    /// 채팅 승인 자동 수락 여부 — Claude 는 `auto_allow`, Codex 는 `codex_auto_allow`, Antigravity 는 `agy_auto_allow` 설정(각 서비스의 훅 켜짐과 무관).
     ///
     /// # 인자
-    /// - `provider`: "claude" | "chatgpt"
+    /// - `provider`: "claude" | "chatgpt" | "antigravity"
     fn chat_auto_allow(&self, provider: &str) -> bool {
         let c = config::load().config;
         match provider {
             "claude" => c.auto_allow,
             "chatgpt" => c.codex_auto_allow,
+            "antigravity" => c.agy_auto_allow,
             _ => false,
         }
     }
@@ -259,6 +262,14 @@ impl permit::Host for PermitHost {
     /// 소유 세션의 승인 카드 수명 사건을 실행기에 전달한다.
     fn chat_approval(&self, session: &str, ev: permit::ChatApproval) {
         self.0.state::<AppState>().runner.clone().on_approval(session, ev);
+    }
+    /// 오피스 채팅 agy 턴의 문지기 토큰을 실행기에서 찾는다(찾으면 "훅이 걸림" 표시).
+    fn agy_gate(&self, gate: &str) -> Option<(String, std::path::PathBuf, runner::Mode)> {
+        self.0.state::<AppState>().runner.agy_gate(gate)
+    }
+    /// 오피스 채팅 agy 턴에 결재 거절을 알린다.
+    fn agy_gate_denied(&self, gate: &str, kill: bool) {
+        self.0.state::<AppState>().runner.agy_gate_denied(gate, kill);
     }
 }
 
@@ -3294,6 +3305,31 @@ fn find_claude() -> Option<std::path::PathBuf> {
     dirs.iter().flat_map(|d| ["claude.exe", "claude.cmd"].map(|n| d.join(n))).find(|p| p.is_file())
 }
 
+/// Antigravity CLI 로그인: 새 터미널 창에서 `agy` 를 띄운다(로그인 안내는 agy 가 함). 홈 폴더에서 연다.
+///
+/// # 반환
+/// 실행을 시작했으면 `Ok(())`. agy 를 찾지 못하면 `Err("not_installed")`, 실행 실패는 오류 문자열.
+///
+/// # 참조
+/// `runner_agy::agy_exe`, `shellpath::run_in_terminal`(macOS). UI 의 `invoke('agy_login')`(office/chat.js) 가 호출.
+#[tauri::command(async)]
+fn agy_login() -> Result<(), String> {
+    let exe = runner_agy::agy_exe().ok_or("not_installed")?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = std::process::Command::new(&exe);
+        if let Some(b) = directories::BaseDirs::new() {
+            cmd.current_dir(b.home_dir());
+        }
+        cmd.creation_flags(0x10).spawn().map_err(|e| e.to_string())?; // CREATE_NEW_CONSOLE
+    }
+    #[cfg(target_os = "macos")]
+    shellpath::run_in_terminal(&format!("cd ~ && '{}'", exe.display().to_string().replace('\'', r"'\''")))?;
+    log::info!("Antigravity CLI 로그인 실행");
+    Ok(())
+}
+
 /// 로그인 대기 중 폴링용 — 자격증명 파일(없으면 macOS 키체인 항목) 수정 시각(ms). 둘 다 없으면(미로그인) None.
 ///
 /// # 반환
@@ -3945,6 +3981,8 @@ fn main() {
             open_url,
             open_local_session,
             claude_login,
+            agy_login,
+            install::svc_install,
             cred_stamp,
             get_alerts,
             dismiss_alert,

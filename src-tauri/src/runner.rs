@@ -1,4 +1,4 @@
-//! 채팅 실행기 공통 계층 — 오피스 채팅이 Claude(`claude -p`)·Codex(app-server)에 말을 걸고 답을 받는 통로.
+//! 채팅 실행기 공통 계층 — 오피스 채팅이 Claude(`claude -p`)·Codex(app-server)·Antigravity(`agy -p=`)에 말을 걸고 답을 받는 통로.
 //! 설계서: docs/CHAT-DESIGN.md. 세션은 Rust 가 소유하고 오피스 창은 붙었다 떼는 뷰다(창이 닫혀도 턴은 계속).
 //!
 //! - 공통 형식: `Service`·`SessionSpec`·`Mode`·`ChatState`·`AgentEvent`·`ErrCode`.
@@ -11,7 +11,7 @@
 use crate::appserver::AppServer;
 use crate::jobobj::Job;
 use crate::chatstore::{self, SavedChat};
-use crate::{chatlog, codex, config, local, office, permit, runner_claude, runner_codex};
+use crate::{chatlog, codex, config, local, office, permit, runner_agy, runner_claude, runner_codex};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -43,7 +43,7 @@ const CODEX_IDLE: Duration = Duration::from_secs(600);
 
 // ── 공통 형식 ───────────────────────────────────────────────────────────────
 
-/// 대화 서비스. 고양이 열쇠 접두: Claude `L:`, Codex `P:chatgpt:`, Gemini `P:gemini:`.
+/// 대화 서비스. 고양이 열쇠 접두: Claude `L:`, Codex `P:chatgpt:`, Antigravity `P:antigravity:`.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "snake_case")]
 pub enum Service {
@@ -51,17 +51,17 @@ pub enum Service {
     Claude,
     #[serde(alias = "chatgpt", alias = "Codex")]
     Codex,
-    #[serde(alias = "Gemini")]
-    Gemini,
+    #[serde(alias = "Antigravity")]
+    Antigravity,
 }
 
 impl Service {
-    /// 사무실·권한 카드가 쓰는 서비스 이름: "claude" | "chatgpt" | "gemini".
+    /// 사무실·권한 카드가 쓰는 서비스 이름: "claude" | "chatgpt" | "antigravity".
     pub fn provider(self) -> &'static str {
         match self {
             Service::Claude => "claude",
             Service::Codex => "chatgpt",
-            Service::Gemini => "gemini",
+            Service::Antigravity => "antigravity",
         }
     }
 
@@ -70,7 +70,7 @@ impl Service {
         match self {
             Service::Claude => format!("L:{id}"),
             Service::Codex => format!("P:chatgpt:{id}"),
-            Service::Gemini => format!("P:gemini:{id}"),
+            Service::Antigravity => format!("P:antigravity:{id}"),
         }
     }
 
@@ -80,8 +80,8 @@ impl Service {
             (Service::Claude, id)
         } else if let Some(id) = key.strip_prefix("P:chatgpt:") {
             (Service::Codex, id)
-        } else if let Some(id) = key.strip_prefix("P:gemini:") {
-            (Service::Gemini, id)
+        } else if let Some(id) = key.strip_prefix("P:antigravity:") {
+            (Service::Antigravity, id)
         } else {
             return None;
         };
@@ -173,6 +173,8 @@ pub enum ErrCode {
     Timeout,
     AppServerExit,
     Rpc,
+    /// Antigravity: 문지기 훅이 걸리지 않은 턴이라 멈춤(runner_agy).
+    NoGate,
     Unknown,
 }
 
@@ -188,6 +190,7 @@ impl ErrCode {
             ErrCode::Timeout => "timeout",
             ErrCode::AppServerExit => "app_server_exit",
             ErrCode::Rpc => "rpc",
+            ErrCode::NoGate => "no_gate",
             ErrCode::Unknown => "unknown",
         }
     }
@@ -430,6 +433,38 @@ fn deny_dirs() -> Vec<PathBuf> {
     v
 }
 
+/// Antigravity 채팅에서 어떤 승인으로도 쓰게 두지 않는 폴더: 이 앱의 데이터·설정·설치 폴더와 Antigravity 설정 폴더(hooks.json·config.json).
+pub fn agy_guard_dirs() -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = Vec::new();
+    if let Some(d) = directories::ProjectDirs::from("co.kr", "muneo", "muneo-claude-usage-tray") {
+        v.push(d.data_local_dir().to_path_buf());
+        v.push(d.config_dir().to_path_buf());
+    }
+    if let Some(d) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
+        v.push(d);
+    }
+    if let Some(d) = crate::provider_hook::Provider::Agy.dir() {
+        v.push(d);
+    }
+    v
+}
+
+/// `child` 가 `base` 와 같거나 그 아래인지(대소문자·구분자 무시, `..` 은 글자 그대로 접어서 비교). `child` 가 상대 경로면 `cwd` 기준.
+pub fn path_under(child: &str, base: &Path, cwd: &Path) -> bool {
+    let mut out = PathBuf::new();
+    for c in cwd.join(child).components() {
+        match c {
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            std::path::Component::CurDir => {}
+            c => out.push(c),
+        }
+    }
+    let c = norm(&out);
+    is_under(&c, &norm(base)) || is_under(&c, &norm_canon(base)) // 바로가기(심볼릭 링크) 너머 실제 경로로 적힌 경우도
+}
+
 /// 홈 폴더.
 fn home_dir() -> Option<PathBuf> {
     directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf())
@@ -567,17 +602,28 @@ fn project_dir_name(cwd: &Path) -> String {
 
 // ── 턴 제어·세션 ────────────────────────────────────────────────────────────
 
-/// 진행 중 턴의 종료 수단. Claude 는 자식 프로세스(Job), Codex 는 쓰지 않는다.
+/// 진행 중 턴의 종료 수단. Claude·Antigravity 는 자식 프로세스(Job), Codex 는 쓰지 않는다.
 pub struct TurnCtl {
     /// 종료 요청이 있었는지(프로세스가 아직 안 떠 있어도 뜨자마자 끝냄).
     pub killed: AtomicBool,
     proc: Mutex<Option<(u32, Option<Job>)>>,
+    /// Antigravity: 이 턴 전용 문지기 토큰(환경변수로 agy 에 넘기고 훅이 앱에 되돌려 줌). 다른 서비스는 빈 값.
+    pub gate: String,
+    /// Antigravity: 이 턴의 훅 호출(핑·결재)이 한 번이라도 앱에 닿았는지.
+    pub hit: AtomicBool,
+    /// Antigravity: 사용자가 결재를 거절함(그 뒤 또 도구를 쓰려 하면 턴을 끝냄).
+    pub denied: AtomicBool,
 }
 
 impl TurnCtl {
     /// 새 제어 객체.
     pub fn new() -> Arc<TurnCtl> {
-        Arc::new(TurnCtl { killed: AtomicBool::new(false), proc: Mutex::new(None) })
+        Self::with_gate(String::new())
+    }
+
+    /// 문지기 토큰이 있는 제어 객체(Antigravity).
+    pub fn with_gate(gate: String) -> Arc<TurnCtl> {
+        Arc::new(TurnCtl { killed: AtomicBool::new(false), proc: Mutex::new(None), gate, hit: AtomicBool::new(false), denied: AtomicBool::new(false) })
     }
 
     /// 띄운 자식 프로세스를 등록한다. 이미 종료 요청이 있었으면 바로 끝낸다.
@@ -817,9 +863,9 @@ fn session_from_saved(c: &SavedChat) -> (Session, bool) {
     (s, back.is_some())
 }
 
-/// 세션 → 보관함 정보. 열기만 하고 이 앱에서 말한 적 없는 세션(adopted, 턴 0)과 Gemini 는 남기지 않는다.
+/// 세션 → 보관함 정보. 열기만 하고 이 앱에서 말한 적 없는 세션(adopted, 턴 0)은 남기지 않는다.
 fn saved_of(s: &Session) -> Option<SavedChat> {
-    if (s.adopted && s.turn_no == 0) || s.service == Service::Gemini {
+    if s.adopted && s.turn_no == 0 {
         return None;
     }
     Some(SavedChat {
@@ -953,6 +999,31 @@ impl Runner {
     /// 이 서비스 세션 id 의 대화가 읽기 전용 모드인지(없는 세션이면 false).
     pub fn is_readonly(&self, id: &str) -> bool {
         self.sessions.lock().unwrap().values().any(|s| s.id == id && s.mode == Mode::ReadOnly)
+    }
+
+    /// Antigravity 문지기 훅이 닿음: 이 토큰의 턴을 찾아 "훅이 걸림"을 표시하고 판정에 쓸 값을 돌려준다.
+    ///
+    /// # 반환
+    /// (서비스 세션 id, 작업 폴더, 승인 방식). 진행 중인 Antigravity 턴의 토큰이 아니면 None.
+    pub fn agy_gate(&self, gate: &str) -> Option<(String, PathBuf, Mode)> {
+        if gate.is_empty() {
+            return None;
+        }
+        let g = self.sessions.lock().unwrap();
+        let s = g.values().find(|s| s.service == Service::Antigravity && s.ctl.as_ref().is_some_and(|c| c.gate == gate))?;
+        s.ctl.as_ref()?.hit.store(true, Ordering::SeqCst);
+        Some((s.id.clone(), s.cwd.clone(), s.mode))
+    }
+
+    /// Antigravity 결재 거절·시간 초과: 거절을 표시하고(다음 도구에서 턴을 끝냄), `kill` 이면 바로 끝낸다.
+    pub fn agy_gate_denied(&self, gate: &str, kill: bool) {
+        let ctl = self.sessions.lock().unwrap().values().find_map(|s| s.ctl.clone().filter(|c| !gate.is_empty() && c.gate == gate));
+        if let Some(c) = ctl {
+            c.denied.store(true, Ordering::SeqCst);
+            if kill {
+                c.kill();
+            }
+        }
     }
 
     fn own(&self, id: &str) {
@@ -1179,7 +1250,7 @@ impl Runner {
         }
     }
 
-    /// 진행 중 턴 중단: Claude 는 프로세스 트리 종료, Codex 는 `turn/interrupt`.
+    /// 진행 중 턴 중단: Claude·Antigravity 는 프로세스 트리 종료, Codex 는 `turn/interrupt`.
     fn kill_turn(self: &Arc<Self>, key: &str) {
         let (service, ctl) = {
             let g = self.sessions.lock().unwrap();
@@ -1189,7 +1260,7 @@ impl Runner {
             }
         };
         match service {
-            Service::Claude => {
+            Service::Claude | Service::Antigravity => {
                 if let Some(c) = ctl {
                     c.kill();
                 }
@@ -1199,7 +1270,6 @@ impl Runner {
                 let key = key.to_string();
                 std::thread::spawn(move || runner_codex::interrupt(&rt, &key));
             }
-            Service::Gemini => {}
         }
     }
 
@@ -1213,7 +1283,7 @@ impl Runner {
             }
         };
         match service {
-            Service::Claude => {
+            Service::Claude | Service::Antigravity => {
                 if let Some(c) = ctl {
                     c.kill();
                 }
@@ -1224,7 +1294,6 @@ impl Runner {
                     srv.kill();
                 }
             }
-            Service::Gemini => {}
         }
     }
 
@@ -1315,7 +1384,8 @@ impl Runner {
                     codex::Activity::Quiet => None,
                 }
             }
-            Service::Gemini => Some("unsupported".into()),
+            // shortcut: 터미널의 agy 가 같은 대화를 함께 쓰는지는 보지 않는다(이 앱에서 만든 대화만 다룸). 겹쳐 쓰는 일이 생기면 presence/<id>.lock 으로 판정.
+            Service::Antigravity => None,
         }
     }
 
@@ -1359,7 +1429,8 @@ impl Runner {
                 s.adopted = true;
                 s
             }
-            Service::Gemini => return Err("unsupported".into()),
+            // IDE 대화(같은 접두)는 CLI 로 이어갈 수 없다 — 이 앱에서 만든 대화(보관함)만 연다.
+            Service::Antigravity => return Err("not_found".into()),
         };
         self.sessions.lock().unwrap().entry(key.to_string()).or_insert(s);
         Ok(())
@@ -1440,12 +1511,13 @@ impl Runner {
                 }
             }
             Service::Codex => runner_codex::history(self, &id, cursor.as_deref(), limit.unwrap_or(10)).map_err(|e| e.as_str().to_string())?,
-            Service::Gemini => return Err("unsupported".into()),
+            Service::Antigravity => runner_agy::history(&id, cursor.as_deref(), limit.unwrap_or(40)).ok_or("not_found")?,
         };
         serde_json::to_value(page).map_err(|e| e.to_string())
     }
 
     /// `chat_new`: 폴더 검사 후 새 세션을 만든다. Claude 는 UUID 를 직접 만들고, Codex 는 `thread/start` 로 id 를 받는다.
+    /// Antigravity 는 첫 턴의 init 이 대화 id 를 정하므로 임시 id 로 만들고 그때 열쇠를 바꾼다(`mark_started` → `Rekey`).
     pub fn chat_new(self: &Arc<Self>, service: Service, cwd: &str, mode: Mode, trust_ack: bool) -> Result<Value, String> {
         let cwd = check_cwd_real(cwd).map_err(str::to_string)?;
         let key = match service {
@@ -1469,7 +1541,12 @@ impl Runner {
                 self.sessions.lock().unwrap().insert(key.clone(), s);
                 key
             }
-            Service::Gemini => return Err("unsupported".into()),
+            Service::Antigravity => {
+                let s = Session::new(service, &new_uuid(), cwd, true, mode, String::new(), true);
+                let key = s.key.clone();
+                self.sessions.lock().unwrap().insert(key.clone(), s);
+                key
+            }
         };
         self.persist(&key);
         Ok(json!({ "key": key }))
@@ -1503,7 +1580,7 @@ impl Runner {
                 self.sessions.lock().unwrap().insert(k.clone(), s);
                 k
             }
-            Service::Gemini => return Err("unsupported".into()),
+            Service::Antigravity => return Err("unsupported".into()),
         };
         self.persist(&new_key);
         Ok(json!({ "key": new_key }))
@@ -1523,6 +1600,7 @@ impl Runner {
         let has_transcript = sn.service == Service::Claude && local::find_transcript(&config::claude_dir(&config::load().config), &sn.id).is_some();
         enum Start {
             Claude(runner_claude::Plan),
+            Agy(runner_agy::Plan),
             Codex,
         }
         let (acts, start) = {
@@ -1539,7 +1617,7 @@ impl Runner {
                 s.last_event = Instant::now();
                 s.quiet_noted = false;
                 s.warned_writer = false;
-                let ctl = TurnCtl::new();
+                let ctl = if s.service == Service::Antigravity { TurnCtl::with_gate(config::new_token()) } else { TurnCtl::new() };
                 s.ctl = Some(ctl.clone());
                 self.own(&s.id);
                 let user = AgentEvent::UserMessage { id: format!("u{}", s.turn_no), text: text.clone() };
@@ -1558,7 +1636,16 @@ impl Runner {
                         text: text.clone(),
                         ctl,
                     }),
-                    _ => Start::Codex,
+                    Service::Antigravity => Start::Agy(runner_agy::Plan {
+                        key: s.key.clone(),
+                        cwd: s.cwd.clone(),
+                        mode: s.mode,
+                        resume: s.started.then(|| s.id.clone()),
+                        turn: s.turn.clone(),
+                        text: text.clone(),
+                        ctl,
+                    }),
+                    Service::Codex => Start::Codex,
                 });
             }
             (acts, start)
@@ -1580,6 +1667,10 @@ impl Runner {
                 }
                 let rt = self.clone();
                 std::thread::spawn(move || runner_claude::run_turn(rt, plan));
+            }
+            Some(Start::Agy(plan)) => {
+                let rt = self.clone();
+                std::thread::spawn(move || runner_agy::run_turn(rt, plan));
             }
             Some(Start::Codex) => {
                 let rt = self.clone();
@@ -1888,21 +1979,16 @@ fn cli_version(name: &'static str, exe: &Path) -> Option<String> {
     v
 }
 
-/// PATH 에서 gemini 실행 파일 찾기(탐지만).
-fn find_gemini() -> Option<PathBuf> {
-    let dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
-    dirs.iter().flat_map(|d| ["gemini.cmd", "gemini.exe", "gemini"].map(|n| d.join(n))).find(|p| p.is_file())
-}
-
 /// 서비스별 설치·로그인·버전.
 ///
 /// # 반환
-/// `[{service, installed, logged_in, version}]` (Claude·Codex·Gemini 순). Gemini 는 PATH 탐지만(`logged_in`·`version` 은 null).
+/// `[{service, installed, logged_in, version}]` (Claude·Codex·Antigravity 순). Antigravity 는 로그인 여부를 알 수 없어 `logged_in` 이 null.
 #[tauri::command(async)]
 pub fn chat_services() -> Vec<ServiceInfo> {
     let cfg = config::load().config;
     let claude = runner_claude::claude_exe();
     let codex_exe = codex::cli_path();
+    let agy = runner_agy::agy_exe();
     vec![
         ServiceInfo {
             service: Service::Claude,
@@ -1917,7 +2003,7 @@ pub fn chat_services() -> Vec<ServiceInfo> {
             logged_in: Some(codex::codex_home().is_some_and(|h| h.join("auth.json").is_file())),
             version: codex_exe.as_deref().and_then(|e| cli_version("codex", e)),
         },
-        ServiceInfo { service: Service::Gemini, installed: find_gemini().is_some(), logged_in: None, version: None },
+        ServiceInfo { service: Service::Antigravity, installed: agy.is_some(), logged_in: None, version: agy.as_deref().and_then(|e| cli_version("agy", e)) },
     ]
 }
 
@@ -2190,7 +2276,7 @@ mod tests {
 
     #[test]
     fn service_keys_roundtrip() {
-        for (svc, id) in [(Service::Claude, "abc-1"), (Service::Codex, "0199-xyz"), (Service::Gemini, "g1")] {
+        for (svc, id) in [(Service::Claude, "abc-1"), (Service::Codex, "0199-xyz"), (Service::Antigravity, "g1")] {
             assert_eq!(Service::parse_key(&svc.key(id)), Some((svc, id.to_string())));
         }
         assert_eq!(Service::parse_key("C:abc"), None);

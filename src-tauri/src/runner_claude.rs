@@ -37,7 +37,7 @@ pub struct Plan {
     pub ctl: Arc<TurnCtl>,
 }
 
-/// claude 실행 파일(Windows: `main::find_claude`, 그 밖: PATH 의 `claude`).
+/// claude 실행 파일(Windows: `main::find_claude`, 그 밖: PATH 의 `claude`, 없으면 공식 설치 위치 `~/.local/bin`).
 pub fn claude_exe() -> Option<PathBuf> {
     #[cfg(windows)]
     {
@@ -45,7 +45,10 @@ pub fn claude_exe() -> Option<PathBuf> {
     }
     #[cfg(not(windows))]
     {
-        let dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+        let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+        if let Some(b) = directories::BaseDirs::new() {
+            dirs.push(b.home_dir().join(".local").join("bin"));
+        }
         dirs.iter().map(|d| d.join("claude")).find(|p| p.is_file())
     }
 }
@@ -115,7 +118,7 @@ pub fn write_chat_hooks(path: &Path, port: u16, token: &str) -> std::io::Result<
 }
 
 /// 앱 토큰을 돌려준다(비어 있으면 만들어 설정에 저장 — 설정 파일을 못 읽은 상태면 저장하지 않고 빈 값).
-fn ensure_token() -> String {
+pub fn ensure_token() -> String {
     let l = config::load();
     let mut c = l.config;
     if c.hook_token.is_empty() && l.note.is_none() {
@@ -298,30 +301,55 @@ pub fn parse_line(line: &str) -> Vec<AgentEvent> {
 
 /// 턴 하나를 실행한다(별도 스레드). 시작 실패는 `Runner::fail_start`, 그 밖의 결과는 이벤트로 올린다.
 ///
-/// 자식은 Job 에 넣어 앱이 비정상 종료해도 남지 않게 하고, `result` 뒤 10초 안에 안 끝나면 강제 종료한다.
-/// `result` 없이 끝나면 우리가 죽였으면 interrupted, 아니면 failed(stderr 꼬리로 인증·한도 분류, 아니면 ProcessExit).
-///
 /// # 인자
 /// - `rt`: 실행기
 /// - `p`: 턴 계획
 pub fn run_turn(rt: Arc<Runner>, p: Plan) {
-    let mut key = p.key.clone();
     let Some(exe) = claude_exe() else {
-        rt.fail_start(&key, ErrCode::NoCli);
+        rt.fail_start(&p.key, ErrCode::NoCli);
         return;
     };
     let cfg = config::load().config;
     let token = ensure_token();
     let hooks = hooks_path();
     if token.is_empty() || write_chat_hooks(&hooks, cfg.hook_port, &token).is_err() {
-        rt.fail_start(&key, ErrCode::Spawn);
+        rt.fail_start(&p.key, ErrCode::Spawn);
         return;
     }
     let mut cmd = Command::new(&exe);
-    cmd.args(args_for(&p, &hooks)).current_dir(&p.cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.args(args_for(&p, &hooks)).current_dir(&p.cwd);
     if !cfg.claude_dir.trim().is_empty() {
         cmd.env("CLAUDE_CONFIG_DIR", cfg.claude_dir.trim());
     }
+    let mut parser = LineParser::new(&p.turn);
+    drive(&rt, p.key.clone(), &p.turn, &p.ctl, cmd, p.text.into_bytes(), "Claude", classify_error, |line| {
+        let ev = parser.feed(line);
+        (ev, parser.init_session.take())
+    });
+}
+
+/// 자식 프로세스로 턴 하나를 끝까지 돌린다(Claude·Antigravity 공용). 시작 실패는 `Runner::fail_start`, 그 밖의 결과는 이벤트로 올린다.
+///
+/// 입력을 stdin 에 쓰고 닫은 뒤 stdout 줄마다 `feed` 로 이벤트를 얻는다. `feed` 가 세션 id 를 주면 `mark_started`(열쇠가 바뀔 수 있음).
+/// 자식은 Job 에 넣어 앱이 비정상 종료해도 남지 않게 하고, `TurnEnd` 뒤 10초 안에 안 끝나면 강제 종료한다.
+/// `TurnEnd` 없이 끝나면 우리가 죽였으면 interrupted, 아니면 failed(stderr 꼬리를 `classify` 로 분류, 아니면 ProcessExit).
+///
+/// # 인자
+/// - `cmd`: 인자·작업 폴더·환경변수를 채운 명령(표준 입출력·창 숨김·프로세스 그룹은 여기서 맞춤)
+/// - `name`: 로그에 쓸 서비스 이름
+#[allow(clippy::too_many_arguments)]
+pub fn drive(
+    rt: &Arc<Runner>,
+    mut key: String,
+    turn: &str,
+    ctl: &Arc<TurnCtl>,
+    mut cmd: Command,
+    input: Vec<u8>,
+    name: &str,
+    classify: fn(&str) -> Option<ErrCode>,
+    mut feed: impl FnMut(&str) -> (Vec<AgentEvent>, Option<String>),
+) {
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -338,19 +366,18 @@ pub fn run_turn(rt: Arc<Runner>, p: Plan) {
     let job = Job::new();
     if let Some(j) = &job {
         if !j.assign(&child) {
-            log::warn!("Claude 자식 Job 등록 실패 — 종료는 pid 로");
+            log::warn!("{name} 자식 Job 등록 실패 — 종료는 pid 로");
         }
     }
-    p.ctl.attach(child.id(), job);
+    ctl.attach(child.id(), job);
     let (Some(mut stdin), Some(stdout), Some(mut stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
-        p.ctl.kill();
+        ctl.kill();
         rt.fail_start(&key, ErrCode::Spawn);
         return;
     };
     // 프롬프트는 stdin 으로(큰 입력이 출력 읽기를 막지 않게 별도 스레드), 쓴 뒤 닫음.
-    let text = p.text.clone();
     std::thread::spawn(move || {
-        let _ = stdin.write_all(text.as_bytes());
+        let _ = stdin.write_all(&input);
     });
     // stderr 는 읽어서 버리되 마지막 2KB 만 보관(오류 분류용, 로그 금지).
     let tail: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::new()));
@@ -369,7 +396,6 @@ pub fn run_turn(rt: Arc<Runner>, p: Plan) {
     });
 
     let finished = Arc::new(AtomicBool::new(false));
-    let mut parser = LineParser::new(&p.turn);
     let mut ended = false;
     let mut rd = BufReader::new(stdout);
     let mut buf = Vec::new();
@@ -379,15 +405,15 @@ pub fn run_turn(rt: Arc<Runner>, p: Plan) {
             Ok(0) | Err(_) => break,
             Ok(_) => {}
         }
-        let events = parser.feed(&String::from_utf8_lossy(&buf));
-        if let Some(sid) = parser.init_session.take() {
+        let (events, sid) = feed(&String::from_utf8_lossy(&buf));
+        if let Some(sid) = sid {
             key = rt.mark_started(&key, &sid);
         }
         for ev in events {
             if matches!(ev, AgentEvent::TurnEnd { .. }) && !ended {
                 ended = true;
                 // result 뒤 10초 안에 프로세스가 안 끝나면 강제 종료
-                let (ctl, fin) = (p.ctl.clone(), finished.clone());
+                let (ctl, fin) = (ctl.clone(), finished.clone());
                 std::thread::spawn(move || {
                     std::thread::sleep(Duration::from_secs(10));
                     if !fin.load(Ordering::SeqCst) {
@@ -395,21 +421,21 @@ pub fn run_turn(rt: Arc<Runner>, p: Plan) {
                     }
                 });
             }
-            rt.on_event_turn(&key, Some(&p.turn), ev);
+            rt.on_event_turn(&key, Some(turn), ev);
         }
     }
     let code = child.wait().ok().and_then(|s| s.code());
     finished.store(true, Ordering::SeqCst);
     let _ = err_thread.join();
-    log::info!("채팅 {} Claude 프로세스 종료 code={}", key.chars().take(8).collect::<String>(), code.map(|c| c.to_string()).unwrap_or_else(|| "-".into()));
+    log::info!("채팅 {} {name} 프로세스 종료 code={}", key.chars().take(8).collect::<String>(), code.map(|c| c.to_string()).unwrap_or_else(|| "-".into()));
     if !ended {
-        let (outcome, error) = if p.ctl.killed.load(Ordering::SeqCst) {
+        let (outcome, error) = if ctl.killed.load(Ordering::SeqCst) {
             (Outcome::Interrupted, None)
         } else {
             let stderr_tail = String::from_utf8_lossy(&tail.lock().unwrap()).to_string();
-            (Outcome::Failed, Some(classify_error(&stderr_tail).unwrap_or(ErrCode::ProcessExit)))
+            (Outcome::Failed, Some(classify(&stderr_tail).unwrap_or(ErrCode::ProcessExit)))
         };
-        rt.on_event_turn(&key, Some(&p.turn), AgentEvent::TurnEnd { turn: p.turn.clone(), outcome, error });
+        rt.on_event_turn(&key, Some(turn), AgentEvent::TurnEnd { turn: turn.to_string(), outcome, error });
     }
 }
 

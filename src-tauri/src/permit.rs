@@ -10,10 +10,12 @@
 
 use crate::i18n;
 use crate::provider_hook::{self, AgyPolicy, Event, Provider};
+use crate::runner::{path_under, Mode};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -151,6 +153,10 @@ pub trait Host: Send + Sync + 'static {
     fn chat_token(&self) -> Option<String>;
     /// 소유 세션의 승인 카드가 열리고 닫힘을 실행기에 알린다(`wait_outcome` 이 호출). `session` = 서비스 세션 id.
     fn chat_approval(&self, session: &str, ev: ChatApproval);
+    /// 오피스 채팅 agy 턴의 문지기 토큰 → (서비스 세션 id, 작업 폴더, 승인 방식). 찾으면 그 턴에 "훅이 걸림"을 표시한다. 모르는 토큰이면 None.
+    fn agy_gate(&self, gate: &str) -> Option<(String, PathBuf, Mode)>;
+    /// 그 턴에 결재 거절을 알린다(`kill` 이면 바로 끝냄 — 시간 초과).
+    fn agy_gate_denied(&self, gate: &str, kill: bool);
 }
 
 /// 채팅 소유 세션의 승인 카드 수명 사건. `wait_outcome` 이 `Host::chat_approval` 로 전달.
@@ -270,7 +276,8 @@ fn handle<H: Host>(mut stream: TcpStream, host: &H) -> std::io::Result<()> {
             return respond(&mut stream, 404, "");
         }
         let token = header("x-muneo-token").map(str::to_string);
-        return handle_provider(&mut stream, host, rest, token, &body);
+        let gate = header("x-meow-gate").map(str::to_string);
+        return handle_provider(&mut stream, host, rest, token, gate, &body);
     }
     if method != "POST" || (path != PATH && path != EVENT_PATH && path != CHAT_PATH) {
         return respond(&mut stream, 404, "");
@@ -341,13 +348,16 @@ fn same_secret(a: &str, b: &str) -> bool {
 }
 
 /// Codex·Antigravity 중계 요청. 응답 본문 = 서비스에 그대로 출력할 JSON(비어 있으면 중계 모드가 중립 응답).
-fn handle_provider<H: Host>(stream: &mut TcpStream, host: &H, rest: &str, token: Option<String>, body: &[u8]) -> std::io::Result<()> {
+fn handle_provider<H: Host>(stream: &mut TcpStream, host: &H, rest: &str, token: Option<String>, gate: Option<String>, body: &[u8]) -> std::io::Result<()> {
     let Some((p, e)) = rest.split_once('/').and_then(|(p, e)| {
         let p = Provider::from_arg(p)?;
         Some((p, Event::from_arg(p, e)?))
     }) else {
         return respond(stream, 404, "");
     };
+    if e.is_chat() {
+        return handle_agy_chat(stream, host, e, token, gate.as_deref().unwrap_or(""), body);
+    }
     match (host.provider_token(p), token) {
         (Some(want), Some(got)) if !want.is_empty() && same_secret(&want, &got) => {}
         (None, _) => {
@@ -429,6 +439,108 @@ fn handle_chat<H: Host>(stream: &mut TcpStream, host: &H, input: &Value) -> std:
         })
         .to_string(),
         None => String::new(),
+    };
+    respond(stream, 200, &body)
+}
+
+/// Antigravity 의 읽기 전용 도구(결재 없이 통과). 이름은 agy 1.5 의 훅·스트림에 실제로 나오는 것 기준.
+const AGY_READ_TOOLS: &[&str] = &[
+    "view_file", "read_file", "list_dir", "find_by_name", "grep_search", "codebase_search", "view_code_item", "view_file_outline",
+    "command_status", "read_resource", "list_resources", "list_permissions", "wait", "wait_5_seconds", "finish",
+];
+/// Antigravity 도구 인자 중 파일·폴더 경로가 들어 있는 키.
+const AGY_PATH_KEYS: &[&str] = &["Path", "TargetFile", "AbsolutePath", "DirectoryPath", "File", "FilePath", "SearchPath", "Cwd"];
+
+/// 오피스 채팅 agy 턴의 도구 결재 판정.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgyVerdict {
+    /// 바로 실행.
+    Allow,
+    /// 사용자 결재 카드.
+    Card,
+    /// 어떤 승인으로도 막음(앱 데이터·Antigravity 설정 폴더 쓰기).
+    Deny,
+}
+
+/// 오피스 채팅 agy 턴의 도구 하나를 판정한다(순수 함수).
+///
+/// 읽기 도구는 통과. 그 밖(쓰기·명령·모르는 도구)은: 지킬 폴더(`guard`)를 건드리면 거부, 읽기 전용 모드면 카드,
+/// 작업 폴더 밖 경로가 있으면 자동 수락이어도 카드, 자동 수락(`auto`)이면 통과, 파일 수정 자동(AcceptEdits)이면 폴더 안 파일 쓰기만 통과, 나머지는 카드.
+///
+/// # 인자
+/// - `tool`·`args`: 훅 입력의 `toolCall.name`·`toolCall.args`
+/// - `cwd`: 이 대화의 작업 폴더
+/// - `auto`: 자동 수락 설정이 켜져 있고 작업 폴더가 홈·드라이브 루트가 아님
+/// - `guard`: 쓰기를 늘 막을 폴더들(`runner::agy_guard_dirs`)
+pub fn agy_verdict(tool: &str, args: &Value, cwd: &Path, mode: Mode, auto: bool, guard: &[PathBuf]) -> AgyVerdict {
+    if AGY_READ_TOOLS.contains(&tool) {
+        return AgyVerdict::Allow;
+    }
+    let paths: Vec<&str> = AGY_PATH_KEYS.iter().filter_map(|k| args.get(*k).and_then(Value::as_str)).filter(|p| !p.trim().is_empty()).collect();
+    let cmd = args.get("CommandLine").and_then(Value::as_str).unwrap_or("").to_lowercase();
+    // shortcut: 명령은 글자로만 본다(hooks.json·지킬 폴더 이름이 들어 있으면 막음) — 셸 변수·우회 표기는 못 잡는다. 자동 수락을 끄면 사용자가 카드에서 본다.
+    let cmd_hits = !cmd.is_empty() && (cmd.contains("hooks.json") || guard.iter().any(|g| cmd.contains(&g.to_string_lossy().to_lowercase())));
+    if cmd_hits || paths.iter().any(|p| guard.iter().any(|g| path_under(p, g, cwd))) {
+        return AgyVerdict::Deny;
+    }
+    if mode == Mode::ReadOnly || paths.iter().any(|p| !path_under(p, cwd, cwd)) {
+        return AgyVerdict::Card;
+    }
+    if auto || (mode == Mode::AcceptEdits && !paths.is_empty() && cmd.is_empty()) {
+        AgyVerdict::Allow
+    } else {
+        AgyVerdict::Card
+    }
+}
+
+/// 오피스 채팅 agy 턴의 문지기 훅(`--hook agy chat-ping|chat-pretool`) 요청.
+///
+/// 앱 토큰과 턴 토큰(`x-meow-gate`)이 맞아야 하고, 맞으면 그 턴에 "훅이 걸림"을 표시한다. 핑은 빈 응답(관여 안 함).
+/// 결재는 `agy_verdict` 대로: 통과·거부는 바로, 카드는 최대 `CHAT_WAIT` 기다린다. 사용자가 거절하면 그 턴에 알리고(다음 도구에서 끝냄),
+/// 시간 초과면 거절과 함께 턴을 끝낸다. 판정할 수 없으면 빈 응답 — 중계 모드가 막는다(`provider_hook::fail_open`).
+fn handle_agy_chat<H: Host>(stream: &mut TcpStream, host: &H, e: Event, token: Option<String>, gate: &str, body: &[u8]) -> std::io::Result<()> {
+    if !matches!((host.chat_token(), token), (Some(want), Some(got)) if same_secret(&want, &got)) {
+        log::warn!("agy 채팅 훅 요청 무시: 토큰 불일치");
+        return respond(stream, 200, "");
+    }
+    let Some((session, cwd, mode)) = host.agy_gate(gate) else {
+        log::warn!("agy 채팅 훅 요청 무시: 모르는 턴");
+        return respond(stream, 200, "");
+    };
+    if e == Event::ChatPing {
+        return respond(stream, 200, "");
+    }
+    let Ok(input) = serde_json::from_slice::<Value>(body) else {
+        return respond(stream, 200, "");
+    };
+    let tool = input.pointer("/toolCall/name").and_then(Value::as_str).unwrap_or("").to_string();
+    let args = input.pointer("/toolCall/args").cloned().unwrap_or(Value::Null);
+    let auto = host.chat_auto_allow("antigravity") && crate::runner::auto_allow_cwd_ok(&cwd.to_string_lossy());
+    let verdict = agy_verdict(&tool, &args, &cwd, mode, auto, &crate::runner::agy_guard_dirs());
+    log::info!("agy 채팅 결재 판정: {tool} → {verdict:?}");
+    let mut permit = to_provider_permit(Provider::Agy, &input);
+    permit.session = session;
+    let deny = |why: &str| provider_hook::deny_body(Provider::Agy, e, why);
+    let body = match verdict {
+        AgyVerdict::Allow => {
+            if !AGY_READ_TOOLS.contains(&tool.as_str()) {
+                host.auto_allowed(&permit);
+            }
+            provider_hook::allow_body(Provider::Agy, e)
+        }
+        AgyVerdict::Deny => deny(i18n::t("permit.deny.guard")),
+        AgyVerdict::Card => match wait_outcome(host, permit, CHAT_WAIT, || peer_closed(stream)) {
+            (Some(Decision::Allow(_)), _) => provider_hook::allow_body(Provider::Agy, e),
+            (Some(Decision::Deny), _) => {
+                host.agy_gate_denied(gate, false);
+                deny(i18n::t("permit.deny.app"))
+            }
+            (None, Waited::TimedOut) => {
+                host.agy_gate_denied(gate, true);
+                deny(i18n::t("permit.deny.timeout"))
+            }
+            (None, _) => deny(i18n::t("permit.deny.app")), // 중단 등으로 카드가 거둬짐
+        },
     };
     respond(stream, 200, &body)
 }
@@ -760,6 +872,74 @@ mod tests {
         fn chat_approval(&self, _session: &str, ev: ChatApproval) {
             self.events.lock().unwrap().push(ev);
         }
+        fn agy_gate(&self, gate: &str) -> Option<(String, PathBuf, Mode)> {
+            (gate == "g1").then(|| ("conv1".to_string(), std::env::temp_dir(), Mode::Ask))
+        }
+        fn agy_gate_denied(&self, _gate: &str, kill: bool) {
+            self.events.lock().unwrap().push(ChatApproval::Closed { id: format!("denied kill={kill}") });
+        }
+    }
+
+    #[test]
+    fn agy_verdict_rules() {
+        let cwd = std::env::temp_dir().join("meow-agy-proj");
+        let inside = cwd.join("a.txt").to_string_lossy().to_string();
+        let outside = std::env::temp_dir().join("other").join("a.txt").to_string_lossy().to_string();
+        let guard = vec![std::env::temp_dir().join("meow-app-data")];
+        let in_guard = guard[0].join("config.toml").to_string_lossy().to_string();
+        let w = |p: &str| json!({ "Path": p, "Content": "x" });
+        let v = |tool: &str, a: &Value, mode: Mode, auto: bool| agy_verdict(tool, a, &cwd, mode, auto, &guard);
+        // 읽기 도구는 늘 통과(폴더 밖이라도)
+        assert_eq!(v("view_file", &json!({ "AbsolutePath": outside }), Mode::Ask, false), AgyVerdict::Allow);
+        // 쓰기: 폴더 안은 카드 / 자동 수락·파일 자동이면 통과, 폴더 밖은 자동 수락이어도 카드, `..` 로 빠져나가도 밖
+        assert_eq!(v("write_file", &w(&inside), Mode::Ask, false), AgyVerdict::Card);
+        assert_eq!(v("write_file", &w(&inside), Mode::Ask, true), AgyVerdict::Allow);
+        assert_eq!(v("write_file", &w(&inside), Mode::AcceptEdits, false), AgyVerdict::Allow);
+        assert_eq!(v("write_file", &w(&outside), Mode::Ask, true), AgyVerdict::Card);
+        assert_eq!(v("write_file", &w(&cwd.join("..").join("x.txt").to_string_lossy()), Mode::AcceptEdits, true), AgyVerdict::Card);
+        assert_eq!(v("write_file", &w("sub/rel.txt"), Mode::AcceptEdits, false), AgyVerdict::Allow); // 상대 경로는 작업 폴더 기준
+        // 지킬 폴더·hooks.json 은 어떤 승인으로도 거부
+        assert_eq!(v("write_file", &w(&in_guard), Mode::Ask, true), AgyVerdict::Deny);
+        assert_eq!(v("run_command", &json!({ "CommandLine": "notepad ~/.gemini/config/hooks.json" }), Mode::Ask, true), AgyVerdict::Deny);
+        // 명령·모르는 도구: 카드, 자동 수락이면 통과(파일 자동은 명령에 적용 안 됨), 읽기 전용이면 늘 카드
+        assert_eq!(v("run_command", &json!({ "CommandLine": "echo hi" }), Mode::AcceptEdits, false), AgyVerdict::Card);
+        assert_eq!(v("run_command", &json!({ "CommandLine": "echo hi" }), Mode::Ask, true), AgyVerdict::Allow);
+        assert_eq!(v("browser_click_element", &json!({}), Mode::Ask, false), AgyVerdict::Card);
+        assert_eq!(v("write_file", &w(&inside), Mode::ReadOnly, true), AgyVerdict::Card);
+    }
+
+    #[test]
+    fn agy_chat_hook_gate_and_ping() {
+        let host = std::sync::Arc::new(MockHost::new(true));
+        // 모르는 턴·핑은 빈 응답(중계 모드가 결재를 막는다), 읽기 도구는 통과
+        assert_eq!(post_gate(host.clone(), "chat-pretool", "nope", r#"{"toolCall":{"name":"view_file","args":{}}}"#), "");
+        assert_eq!(post_gate(host.clone(), "chat-ping", "g1", "{}"), "");
+        let out = post_gate(host.clone(), "chat-pretool", "g1", r#"{"toolCall":{"name":"view_file","args":{}}}"#);
+        assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["decision"], "allow");
+        // 카드: 거절하면 deny + 그 턴에 거절 알림
+        let t = answer_later(&host, false);
+        let out = post_gate(host.clone(), "chat-pretool", "g1", r#"{"conversationId":"conv1","toolCall":{"name":"run_command","args":{"CommandLine":"echo hi"}}}"#);
+        t.join().unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["decision"], "deny");
+        assert!(host.events.lock().unwrap().iter().any(|e| *e == ChatApproval::Closed { id: "denied kill=false".into() }));
+    }
+
+    /// 문지기 머리글을 붙여 agy 채팅 훅 요청을 `handle` 에 보낸다.
+    fn post_gate(host: std::sync::Arc<MockHost>, event: &str, gate: &str, body: &str) -> String {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let h = host.clone();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let _ = handle(stream, &*h);
+        });
+        let mut c = TcpStream::connect(addr).unwrap();
+        let req = format!("POST /muneo-provider/agy/{event} HTTP/1.1\r\nx-muneo-token: t\r\nx-meow-gate: {gate}\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+        c.write_all(req.as_bytes()).unwrap();
+        let mut out = String::new();
+        c.read_to_string(&mut out).unwrap();
+        server.join().unwrap();
+        out.split("\r\n\r\n").nth(1).unwrap_or("").to_string()
     }
 
     fn sample_permit() -> Permit {

@@ -1075,8 +1075,8 @@ pub fn thread_url(id: &str) -> String {
     }
 }
 
-/// PATH 에서 codex 실행 파일(Windows: codex.exe·codex.cmd, 그 밖: codex)을 찾는다.
-/// macOS 는 시작할 때 로그인 셸 PATH 를 합쳐 두므로(`shellpath::fix`) Homebrew·npm·nvm 설치도 여기서 찾힌다.
+/// PATH 와 공식 설치 위치(Windows `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin`, 그 밖 `~/.local/bin`)에서 codex 실행 파일(Windows: codex.exe·codex.cmd, 그 밖: codex)을 찾는다.
+/// macOS 는 시작할 때 로그인 셸 PATH 를 합쳐 두므로(`shellpath::fix`) Homebrew·npm·nvm 설치도 여기서 찾힌다. 공식 설치 위치는 앱이 설치보다 먼저 떠 있을 때(PATH 가 옛것)를 위해.
 ///
 /// # 반환
 /// 찾은 파일 경로. 없으면 None.
@@ -1085,8 +1085,21 @@ pub fn thread_url(id: &str) -> String {
 /// `cli_path` 가 호출.
 fn cli_in_path() -> Option<PathBuf> {
     let names: &[&str] = if cfg!(windows) { &["codex.exe", "codex.cmd"] } else { &["codex"] };
-    let dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    if let Some(b) = directories::BaseDirs::new() {
+        dirs.push(if cfg!(windows) { b.data_local_dir().join("Programs").join("OpenAI").join("Codex").join("bin") } else { b.home_dir().join(".local").join("bin") });
+    }
     dirs.iter().flat_map(|d| names.iter().map(move |n| d.join(n))).find(|p| p.is_file())
+}
+
+/// `cli_path` 의 캐시: (조회 시각, 찾은 경로).
+static CLI_CACHE: Mutex<Option<(Instant, Option<PathBuf>)>> = Mutex::new(None);
+
+/// `cli_path` 캐시를 비운다(설치 직후 "없음"이 10분 동안 남지 않게).
+pub fn forget_cli_path() {
+    if let Ok(mut g) = CLI_CACHE.lock() {
+        *g = None;
+    }
 }
 
 /// MSIX(Microsoft Store) 설치의 번들 CLI 를 찾는다 (Windows).
@@ -1124,9 +1137,7 @@ fn cli_in_msix() -> Option<PathBuf> {
 /// # 참조
 /// `cli_in_path`, `cli_in_msix`. `spawn_login` 이 호출.
 pub fn cli_path() -> Option<PathBuf> {
-    /// `cli_path` 의 캐시: (조회 시각, 찾은 경로).
-    static C: Mutex<Option<(Instant, Option<PathBuf>)>> = Mutex::new(None);
-    if let Ok(g) = C.lock() {
+    if let Ok(g) = CLI_CACHE.lock() {
         if let Some((at, v)) = g.as_ref() {
             if at.elapsed() < Duration::from_secs(600) && v.as_ref().is_none_or(|p| p.is_file()) {
                 return v.clone();
@@ -1138,7 +1149,7 @@ pub fn cli_path() -> Option<PathBuf> {
     #[cfg(not(windows))]
     let found = cli_in_path();
     log::debug!("codex CLI 찾기: {}", if found.is_some() { "있음" } else { "없음" });
-    if let Ok(mut g) = C.lock() {
+    if let Ok(mut g) = CLI_CACHE.lock() {
         *g = Some((Instant::now(), found.clone()));
     }
     found

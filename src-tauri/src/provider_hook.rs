@@ -26,6 +26,14 @@ const STOP_TIMEOUT: u64 = 10;
 /// # 참조
 /// `strip_agy`, `agy_entry`, `apply`, `installed_command` 가 사용.
 const AGY_NAME: &str = "meowffice";
+/// 오피스 채팅(앱이 띄운 agy 턴) 문지기 항목의 최상위 키. IDE 연동 항목(`AGY_NAME`)과 같은 파일에 따로 둔다.
+const AGY_CHAT_NAME: &str = "meowffice-chat";
+/// 앱이 띄운 agy 턴에만 넣는 환경변수(값 = 턴 토큰). 이 값이 없으면 채팅 훅은 아무것도 하지 않고 끝난다(사용자 터미널·IDE 의 agy).
+pub const AGY_CHAT_ENV: &str = "MEOWFFICE_AGY_CHAT";
+/// 채팅 결재 훅 timeout(초) — 앱의 결재 대기(`permit::CHAT_WAIT` 29분)보다 길어야 앱이 먼저 거절로 답한다.
+const CHAT_HOOK_TIMEOUT: u64 = 1800;
+/// 채팅 핑(PreInvocation) 훅 timeout(초) — 앱이 바로 답한다.
+const CHAT_PING_TIMEOUT: u64 = 10;
 
 /// 훅을 연동하는 외부 AI 서비스 종류.
 ///
@@ -520,6 +528,46 @@ fn agy_entry(exe: &str, pretool: bool) -> Value {
     Value::Object(o)
 }
 
+/// 환경변수(`AGY_CHAT_ENV`)가 있을 때만 이 앱 중계를 부르는 명령 — 없으면 출력 없이 종료 코드 0(agy 는 평소대로 진행).
+/// Windows 는 `cmd /c`, 그 밖은 `sh -c` 로 실행된다.
+fn agy_chat_command(exe: &str, event: &str) -> String {
+    let c = command_line(exe, Provider::Agy, event);
+    if cfg!(windows) {
+        format!("if defined {AGY_CHAT_ENV} {c}")
+    } else {
+        format!("[ -n \"${AGY_CHAT_ENV}\" ] || exit 0; {c}")
+    }
+}
+
+/// 오피스 채팅 문지기 항목(`AGY_CHAT_NAME` 키의 값): PreInvocation 핑 + 모든 도구의 PreToolUse 결재.
+fn agy_chat_entry(exe: &str) -> Value {
+    json!({
+        "PreInvocation": [{ "type": "command", "command": agy_chat_command(exe, "chat-ping"), "timeout": CHAT_PING_TIMEOUT }],
+        "PreToolUse": [{ "matcher": "*", "hooks": [{ "type": "command", "command": agy_chat_command(exe, "chat-pretool"), "timeout": CHAT_HOOK_TIMEOUT }] }]
+    })
+}
+
+/// 오피스 채팅 문지기 항목을 hooks.json 에 둔다(상시 등록 — 환경변수가 없는 agy 에는 영향 없음). 이미 같으면 파일을 건드리지 않는다.
+/// IDE 연동 항목(`meowffice`)과 다른 키라 서로 건드리지 않는다. 같은 키에 남의 훅이 있으면 오류.
+///
+/// # 인자
+/// - `dir`: Antigravity 훅 파일 디렉터리(`Provider::Agy.dir()`)
+/// - `exe`: 훅에 쓸 이 앱 exe 경로(`hook_exe` 결과)
+pub fn apply_agy_chat(dir: &Path, exe: &str) -> Result<(), String> {
+    let path = file_of(dir);
+    let mut root = load(&path)?;
+    let Some(obj) = root.as_object_mut() else { return Err(i18n::tf("hookfile.not_object", &[("file", "hooks.json")])) };
+    let want = agy_chat_entry(exe);
+    match obj.get(AGY_CHAT_NAME) {
+        Some(v) if *v == want => return Ok(()),
+        Some(v) if !agy_entry_ours(v) => return Err(i18n::tf("hookfile.agy_exists", &[("name", AGY_CHAT_NAME)])),
+        _ => {}
+    }
+    obj.insert(AGY_CHAT_NAME.into(), want);
+    log::info!("Antigravity 채팅 문지기 훅 등록");
+    save(&path, &root)
+}
+
 /// Codex hooks.json 안의 이 앱 핸들러 개수를 센다.
 ///
 /// 모든 이벤트의 모든 그룹을 훑어 `is_ours_handler` 인 핸들러를 센다. 그중 `command`·`commandWindows` 가 모두 `want` 와 같은 것도 센다.
@@ -651,6 +699,10 @@ pub enum Event {
     PreTool,
     /// Antigravity Stop.
     Stop,
+    /// 오피스 채팅 agy 턴의 PreInvocation(문지기 핑, 앱이 바로 빈 응답).
+    ChatPing,
+    /// 오피스 채팅 agy 턴의 PreToolUse(앱이 결재).
+    ChatPreTool,
 }
 
 /// `Event` 의 인자 변환 메서드.
@@ -664,7 +716,13 @@ impl Event {
             Event::Permission => "permission",
             Event::PreTool => "pretool",
             Event::Stop => "stop",
+            Event::ChatPing => "chat-ping",
+            Event::ChatPreTool => "chat-pretool",
         }
+    }
+    /// 오피스 채팅 문지기 이벤트인지(앱 소유 턴 — 실패 시 열림이 아니라 닫힘).
+    pub fn is_chat(self) -> bool {
+        matches!(self, Event::ChatPing | Event::ChatPreTool)
     }
     /// 서비스와 인자 문자열을 이벤트로 해석한다.
     ///
@@ -682,6 +740,8 @@ impl Event {
             (Provider::Codex, "permission") => Some(Event::Permission),
             (Provider::Agy, "pretool") => Some(Event::PreTool),
             (Provider::Agy, "stop") => Some(Event::Stop),
+            (Provider::Agy, "chat-ping") => Some(Event::ChatPing),
+            (Provider::Agy, "chat-pretool") => Some(Event::ChatPreTool),
             _ => None,
         }
     }
@@ -703,6 +763,9 @@ pub fn fail_open(p: Provider, e: Event) -> &'static str {
     match (p, e) {
         (Provider::Codex, Event::Permission) => "",
         (Provider::Agy, Event::PreTool) => r#"{"decision":"ask"}"#,
+        (_, Event::ChatPing) => "",
+        // 앱 소유 턴인데 앱에 닿지 못함 — 열지 않고 막는다(헤드리스 agy 는 묻지 않고 실행하므로)
+        (_, Event::ChatPreTool) => r#"{"decision":"deny","reason":"Meowffice: the app could not approve this tool call"}"#,
         _ => "{}",
     }
 }
@@ -913,6 +976,55 @@ mod tests {
         assert_eq!(fail_open(Provider::Codex, Event::Permission), "");
         assert_eq!(serde_json::from_str::<Value>(fail_open(Provider::Agy, Event::PreTool)).unwrap()["decision"], "ask");
         assert_eq!(fail_open(Provider::Agy, Event::Stop), "{}");
+    }
+
+    #[test]
+    fn agy_chat_entry_coexists_and_is_idempotent() {
+        let dir = tmp("agy-chat");
+        let original = r#"{"lint":{"Stop":[{"command":"./l.sh"}]}}"#;
+        std::fs::write(dir.join("hooks.json"), original).unwrap();
+        apply(&dir, Provider::Agy, true, EXE, true).unwrap();
+        apply_agy_chat(&dir, EXE).unwrap();
+        let v = load(&dir.join("hooks.json")).unwrap();
+        assert!(v.get("lint").is_some() && v.pointer("/meowffice/Stop/0/command").is_some());
+        let ping = v.pointer("/meowffice-chat/PreInvocation/0/command").unwrap().as_str().unwrap();
+        let pre = v.pointer("/meowffice-chat/PreToolUse/0/hooks/0/command").unwrap().as_str().unwrap();
+        assert_eq!(v.pointer("/meowffice-chat/PreToolUse/0/matcher").unwrap(), "*");
+        assert_eq!(v.pointer("/meowffice-chat/PreToolUse/0/hooks/0/timeout").unwrap(), CHAT_HOOK_TIMEOUT);
+        assert!(ping.contains(AGY_CHAT_ENV) && ping.ends_with("--hook agy chat-ping"), "{ping}");
+        assert!(pre.contains(AGY_CHAT_ENV) && pre.ends_with("--hook agy chat-pretool"), "{pre}");
+        // 다시 적용해도 파일 그대로, IDE 항목을 끄고 켜도 채팅 항목은 그대로
+        let before = std::fs::read_to_string(dir.join("hooks.json")).unwrap();
+        apply_agy_chat(&dir, EXE).unwrap();
+        assert_eq!(before, std::fs::read_to_string(dir.join("hooks.json")).unwrap());
+        apply(&dir, Provider::Agy, false, EXE, true).unwrap();
+        assert!(load(&dir.join("hooks.json")).unwrap().get("meowffice-chat").is_some());
+        // 남의 같은 이름 항목은 덮어쓰지 않음
+        std::fs::write(dir.join("hooks.json"), r#"{"meowffice-chat":{"Stop":[{"command":"mine.sh"}]}}"#).unwrap();
+        assert!(apply_agy_chat(&dir, EXE).is_err());
+        assert_eq!(Event::from_arg(Provider::Agy, "chat-pretool"), Some(Event::ChatPreTool));
+        assert_eq!(fail_open(Provider::Agy, Event::ChatPing), "");
+        assert_eq!(serde_json::from_str::<Value>(fail_open(Provider::Agy, Event::ChatPreTool)).unwrap()["decision"], "deny");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 환경변수 문지기 명령: 변수가 없으면 아무것도 출력하지 않고 0 으로 끝나고, 있으면 뒤 명령을 실행한다(Windows `cmd /c`).
+    #[cfg(windows)]
+    #[test]
+    fn agy_chat_command_gates_on_env() {
+        use std::os::windows::process::CommandExt;
+        let c = agy_chat_command(r"C:\Windows\System32\where.exe", "chat-ping").replace(" --hook agy chat-ping", " /q cmd");
+        let run = |set: bool| {
+            let mut cmd = std::process::Command::new("cmd");
+            cmd.arg("/d").arg("/c").raw_arg(&c).env_remove(AGY_CHAT_ENV).creation_flags(0x0800_0000);
+            if set {
+                cmd.env(AGY_CHAT_ENV, "tok");
+            }
+            let o = cmd.output().unwrap();
+            (o.status.code(), o.stdout.len() + o.stderr.len())
+        };
+        assert_eq!(run(false), (Some(0), 0));
+        assert_eq!(run(true).0, Some(0)); // where /q cmd: 찾으면 0
     }
 
     #[test]

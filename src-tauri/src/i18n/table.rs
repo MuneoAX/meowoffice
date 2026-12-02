@@ -133,6 +133,7 @@ pub const TABLE: &[(&str, &str, &str, &str)] = &[
     ("permit.deny.card", "사용자가 Meowffice 알림 카드에서 거절했습니다.", "The user denied this from the Meowffice notification card.", "ユーザーが Meowffice の通知カードから拒否しました。"),
     ("permit.deny.app", "사용자가 Meowffice 에서 거절했습니다.", "The user denied this in Meowffice.", "ユーザーが Meowffice で拒否しました。"),
     ("permit.deny.timeout", "30분 동안 승인을 받지 못해 작업을 멈춥니다.", "Stopping the task because no approval was received for 30 minutes.", "30 分間承認が得られなかったため、作業を停止します。"),
+    ("permit.deny.guard", "Meowffice 가 이 폴더(앱 데이터·Antigravity 설정)는 바꾸지 못하게 막았습니다.", "Meowffice blocks changes to this folder (app data or Antigravity settings).", "Meowffice はこのフォルダー（アプリのデータ・Antigravity の設定）の変更を禁止しています。"),
     ("limit.session5", "5시간 세션", "5-hour session", "5 時間セッション"),
     ("limit.weekly_all", "주간 · 전체 모델", "Weekly · all models", "週間 · 全モデル"),
     ("limit.weekly_scoped", "주간 · {name}", "Weekly · {name}", "週間 · {name}"),

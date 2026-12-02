@@ -6,7 +6,7 @@
 //! (provider_hook::fail_open) — 에이전트를 절대 막지 않는다. 릴리스 빌드는 windows 서브시스템이라 콘솔 창이 뜨지 않는다.
 
 use crate::config::Config;
-use crate::provider_hook::{fail_open, Event, Provider};
+use crate::provider_hook::{fail_open, Event, Provider, AGY_CHAT_ENV};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
@@ -31,6 +31,8 @@ const PERMIT_READ: Duration = Duration::from_secs(116);
 /// # 참조
 /// `relay` 가 Stop 이벤트에 사용.
 const QUICK_READ: Duration = Duration::from_secs(3);
+/// 오피스 채팅 결재 응답 대기 한도(29분 10초): 서버 `permit::CHAT_WAIT`(29분) + 여유, 채팅 훅 timeout(30분) 미만.
+const CHAT_READ: Duration = Duration::from_secs(1750);
 /// 표준 입력에서 읽는 최대 바이트(1 MiB).
 ///
 /// # 참조
@@ -56,9 +58,10 @@ pub fn run(args: &[String]) -> i32 {
     let (Some(p), Some(e)) = (provider, event) else {
         return 0; // 알 수 없는 인자: 아무것도 출력하지 않음(서비스가 알아서)
     };
+    let gate = std::env::var(AGY_CHAT_ENV).ok().filter(|g| !g.is_empty());
     let mut input = String::new();
     let _ = std::io::stdin().lock().take(MAX_STDIN).read_to_string(&mut input);
-    let out = relay(p, e, &input, crate::config::load_readonly().as_ref());
+    let out = relay(p, e, &input, crate::config::load_readonly().as_ref(), gate.as_deref());
     let mut so = std::io::stdout().lock();
     let _ = so.write_all(out.as_bytes());
     let _ = so.flush();
@@ -102,11 +105,22 @@ fn endpoint(p: Provider, c: &Config) -> Option<(u16, &str)> {
 ///
 /// # 참조
 /// `endpoint`, `post`, `provider_hook::fail_open` 호출. `run` 이 호출.
-pub fn relay(p: Provider, e: Event, input: &str, cfg: Option<&Config>) -> String {
+/// `gate` 는 앱이 띄운 agy 턴의 토큰(환경변수 `AGY_CHAT_ENV`). 있으면 IDE 연동 이벤트는 관여하지 않고(빈 출력 — 채팅 문지기 항목이 결정),
+/// 채팅 이벤트는 연동 설정과 무관하게 앱 토큰만 있으면 보낸다(실패하면 `fail_open` 이 결재를 막는다).
+pub fn relay(p: Provider, e: Event, input: &str, cfg: Option<&Config>, gate: Option<&str>) -> String {
     let neutral = || fail_open(p, e).to_string();
-    let Some((port, token)) = cfg.and_then(|c| endpoint(p, c)) else { return neutral() };
-    let read = if e == Event::Stop { QUICK_READ } else { PERMIT_READ };
-    match post(port, token, &format!("/muneo-provider/{}/{}", p.arg(), e.arg()), input.as_bytes(), read) {
+    if p == Provider::Agy && e.is_chat() != gate.is_some() {
+        return String::new(); // 채팅 턴의 IDE 훅, 또는 채팅 훅이 채팅 턴 밖에서 불림
+    }
+    let ep = if e.is_chat() { cfg.filter(|c| !c.hook_token.is_empty()).map(|c| (c.hook_port, c.hook_token.as_str())) } else { cfg.and_then(|c| endpoint(p, c)) };
+    let Some((port, token)) = ep else { return neutral() };
+    let read = match e {
+        Event::Stop | Event::ChatPing => QUICK_READ,
+        Event::ChatPreTool => CHAT_READ,
+        _ => PERMIT_READ,
+    };
+    let extra = gate.map(|g| format!("x-meow-gate: {g}\r\n")).unwrap_or_default();
+    match post(port, token, &format!("/muneo-provider/{}/{}", p.arg(), e.arg()), &extra, input.as_bytes(), read) {
         Some(body) if !body.trim().is_empty() => body,
         _ => neutral(),
     }
@@ -129,13 +143,13 @@ pub fn relay(p: Provider, e: Event, input: &str, cfg: Option<&Config>) -> String
 ///
 /// # 참조
 /// `relay` 가 호출.
-fn post(port: u16, token: &str, path: &str, body: &[u8], read_timeout: Duration) -> Option<String> {
+fn post(port: u16, token: &str, path: &str, extra: &str, body: &[u8], read_timeout: Duration) -> Option<String> {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let mut s = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT).ok()?;
     s.set_read_timeout(Some(read_timeout)).ok()?;
     s.set_write_timeout(Some(Duration::from_secs(5))).ok()?;
     let head = format!(
-        "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nx-muneo-token: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nx-muneo-token: {token}\r\n{extra}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     );
     s.write_all(head.as_bytes()).ok()?;
@@ -168,11 +182,11 @@ mod tests {
     fn fail_open_when_app_off_or_disabled_or_no_config() {
         let t = Instant::now();
         let c = cfg(dead_port(), true);
-        assert_eq!(relay(Provider::Codex, Event::Permission, "{}", Some(&c)), "");
-        assert_eq!(relay(Provider::Agy, Event::PreTool, "{}", Some(&c)), r#"{"decision":"ask"}"#);
-        assert_eq!(relay(Provider::Agy, Event::Stop, "{}", Some(&c)), "{}");
-        assert_eq!(relay(Provider::Agy, Event::PreTool, "{}", Some(&cfg(dead_port(), false))), r#"{"decision":"ask"}"#);
-        assert_eq!(relay(Provider::Agy, Event::PreTool, "{}", None), r#"{"decision":"ask"}"#);
+        assert_eq!(relay(Provider::Codex, Event::Permission, "{}", Some(&c), None), "");
+        assert_eq!(relay(Provider::Agy, Event::PreTool, "{}", Some(&c), None), r#"{"decision":"ask"}"#);
+        assert_eq!(relay(Provider::Agy, Event::Stop, "{}", Some(&c), None), "{}");
+        assert_eq!(relay(Provider::Agy, Event::PreTool, "{}", Some(&cfg(dead_port(), false)), None), r#"{"decision":"ask"}"#);
+        assert_eq!(relay(Provider::Agy, Event::PreTool, "{}", None, None), r#"{"decision":"ask"}"#);
         // 거부된 연결 한 번이 Windows 에선 연결 제한(400ms)까지 걸릴 수 있음: 최대 4번 + 여유
         assert!(t.elapsed() < Duration::from_secs(5), "실패 시 열림이 느림: {:?}", t.elapsed());
     }
@@ -189,7 +203,7 @@ mod tests {
                 let _ = s.read(&mut b);
                 s.write_all(reply.as_bytes()).unwrap();
             });
-            assert_eq!(relay(Provider::Agy, Event::PreTool, "{}", Some(&cfg(port, true))), r#"{"decision":"ask"}"#, "{status}");
+            assert_eq!(relay(Provider::Agy, Event::PreTool, "{}", Some(&cfg(port, true)), None), r#"{"decision":"ask"}"#, "{status}");
             h.join().unwrap();
         }
     }
@@ -220,11 +234,44 @@ mod tests {
             write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
             req
         });
-        let out = relay(Provider::Codex, Event::Permission, r#"{"tool_name":"Bash"}"#, Some(&cfg(port, true)));
+        let out = relay(Provider::Codex, Event::Permission, r#"{"tool_name":"Bash"}"#, Some(&cfg(port, true)), None);
         let req = h.join().unwrap();
         assert!(req.starts_with("POST /muneo-provider/codex/permission HTTP/1.1"), "{req}");
         assert!(req.to_lowercase().contains("x-muneo-token: tok"));
         assert!(req.ends_with(r#"{"tool_name":"Bash"}"#));
         assert!(out.contains(r#""behavior":"allow""#), "{out}");
+    }
+
+    /// 채팅 턴(토큰 있음): IDE 훅은 관여하지 않고, 채팅 결재는 앱에 못 닿으면 막고(연동이 꺼져 있어도 보냄), 채팅 턴 밖의 채팅 훅은 관여하지 않는다.
+    #[test]
+    fn chat_gate_routing() {
+        let off = cfg(dead_port(), false);
+        assert_eq!(relay(Provider::Agy, Event::PreTool, "{}", Some(&off), Some("g")), "");
+        assert_eq!(relay(Provider::Agy, Event::Stop, "{}", Some(&off), Some("g")), "");
+        assert!(relay(Provider::Agy, Event::ChatPreTool, "{}", Some(&off), Some("g")).contains(r#""decision":"deny""#));
+        assert!(relay(Provider::Agy, Event::ChatPreTool, "{}", None, Some("g")).contains(r#""decision":"deny""#));
+        assert_eq!(relay(Provider::Agy, Event::ChatPing, "{}", Some(&off), Some("g")), "");
+        assert_eq!(relay(Provider::Agy, Event::ChatPreTool, "{}", Some(&off), None), "");
+        // 앱이 받으면 토큰·문지기 머리글을 붙여 보낸다
+        let l = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = l.local_addr().unwrap().port();
+        let h = std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            let (mut raw, mut b) = (Vec::new(), [0u8; 4096]);
+            while !raw.ends_with(b"\r\n\r\n{}") {
+                let n = s.read(&mut b).unwrap();
+                if n == 0 {
+                    break;
+                }
+                raw.extend_from_slice(&b[..n]); // 본문까지 다 읽고 답한다(덜 읽고 닫으면 보낸 쪽이 끊김을 받음)
+            }
+            let body = r#"{"decision":"allow"}"#;
+            write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            String::from_utf8_lossy(&raw).to_string()
+        });
+        let out = relay(Provider::Agy, Event::ChatPreTool, "{}", Some(&cfg(port, false)), Some("gate1"));
+        let req = h.join().unwrap();
+        assert!(req.starts_with("POST /muneo-provider/agy/chat-pretool HTTP/1.1") && req.contains("x-meow-gate: gate1"), "{req}");
+        assert_eq!(out, r#"{"decision":"allow"}"#);
     }
 }
