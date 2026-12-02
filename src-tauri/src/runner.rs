@@ -463,7 +463,7 @@ pub fn path_under(child: &str, base: &Path, cwd: &Path) -> bool {
             c => out.push(c),
         }
     }
-    is_under(&norm(&real_path(&out)), &norm_canon(base))
+    is_under(&norm(&real_path(&out)), &norm(&real_path(base)))
 }
 
 /// 존재하는 가장 긴 조상을 실제 경로(바로가기 해석)로 바꾸고 아직 없는 나머지를 붙인다. 아무 조상도 못 풀면 그대로.
