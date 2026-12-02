@@ -444,10 +444,14 @@ fn handle_chat<H: Host>(stream: &mut TcpStream, host: &H, input: &Value) -> std:
 }
 
 /// Antigravity 의 읽기 전용 도구(결재 없이 통과). 이름은 agy 1.5 의 훅·스트림에 실제로 나오는 것 기준.
-const AGY_READ_TOOLS: &[&str] = &[
+pub(crate) const AGY_READ_TOOLS: &[&str] = &[
     "view_file", "read_file", "list_dir", "find_by_name", "grep_search", "codebase_search", "view_code_item", "view_file_outline",
     "command_status", "read_resource", "list_resources", "list_permissions", "wait", "wait_5_seconds", "finish",
 ];
+/// Antigravity 의 파일 쓰기 도구("파일 수정은 자동"이 통과시키는 것). 모르는 도구는 여기에 없으면 카드.
+const AGY_WRITE_TOOLS: &[&str] = &["write_file", "write_to_file", "replace_file_content", "multi_replace_file_content", "sed_file", "notebook_edit"];
+/// 내용을 검사하지 않는 실행 도구 — 자동 수락이어도 늘 카드.
+const AGY_NO_AUTO: &[&str] = &["send_command_input", "notebook_execution", "execute_browser_javascript", "run_workflow"];
 /// Antigravity 도구 인자 중 파일·폴더 경로가 들어 있는 키.
 const AGY_PATH_KEYS: &[&str] = &["Path", "TargetFile", "AbsolutePath", "DirectoryPath", "File", "FilePath", "SearchPath", "Cwd"];
 
@@ -464,8 +468,9 @@ pub enum AgyVerdict {
 
 /// 오피스 채팅 agy 턴의 도구 하나를 판정한다(순수 함수).
 ///
-/// 읽기 도구는 통과. 그 밖(쓰기·명령·모르는 도구)은: 지킬 폴더(`guard`)를 건드리면 거부, 읽기 전용 모드면 카드,
-/// 작업 폴더 밖 경로가 있으면 자동 수락이어도 카드, 자동 수락(`auto`)이면 통과, 파일 수정 자동(AcceptEdits)이면 폴더 안 파일 쓰기만 통과, 나머지는 카드.
+/// 읽기 도구는 통과. 그 밖(쓰기·명령·모르는 도구)은: 경로 인자가 지킬 폴더(`guard`) 안이면 거부, 읽기 전용 모드면 카드,
+/// 작업 폴더 밖 경로가 있거나 명령 글자에 지킬 폴더·hooks.json 이 보이거나 내용을 보지 않는 실행 도구면 자동 수락이어도 카드,
+/// 자동 수락(`auto`)이면 통과, 파일 수정 자동(AcceptEdits)이면 폴더 안 파일 쓰기 도구(`AGY_WRITE_TOOLS`)만 통과, 나머지는 카드.
 ///
 /// # 인자
 /// - `tool`·`args`: 훅 입력의 `toolCall.name`·`toolCall.args`
@@ -477,16 +482,16 @@ pub fn agy_verdict(tool: &str, args: &Value, cwd: &Path, mode: Mode, auto: bool,
         return AgyVerdict::Allow;
     }
     let paths: Vec<&str> = AGY_PATH_KEYS.iter().filter_map(|k| args.get(*k).and_then(Value::as_str)).filter(|p| !p.trim().is_empty()).collect();
-    let cmd = args.get("CommandLine").and_then(Value::as_str).unwrap_or("").to_lowercase();
-    // shortcut: 명령은 글자로만 본다(hooks.json·지킬 폴더 이름이 들어 있으면 막음) — 셸 변수·우회 표기는 못 잡는다. 자동 수락을 끄면 사용자가 카드에서 본다.
-    let cmd_hits = !cmd.is_empty() && (cmd.contains("hooks.json") || guard.iter().any(|g| cmd.contains(&g.to_string_lossy().to_lowercase())));
-    if cmd_hits || paths.iter().any(|p| guard.iter().any(|g| path_under(p, g, cwd))) {
+    if paths.iter().any(|p| guard.iter().any(|g| path_under(p, g, cwd))) {
         return AgyVerdict::Deny;
     }
-    if mode == Mode::ReadOnly || paths.iter().any(|p| !path_under(p, cwd, cwd)) {
+    let cmd = args.get("CommandLine").and_then(Value::as_str).unwrap_or("").to_lowercase();
+    // shortcut: 명령은 글자로만 본다(셸 변수·우회 표기는 못 잡음) — 그래서 거부 근거가 아니라 자동 수락만 막는 근거. 사용자가 카드에서 본다.
+    let cmd_hits = cmd.contains("hooks.json") || guard.iter().any(|g| cmd.contains(&g.to_string_lossy().to_lowercase()));
+    if mode == Mode::ReadOnly || cmd_hits || AGY_NO_AUTO.contains(&tool) || paths.iter().any(|p| !path_under(p, cwd, cwd)) {
         return AgyVerdict::Card;
     }
-    if auto || (mode == Mode::AcceptEdits && !paths.is_empty() && cmd.is_empty()) {
+    if auto || (mode == Mode::AcceptEdits && AGY_WRITE_TOOLS.contains(&tool) && !paths.is_empty()) {
         AgyVerdict::Allow
     } else {
         AgyVerdict::Card
@@ -900,7 +905,13 @@ mod tests {
         assert_eq!(v("write_file", &w("sub/rel.txt"), Mode::AcceptEdits, false), AgyVerdict::Allow); // 상대 경로는 작업 폴더 기준
         // 지킬 폴더·hooks.json 은 어떤 승인으로도 거부
         assert_eq!(v("write_file", &w(&in_guard), Mode::Ask, true), AgyVerdict::Deny);
-        assert_eq!(v("run_command", &json!({ "CommandLine": "notepad ~/.gemini/config/hooks.json" }), Mode::Ask, true), AgyVerdict::Deny);
+        // 명령 글자 검사는 우회할 수 있어 거부하지 않고 자동 수락만 막는다(카드), 내용을 보지 않는 실행 도구도 카드
+        assert_eq!(v("run_command", &json!({ "CommandLine": "git add .claude/hooks.json" }), Mode::Ask, true), AgyVerdict::Card);
+        assert_eq!(v("run_command", &json!({ "CommandLine": format!("del {}", in_guard) }), Mode::Ask, true), AgyVerdict::Card);
+        assert_eq!(v("send_command_input", &json!({ "Input": "y" }), Mode::Ask, true), AgyVerdict::Card);
+        // 파일 자동은 알려진 쓰기 도구만: 경로 키(Cwd)만 있는 모르는 도구는 카드
+        assert_eq!(v("mystery_tool", &json!({ "Cwd": cwd.to_string_lossy() }), Mode::AcceptEdits, false), AgyVerdict::Card);
+        assert_eq!(v("replace_file_content", &json!({ "TargetFile": &inside }), Mode::AcceptEdits, false), AgyVerdict::Allow);
         // 명령·모르는 도구: 카드, 자동 수락이면 통과(파일 자동은 명령에 적용 안 됨), 읽기 전용이면 늘 카드
         assert_eq!(v("run_command", &json!({ "CommandLine": "echo hi" }), Mode::AcceptEdits, false), AgyVerdict::Card);
         assert_eq!(v("run_command", &json!({ "CommandLine": "echo hi" }), Mode::Ask, true), AgyVerdict::Allow);

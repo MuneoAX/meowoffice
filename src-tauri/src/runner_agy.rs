@@ -92,18 +92,29 @@ pub struct LineParser {
     tools: HashSet<String>,
     /// init 에서 읽은 대화 id(실행기가 꺼내 `mark_started` 에 씀)
     pub init_session: Option<String>,
+    /// 방금 줄이 모델이 움직인 줄인지(user_input 이 아닌 단계, 성공한 결과) — 문지기 핑은 모델 호출 전에 오므로 이때는 이미 닿아 있어야 한다
+    pub acting: bool,
+    /// 방금 줄에서 시작한 도구 이름
+    pub tool: Option<String>,
 }
 
 impl LineParser {
     /// 해석기. `turn` 은 `TurnStart`/`TurnEnd` 에 넣을 턴 id.
     pub fn new(turn: &str) -> LineParser {
-        LineParser { turn: turn.to_string(), last_text: None, tools: HashSet::new(), init_session: None }
+        LineParser { turn: turn.to_string(), last_text: None, tools: HashSet::new(), init_session: None, acting: false, tool: None }
     }
 
     /// 한 줄을 공통 이벤트들로 바꾼다. 깨진 JSON·모르는 줄은 빈 목록.
     pub fn feed(&mut self, line: &str) -> Vec<AgentEvent> {
+        (self.acting, self.tool) = (false, None);
         let Ok(v) = serde_json::from_str::<Value>(line.trim()) else { return vec![] };
-        match v.get("event").and_then(Value::as_str).unwrap_or("") {
+        let ev = v.get("event").and_then(Value::as_str).unwrap_or("");
+        self.acting = match ev {
+            "step_update" => v.pointer("/step_update/step_type").and_then(Value::as_str) != Some("user_input"),
+            "result" => v.pointer("/result/status").and_then(Value::as_str) == Some("SUCCESS"),
+            _ => false,
+        };
+        match ev {
             "init" => {
                 self.init_session = v.get("conversation_id").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
                 vec![AgentEvent::TurnStart { turn: self.turn.clone() }]
@@ -135,6 +146,7 @@ impl LineParser {
                     return vec![];
                 }
                 let name = s.get("tool_name").and_then(Value::as_str).unwrap_or("");
+                self.tool = Some(name.to_string());
                 let (kind, title, detail) = tool_summary(name, s.pointer("/tool_info/parameters").unwrap_or(&Value::Null));
                 vec![AgentEvent::ToolStart { item, kind, title, detail }]
             }
@@ -173,31 +185,42 @@ impl LineParser {
     }
 }
 
-/// 첫 도구 이벤트에서 문지기를 확인한다. 훅이 한 번도 닿지 않았으면(no_gate) 또는 결재 거절 뒤 또 도구를 쓰려 하면
-/// 그 도구 이벤트부터 버리고 턴 끝 이벤트로 바꾼 뒤 프로세스를 끝낸다.
+/// 줄마다 문지기를 확인한다(방금 `p.feed` 한 줄 기준).
+/// - 모델이 움직였는데(`p.acting`) 훅이 한 번도 앱에 닿지 않았으면 훅이 안 걸린 턴 — 이 줄을 버리고 no_gate 로 끝낸다.
+///   실측(agy 1.5.21): PreInvocation 은 user_input 다음·모델 호출 전에 불리고 끝날 때까지 기다리므로 첫 도구보다 먼저 걸린다.
+/// - 결재를 거절한 뒤 읽기 도구가 아닌 도구를 또 시작하면 그 도구 이벤트부터 버리고 중단으로 끝낸다(읽기로 대안을 찾는 건 둔다).
 ///
 /// # 반환
 /// 턴을 끝냈으면 true(이후 줄은 버림).
-fn guard(ctl: &TurnCtl, turn: &str, ev: &mut Vec<AgentEvent>) -> bool {
-    let Some(i) = ev.iter().position(|e| matches!(e, AgentEvent::ToolStart { .. })) else { return false };
-    let hit = ctl.hit.load(Ordering::SeqCst);
-    let denied = ctl.denied.load(Ordering::SeqCst);
-    log::debug!("agy 도구 시작 문지기: 훅 닿음={hit}, 거절 뒤={denied}");
-    let end = if !hit {
+fn guard(ctl: &TurnCtl, turn: &str, p: &LineParser, ev: &mut Vec<AgentEvent>) -> bool {
+    if p.acting && !ctl.hit.load(Ordering::SeqCst) {
         log::warn!("agy 채팅 턴에 문지기 훅이 걸리지 않음 — 턴 중단");
-        AgentEvent::TurnEnd { turn: turn.to_string(), outcome: Outcome::Failed, error: Some(ErrCode::NoGate) }
-    } else if denied {
-        AgentEvent::TurnEnd { turn: turn.to_string(), outcome: Outcome::Interrupted, error: None }
-    } else {
-        return false;
-    };
-    ev.truncate(i);
-    if hit {
-        ev.push(AgentEvent::Notice { code: "denied_stop".into() });
+        ev.clear();
+        ev.push(AgentEvent::TurnEnd { turn: turn.to_string(), outcome: Outcome::Failed, error: Some(ErrCode::NoGate) });
+        ctl.kill();
+        return true;
     }
-    ev.push(end);
+    let Some(name) = p.tool.as_deref() else { return false };
+    let denied = ctl.denied.load(Ordering::SeqCst);
+    log::debug!("agy 도구 시작 문지기: 거절 뒤={denied}");
+    if !denied || crate::permit::AGY_READ_TOOLS.contains(&name) {
+        return false;
+    }
+    if let Some(i) = ev.iter().position(|e| matches!(e, AgentEvent::ToolStart { .. })) {
+        ev.truncate(i);
+    }
+    ev.push(AgentEvent::Notice { code: "denied_stop".into() });
+    ev.push(AgentEvent::TurnEnd { turn: turn.to_string(), outcome: Outcome::Interrupted, error: None });
     ctl.kill();
     true
+}
+
+/// 이 대화가 agy 에 남아 있는지(`conversations/<id>.db`) — 없으면 `--conversation` 으로 이어가지 않고 새로 시작한다.
+pub fn has_conversation(id: &str) -> bool {
+    !id.is_empty()
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        && directories::BaseDirs::new()
+            .is_some_and(|b| b.home_dir().join(".gemini").join("antigravity-cli").join("conversations").join(format!("{id}.db")).is_file())
 }
 
 /// 턴 하나를 실행한다(별도 스레드). 문지기 훅을 등록(없거나 경로가 바뀌었으면)하지 못하면 시작하지 않는다.
@@ -213,7 +236,7 @@ pub fn run_turn(rt: Arc<Runner>, p: Plan) {
         _ => false,
     };
     if !hooked || runner_claude::ensure_token().is_empty() {
-        rt.fail_start(&p.key, ErrCode::Spawn);
+        rt.fail_start(&p.key, ErrCode::NoGate); // 문지기를 걸 수 없음(hooks.json 깨짐·같은 이름 남의 항목·exe 경로 등)
         return;
     }
     let mut cmd = Command::new(&exe);
@@ -227,7 +250,7 @@ pub fn run_turn(rt: Arc<Runner>, p: Plan) {
             return (vec![], None);
         }
         let mut ev = parser.feed(line);
-        halted = guard(&ctl, &p.turn, &mut ev);
+        halted = guard(&ctl, &p.turn, &parser, &mut ev);
         (ev, parser.init_session.take())
     });
 }
@@ -375,34 +398,49 @@ mod tests {
 
     #[test]
     fn guard_stops_ungated_or_denied_turns() {
-        let tool = || {
-            vec![
-                AgentEvent::Delta { item: "s1".into(), text: "x".into() },
-                AgentEvent::ToolStart { item: "s2".into(), kind: ToolKind::File, title: String::new(), detail: String::new() },
-            ]
+        const USER: &str = r#"{"event":"step_update","step_update":{"step_index":0,"state":"DONE","step_type":"user_input"}}"#;
+        const TEXT: &str =
+            r#"{"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE","step_type":"agent_response","text_delta":"x"}}"#;
+        const OTHER: &str = r#"{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"error_message"}}"#;
+        let tool = |n: u32, name: &str| {
+            format!(
+                r#"{{"event":"step_update","step_update":{{"step_index":{n},"state":"ACTIVE","step_type":"tool","tool_name":"{name}","tool_info":{{"parameters":{{}}}}}}}}"#
+            )
         };
-        // 훅이 한 번도 닿지 않음 → 도구 이벤트를 버리고 no_gate 로 끝
-        let ctl = TurnCtl::with_gate("g".into());
-        let mut ev = tool();
-        assert!(guard(&ctl, "t1", &mut ev));
-        assert_eq!(ev.last().unwrap(), &AgentEvent::TurnEnd { turn: "t1".into(), outcome: Outcome::Failed, error: Some(ErrCode::NoGate) });
-        assert_eq!(ev.len(), 2);
-        assert!(ctl.killed.load(Ordering::SeqCst));
+        let run = |ctl: &TurnCtl, p: &mut LineParser, line: &str| {
+            let mut ev = p.feed(line);
+            (guard(ctl, "t1", p, &mut ev), ev)
+        };
+        let nogate = AgentEvent::TurnEnd { turn: "t1".into(), outcome: Outcome::Failed, error: Some(ErrCode::NoGate) };
+        // 훅이 한 번도 닿지 않음: user_input 은 통과, 모델의 첫 줄(답 조각·모르는 단계·도구 모양 무관)에서 no_gate 로 끝
+        for first in [TEXT.to_string(), OTHER.to_string(), tool(2, "write_file")] {
+            let (ctl, mut p) = (TurnCtl::with_gate("g".into()), LineParser::new("t1"));
+            assert!(!run(&ctl, &mut p, USER).0);
+            let (stop, ev) = run(&ctl, &mut p, &first);
+            assert!(stop && ev == vec![nogate.clone()] && ctl.killed.load(Ordering::SeqCst), "{first}");
+        }
+        // 훅 없이 성공한 결과도(단계 없이 끝난 턴)
+        let (ctl, mut p) = (TurnCtl::with_gate("g".into()), LineParser::new("t1"));
+        assert!(run(&ctl, &mut p, r#"{"event":"result","result":{"status":"SUCCESS","response":"hi"}}"#).0);
+        // 실패한 결과(로그아웃 등)는 그 오류 그대로
+        let (ctl, mut p) = (TurnCtl::with_gate("g".into()), LineParser::new("t1"));
+        assert!(!run(&ctl, &mut p, r#"{"event":"result","result":{"status":"ERROR","error":"authentication failed"}}"#).0);
         // 훅이 닿았으면 그대로
-        let ctl = TurnCtl::with_gate("g".into());
+        let (ctl, mut p) = (TurnCtl::with_gate("g".into()), LineParser::new("t1"));
         ctl.hit.store(true, Ordering::SeqCst);
-        let mut ev = tool();
-        assert!(!guard(&ctl, "t1", &mut ev) && ev.len() == 2);
-        // 거절 뒤 또 도구 → 중단
+        assert!(!run(&ctl, &mut p, &tool(2, "write_file")).0);
+        // 거절 뒤: 읽기 도구는 계속, 쓰기·명령은 중단
         ctl.denied.store(true, Ordering::SeqCst);
-        let mut ev = tool();
-        assert!(guard(&ctl, "t1", &mut ev));
-        assert_eq!(ev[1], AgentEvent::Notice { code: "denied_stop".into() });
-        assert_eq!(ev[2], AgentEvent::TurnEnd { turn: "t1".into(), outcome: Outcome::Interrupted, error: None });
-        // 도구 이벤트가 없는 줄은 건드리지 않음
-        let ctl = TurnCtl::with_gate("g".into());
-        let mut ev = vec![AgentEvent::Delta { item: "s1".into(), text: "x".into() }];
-        assert!(!guard(&ctl, "t1", &mut ev));
+        assert!(!run(&ctl, &mut p, &tool(3, "view_file")).0);
+        let (stop, ev) = run(&ctl, &mut p, &tool(4, "run_command"));
+        assert!(stop && ctl.killed.load(Ordering::SeqCst));
+        assert_eq!(
+            ev,
+            vec![
+                AgentEvent::Notice { code: "denied_stop".into() },
+                AgentEvent::TurnEnd { turn: "t1".into(), outcome: Outcome::Interrupted, error: None }
+            ]
+        );
     }
 
     #[test]
@@ -555,7 +593,7 @@ mod tests {
             }
             let mut ev = parser.feed(&line);
             if env {
-                halted = guard(&ctl, "t", &mut ev);
+                halted = guard(&ctl, "t", &parser, &mut ev);
             }
             if kill_on_tool && ev.iter().any(|e| matches!(e, AgentEvent::ToolStart { .. })) {
                 ctl.kill();
@@ -683,6 +721,8 @@ mod tests {
         let (ev, c6) = live_turn(&h, &cwd, "Create d.txt in the current folder containing hi. Do nothing else.", None, true, false);
         println!("6 끝={:?} d.txt={}", end_of(&ev), cwd.join("d.txt").exists());
         assert_eq!(end_of(&ev), Some((Outcome::Failed, Some(ErrCode::NoGate))));
+        assert!(!cwd.join("d.txt").exists(), "첫 도구 전에 끊어야 함");
+        assert!(!ev.iter().any(|e| matches!(e, AgentEvent::ToolStart { .. })));
         convs.extend(c6);
 
         // 시험 대화 지우기

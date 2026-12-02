@@ -539,6 +539,9 @@ fn agy_chat_command(exe: &str, event: &str) -> String {
     }
 }
 
+/// hooks.json 읽고-고쳐-쓰기를 한 줄로 세운다(IDE 연동 `apply` 와 채팅 `apply_agy_chat` 이 같은 파일을 동시에 고치면 한쪽이 사라짐).
+static FILE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// 오피스 채팅 문지기 항목(`AGY_CHAT_NAME` 키의 값): PreInvocation 핑 + 모든 도구의 PreToolUse 결재.
 fn agy_chat_entry(exe: &str) -> Value {
     json!({
@@ -554,6 +557,7 @@ fn agy_chat_entry(exe: &str) -> Value {
 /// - `dir`: Antigravity 훅 파일 디렉터리(`Provider::Agy.dir()`)
 /// - `exe`: 훅에 쓸 이 앱 exe 경로(`hook_exe` 결과)
 pub fn apply_agy_chat(dir: &Path, exe: &str) -> Result<(), String> {
+    let _one = FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let path = file_of(dir);
     let mut root = load(&path)?;
     let Some(obj) = root.as_object_mut() else { return Err(i18n::tf("hookfile.not_object", &[("file", "hooks.json")])) };
@@ -616,6 +620,7 @@ fn codex_ours_count(root: &Value, want: &str) -> (usize, usize) {
 /// # 참조
 /// `load`, `strip_codex`, `strip_agy`, `codex_ours_count`, `codex_entry`, `agy_entry`, `save` 호출. 파일: `hooks.json`.
 pub fn apply(dir: &Path, p: Provider, enabled: bool, exe: &str, agy_card: bool) -> Result<(), String> {
+    let _one = FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let path = file_of(dir);
     let mut root = load(&path)?;
     if !root.is_object() {

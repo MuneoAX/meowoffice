@@ -838,6 +838,9 @@ pub struct Runner {
     flushing: Mutex<()>,
     app: OnceLock<AppHandle>,
     stopping: AtomicBool,
+    /// 시험: 오피스 창으로 보냈을 이벤트(앱 핸들 없이 확인)
+    #[cfg(test)]
+    sent: Mutex<Vec<Value>>,
 }
 
 /// 보관함 정보로 세션을 되살린다(대기 상태). 마지막 활동 시각은 저장된 값을 이어 쓴다.
@@ -896,6 +899,8 @@ impl Runner {
             flushing: Mutex::new(()),
             app: OnceLock::new(),
             stopping: AtomicBool::new(false),
+            #[cfg(test)]
+            sent: Mutex::new(Vec::new()),
         })
     }
 
@@ -936,6 +941,9 @@ impl Runner {
 
     /// 보관함을 파일에 쓴다(`sessions`·`saved` 잠금 밖에서 호출). 사본 뜨기부터 쓰기까지 `flushing` 을 쥔다.
     fn flush(&self) {
+        if cfg!(test) {
+            return; // 시험이 사용자 보관함 파일을 덮지 않게
+        }
         let _one = self.flushing.lock().unwrap_or_else(|e| e.into_inner());
         let v: Vec<SavedChat> = self.saved.lock().unwrap().values().cloned().collect();
         chatstore::save_chats(v);
@@ -1045,6 +1053,8 @@ impl Runner {
         }
         let payload = json!({ "key": s.key, "ev": ev });
         let seq = s.push(ev);
+        #[cfg(test)]
+        self.sent.lock().unwrap().push(payload.clone());
         if let Some(app) = self.app.get() {
             let mut p = payload;
             p["seq"] = json!(seq);
@@ -1195,10 +1205,11 @@ impl Runner {
             s.fork_src = None;
             let to = if !session_id.is_empty() && s.id != session_id {
                 self.owned.lock().unwrap().insert(session_id.to_string(), None);
-                s.id = session_id.to_string();
-                s.key = s.service.key(session_id);
-                let to = s.key.clone();
+                let to = s.service.key(session_id);
+                // 화면은 옛 열쇠로만 이 세션을 안다 — 열쇠를 바꾸기 전에 옛 열쇠로 알린다
                 self.emit_in(&mut s, AgentEvent::Rekey { to: to.clone() });
+                s.id = session_id.to_string();
+                s.key = to.clone();
                 self.saved.lock().unwrap().remove(key);
                 to
             } else {
@@ -1597,7 +1608,11 @@ impl Runner {
         let sn = self.snap(key).ok_or("not_found")?;
         let conflict = if sn.turn_active { None } else { self.judge(&sn) };
         // init 만 보고 started 가 켜져도 첫 메시지 기록 전에 끊기면 기록 파일이 없다 — 파일이 있을 때만 `--resume`.
-        let has_transcript = sn.service == Service::Claude && local::find_transcript(&config::claude_dir(&config::load().config), &sn.id).is_some();
+        let has_transcript = match sn.service {
+            Service::Claude => local::find_transcript(&config::claude_dir(&config::load().config), &sn.id).is_some(),
+            Service::Antigravity => runner_agy::has_conversation(&sn.id),
+            Service::Codex => false,
+        };
         enum Start {
             Claude(runner_claude::Plan),
             Agy(runner_agy::Plan),
@@ -1640,7 +1655,7 @@ impl Runner {
                         key: s.key.clone(),
                         cwd: s.cwd.clone(),
                         mode: s.mode,
-                        resume: s.started.then(|| s.id.clone()),
+                        resume: (s.started && has_transcript).then(|| s.id.clone()), // 대화가 남지 않았으면 새로 시작(init 이 새 id 로 열쇠를 바꿈)
                         turn: s.turn.clone(),
                         text: text.clone(),
                         ctl,
@@ -2291,6 +2306,21 @@ mod tests {
         assert!(parts[2].starts_with('4'));
         assert!(matches!(parts[3].chars().next(), Some('8' | '9' | 'a' | 'b')));
         assert_ne!(u, new_uuid());
+    }
+
+    #[test]
+    fn rekey_is_sent_under_old_key() {
+        let rt = Runner::new();
+        let s = Session::new(Service::Antigravity, "tmp-1", PathBuf::from("."), true, Mode::Ask, String::new(), true);
+        rt.sessions.lock().unwrap().insert(s.key.clone(), s);
+        let to = rt.mark_started("P:antigravity:tmp-1", "conv-9");
+        assert_eq!(to, "P:antigravity:conv-9");
+        rt.emit(&to, AgentEvent::Delta { item: "s1".into(), text: "x".into() });
+        let sent = rt.sent.lock().unwrap().clone();
+        // 화면은 옛 열쇠로 rekey 를 받아 모델을 옮기고, 그다음 이벤트는 새 열쇠로 온다
+        assert_eq!((sent[0]["key"].as_str(), sent[0]["ev"]["t"].as_str(), sent[0]["ev"]["to"].as_str()), (Some("P:antigravity:tmp-1"), Some("rekey"), Some("P:antigravity:conv-9")));
+        assert_eq!(sent[1]["key"], "P:antigravity:conv-9");
+        assert!(rt.is_owned("conv-9") && rt.sessions.lock().unwrap().get(&to).is_some_and(|s| s.id == "conv-9" && s.started));
     }
 
     #[test]
