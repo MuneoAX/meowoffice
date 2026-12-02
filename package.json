@@ -14,9 +14,9 @@
     "@gltf-transform/functions": "^4.5.1",
     "@tauri-apps/cli": "^2",
     "meshoptimizer": "^1.3.0",
-    "sharp": "0.34.5"
+    "sharp": "0.35.6"
   },
   "overrides": {
-    "sharp": "0.34.5"
+    "sharp": "0.35.6"
   }
 }
