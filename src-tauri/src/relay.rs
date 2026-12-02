@@ -11,13 +11,14 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
 
-/// 앱에 연결하는 한도(400ms).
+/// 앱에 연결하는 한도(50ms).
 ///
-/// 앱이 꺼져 있으면 즉시 거부되지만 방화벽 등으로 지연되는 경우도 짧게 끊는다.
+/// 루프백은 앱이 떠 있으면 커널이 바로 연결을 받아(앱이 바빠도) 1ms 안에 끝난다. Windows 는 닫힌 루프백 포트를 바로 거부하지 않고
+/// 한도까지 기다리므로, 앱이 꺼진 PC 에서 IDE 의 모든 도구 호출이 이만큼 늦어진다(400ms 일 때 실측 약 430ms) — 그래서 짧게 둔다.
 ///
 /// # 참조
 /// `post` 가 사용.
-const CONNECT_TIMEOUT: Duration = Duration::from_millis(400);
+const CONNECT_TIMEOUT: Duration = Duration::from_millis(50);
 /// 권한 카드 응답 대기 한도(116초).
 ///
 /// 서버 `permit::WAIT` 110초 + 여유이며 훅 timeout 120초 미만.
