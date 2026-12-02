@@ -22,7 +22,7 @@
  * @property {HTMLElement} widgets 만들기 창을 붙일 #widgets
  * @property {function(string, *=):Promise<*>} invoke Tauri invoke
  * @property {function(string):void} toast 토스트
- * @property {function():Array<{key:string, service:string, name:string, title:string, project:string}>} sessions 지금 사무실에 있는 고양이 중 대화할 수 있는 세션들 (service: "claude" | "codex")
+ * @property {function():Array<{key:string, service:string, name:string, title:string, project:string}>} sessions 지금 사무실에 있는 고양이 중 대화할 수 있는 세션들 (service: "claude" | "codex" | "antigravity")
  * @property {function(string):string} nameOf 세션 열쇠 → 고양이 이름(품종 이름)
  * @property {function():string[]} recentFolders 최근 작업 폴더들
  * @property {function(string[]):Promise<void>} onCreated 새 세션·사본이 만들어짐 (열쇠들) — 고양이를 출근시킨다
@@ -34,7 +34,7 @@
  *
  * @typedef {Object} TeamPart 참가자
  * @property {string} key 세션 열쇠
- * @property {string} service "claude" | "codex"
+ * @property {string} service "claude" | "codex" | "antigravity"
  * @property {string} name 방에서 쓰는 이름(고양이 이름, 겹치면 번호)
  * @property {number} seen 이 참가자에게 이미 전한 대화 기록 수(room.log 의 앞에서부터)
  * @property {boolean} waiting 지금 이 참가자의 답을 기다리는 중
@@ -61,7 +61,8 @@ const OfficeTeam = (() => {
   const MAX_CHARS = 300000; // 방당 기록 글자 수 상한
   const ENDED_KEEP_MS = 30 * 86400e3; // 끝난 방을 남겨 두는 기간
   const MAX_MIN = 10; // 방당 남겨 두는 회의록 수
-  const PROVIDER = { claude: 'claude', codex: 'chatgpt' };
+  const PROVIDER = { claude: 'claude', codex: 'chatgpt', antigravity: 'antigravity' };
+  const svcIn = (s) => (s === 'codex' || s === 'antigravity' ? s : 'claude'); // 저장본의 서비스 이름(모르는 값은 claude)
   /** @type {TeamOpts} */
   let o = null;
   let view, titleEl, tabChat, tabMin, emptyEl, partsEl, listEl, statusEl, formEl, ta, sendBtn, latestBtn, endBtn, minBtn;
@@ -170,10 +171,10 @@ const OfficeTeam = (() => {
     const data = !file ? mirror : !mirror ? file : (mirror.savedAt || 0) > (file.savedAt || 0) ? mirror : file;
     for (const x of (data && data.rooms) || []) {
       if (!x || typeof x.id !== 'string' || rooms.has(x.id) || !Array.isArray(x.parts) || x.parts.length < 2 || !Array.isArray(x.log)) continue;
-      const parts = x.parts.filter((p) => p && typeof p.key === 'string').map((p) => ({ key: p.key, service: p.service === 'codex' ? 'codex' : 'claude', name: String(p.name || ''), seen: Math.max(0, p.seen | 0), waiting: false, wait: null, turn: [], byId: new Map(), bad: false, needOpen: true }));
+      const parts = x.parts.filter((p) => p && typeof p.key === 'string').map((p) => ({ key: p.key, service: svcIn(p.service), name: String(p.name || ''), seen: Math.max(0, p.seen | 0), waiting: false, wait: null, turn: [], byId: new Map(), bad: false, needOpen: true }));
       const log = x.log.filter((m) => m && typeof m.text === 'string' && Number.isInteger(m.who) && m.who < parts.length).map((m) => ({ who: m.who, text: m.text, at: m.at || 0 }));
       const mins = (Array.isArray(x.minutes) ? x.minutes : []).filter((m) => m && typeof m.text === 'string')
-        .map((m) => ({ at: m.at || 0, by: String(m.by || ''), svc: m.svc === 'codex' ? 'codex' : 'claude', file: typeof m.file === 'string' ? m.file : '', text: m.text, pos: Math.min(Math.max(0, m.pos | 0), log.length) }))
+        .map((m) => ({ at: m.at || 0, by: String(m.by || ''), svc: svcIn(m.svc), file: typeof m.file === 'string' ? m.file : '', text: m.text, pos: Math.min(Math.max(0, m.pos | 0), log.length) }))
         .sort((a, b) => a.pos - b.pos || a.at - b.at).slice(-MAX_MIN);
       const r = { id: x.id, parts, log, items: [], running: false, cancel: false, stopping: false, cur: null, ended: !!x.ended, cut: !!x.cut && !x.ended, createdAt: x.createdAt || Date.now(), lastAt: x.lastAt || Date.now(), draft: '',
         minutes: mins, minutesAt: Math.min(Math.max(0, x.minutesAt | 0), log.length), minuting: false };
@@ -729,12 +730,13 @@ const OfficeTeam = (() => {
     let services = [];
     try { services = (await o.invoke('chat_services')) || []; } catch (e) { bad('services', e); } finally { opening = false; }
     const have = new Map(services.map((x) => [String(x.service).toLowerCase(), x]));
-    const svcs = ['claude', 'codex'].map((id) => ({ id, ...(have.get(id) || { installed: true, logged_in: true }) }));
+    const svcs = ['claude', 'codex', 'antigravity'].map((id) => ({ id, ...(have.get(id) || { installed: id !== 'antigravity', logged_in: true }) }));
     const usable = (s) => s.installed && s.logged_in !== false;
     const recent = (o.recentFolders() || []).slice(0, 8);
     const taken = new Set(keys());
     const cands = (o.sessions() || []).map((c) => ({ ...c, on: false, checking: false, state: '', why: '', canTake: false, how: 'direct', off: taken.has(c.key) ? 'team.new.inroom' : '', fixed: taken.has(c.key) }));
-    const st = { fresh: { claude: usable(svcs[0]), codex: usable(svcs[1]) }, cwd: recent[0] || '', mode: 'ask', busy: false, err: '' };
+    const st = { fresh: { claude: usable(svcs[0]), codex: usable(svcs[1]), antigravity: false }, cwd: recent[0] || '', mode: 'ask', busy: false, err: '' }; // Antigravity 새 고양이는 고를 때만
+    const anyFresh = () => Object.values(st.fresh).some(Boolean);
     const LOAD = typeof OfficeLoading !== 'undefined' ? OfficeLoading : null;
     modal = el('div', 'chat-modal');
     const mine = modal;
@@ -744,7 +746,7 @@ const OfficeTeam = (() => {
     const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); if (!st.busy) close(); } };
     document.addEventListener('keydown', onKey, true);
     modal.addEventListener('mousedown', (e) => { if (e.target === modal && !st.busy) close(); });
-    const count = () => (st.fresh.claude ? 1 : 0) + (st.fresh.codex ? 1 : 0) + cands.filter((c) => c.on).length;
+    const count = () => Object.values(st.fresh).filter(Boolean).length + cands.filter((c) => c.on).length;
     const tail = (p) => p.split(/[\\/]/).filter(Boolean).slice(-2).join('/') || p;
     /**
      * 고른 기존 세션의 상태를 확인한다 (chat_open): 답변 중이면 참가 불가, 보기만이면 사본·이어받기 중 고르게 한다.
@@ -812,7 +814,7 @@ const OfficeTeam = (() => {
         card.appendChild(ex);
       }
       // 새 고양이의 작업 폴더·승인 방식 (새 대화 창과 같은 방식)
-      if (st.fresh.claude || st.fresh.codex) {
+      if (anyFresh()) {
         card.appendChild(el('div', 'chat-lb', tr('team.new.folder')));
         const fl = el('div', 'chat-folders');
         const shown = st.cwd && !recent.includes(st.cwd) ? [st.cwd].concat(recent) : recent;
@@ -845,7 +847,7 @@ const OfficeTeam = (() => {
         const n = count();
         if (n < 2) { st.err = tr('team.new.need2'); paintM(); return; }
         if (n > MAX_PARTS) { st.err = tr('team.new.max', { n: MAX_PARTS }); paintM(); return; }
-        if ((st.fresh.claude || st.fresh.codex) && !st.cwd) { st.err = tr('chat.new.no_folder'); paintM(); return; }
+        if (anyFresh() && !st.cwd) { st.err = tr('chat.new.no_folder'); paintM(); return; }
         st.busy = true; st.err = ''; paintM();
         const making = make();
         (LOAD ? LOAD.wrap(making, card, tr('team.new.making'), { delay: 120 }) : making).then((made) => { close(); start(made); }, (e) => {

@@ -4,7 +4,7 @@
  * 대화 본문의 주인은 Rust(runner)다. 이 파일은 붙었다 떼는 뷰: chat_open(현재 턴 live) + chat_history(끝난 부분) 로 그리고,
  * "chat" 이벤트 {key, seq, ev} 로 이어 그린다. ev.t 는 snake_case 종류(state·rekey·user_message·turn_start·delta·message·tool_start·tool_end·approval·approval_done·usage·turn_end·notice).
  * 보안: 모델 출력은 전부 글자로만 그린다(md.js 는 innerHTML 을 쓰지 않음). 대화 본문을 log_ui·console 로 보내지 않는다(오류는 종류만).
- * Tauri 명령: chat_services · chat_sessions · chat_open · chat_history · chat_new · chat_send · chat_interrupt · chat_fork · chat_takeover · chat_close · pick_folder · answer_permit · get_permits · get_config · claude_login · provider_login · open_url.
+ * Tauri 명령: chat_services · chat_sessions · chat_open · chat_history · chat_new · chat_send · chat_interrupt · chat_fork · chat_takeover · chat_close · pick_folder · answer_permit · get_permits · get_config · claude_login · provider_login · agy_login · svc_install · open_url.
  * 공개 API: OfficeChat.{ init(stage, opts), show(key), hide(), isOpen(), setInfo(c, bodyHtml, extra), onEvent(payload), openNew(), kit, mountExtra(el, onHide), showExtra(), extraOpen() }.
  * 공통화(설계서 9장): 항목 그리기(말풍선·마크다운·도구·결재 줄)는 kit 로 내보내 팀 채팅방(team.js)이 같이 쓴다. 항목의 speaker{service, name, sub} 는 말한 이 —
  * 1:1 대화에서는 비워 두고(한 명), 방에서는 kind 'speaker' 항목이 말한 이 머리(서비스 로고 + 이름)를 그린다. 방 화면은 mountExtra 로 같은 도크 안에 얹는다.
@@ -32,7 +32,7 @@ const OfficeChat = (() => {
   const MIN_OLDER = 10; // '이전 대화 더 보기' 한 번에 최소로 붙일 항목 수(모자라면 다음 페이지까지 이어 읽음)
   const BUSY = new Set(['sending', 'streaming', 'awaiting_approval', 'interrupting']);
   const STATE_KEY = { view_only: 'view', idle: 'idle', sending: 'sending', streaming: 'streaming', awaiting_approval: 'approval', interrupting: 'stopping', error: 'error' };
-  const INSTALL_URL = { claude: 'https://docs.claude.com/en/docs/claude-code/setup', codex: 'https://github.com/openai/codex', gemini: 'https://github.com/google-gemini/gemini-cli' };
+  const INSTALL_URL = { claude: 'https://docs.claude.com/en/docs/claude-code/setup', codex: 'https://github.com/openai/codex', antigravity: 'https://antigravity.google/cli' };
   const TOOL_IC = { command: '>_', file: '✎', mcp: '⚙', web: '↗', other: '·' };
 
   /** @type {ChatOpts} */
@@ -66,7 +66,8 @@ const OfficeChat = (() => {
     if (key.startsWith('P:antigravity:')) return 'antigravity';
     return 'claude';
   }
-  const capable = (key) => svcOf(key) !== 'antigravity';
+  // Antigravity 는 이 앱이 만든 대화(실행기 목록·연 적 있는 세션)만 말을 걸 수 있다 — IDE 대화는 보기만
+  const capable = (key) => svcOf(key) !== 'antigravity' || !!(o && o.chatInfo && o.chatInfo(key)) || !!(S.get(key) && S.get(key).meta);
   const live = () => !!(o && o.invoke);
   /**
    * 오류 종류만 뽑기(본문 금지). 문자열이면 그대로, 객체면 첫 키. 소문자 snake_case 40자 이내가 아니면 'other'.
@@ -86,6 +87,7 @@ const OfficeChat = (() => {
    */
   function errText(kind) {
     if (kind.includes('busy_limit')) return tr('chat.err.busy_limit');
+    if (kind.includes('no_gate')) return tr('chat.err.no_gate');
     if (kind.includes('auth') || kind === 'unauthorized') return tr('chat.err.auth');
     if (kind.includes('limit')) return tr('chat.err.limit', { when: '' }).replace(/\s+이후/, '').replace(/\s*after\s*\./, '.');
     if (kind.includes('exit') || kind.includes('process') || kind.includes('timeout')) return tr('chat.err.exit');
@@ -741,6 +743,7 @@ const OfficeChat = (() => {
       let on = false;
       if (svc === 'claude') { const c = await o.invoke('get_config'); on = !!(c && c.auto_allow); }
       else if (svc === 'codex') { const h = await o.invoke('get_provider_hook', { name: 'chatgpt' }); on = !!(h && h.auto_allow); }
+      else if (svc === 'antigravity') { const c = await o.invoke('get_config'); on = !!(c && c.agy_auto_allow); }
       if (on) { o.toast(tr('chat.new.auto_warn')); localStorage.setItem('office.chatAutoWarned', '1'); }
     } catch (e) { /* 무시 */ }
   }
@@ -920,11 +923,27 @@ const OfficeChat = (() => {
       try { const h = await o.invoke('get_provider_hook', { name: 'chatgpt' }); codexAuto = !!(h && h.auto_allow); } catch (e) { /* 무시 */ }
     })();
     try { await (LOAD ? LOAD.wrap(prep, o.widgets, tr('chat.new.preparing'), { dim: false }) : prep); } finally { opening = false; }
-    const have = new Map(services.map((x) => [String(x.service).toLowerCase(), x]));
-    const rows = ['claude', 'codex', 'gemini'].map((id) => ({ id, ...(have.get(id) || { installed: id !== 'gemini', logged_in: true }) }));
+    let have = new Map(services.map((x) => [String(x.service).toLowerCase(), x]));
+    const rowsOf = () => ['claude', 'codex', 'antigravity'].map((id) => ({ id, ...(have.get(id) || { installed: id !== 'antigravity', logged_in: true }) }));
+    let rows = rowsOf();
     const recent = (o.recentFolders ? o.recentFolders() : []).slice(0, 8);
     const choices = o.catChoices ? o.catChoices() : []; // 고를 수 있는 고양이(품종)들: { id, name, level }
-    const st = { svc: (rows.find((r) => r.installed && r.logged_in) || rows[0]).id, cwd: recent[0] || '', mode: 'ask', busy: false, breed: '', more: false }; // breed '' = 아무나(열쇠로 정해짐)
+    const st = { svc: (rows.find((r) => r.installed && r.logged_in) || rows[0]).id, cwd: recent[0] || '', mode: 'ask', busy: false, breed: '', more: false, installing: '', instFail: {} }; // breed '' = 아무나(열쇠로 정해짐)
+    /**
+     * [설치]: 공식 설치 명령을 창 없이 돌리고(svc_install, 최대 10분) 끝나면 서비스 목록을 다시 읽는다. 실패하면 출력 꼬리를 남겨 보인다.
+     * @param {string} id 서비스
+     * @returns {Promise<void>}
+     */
+    const install = async (id) => {
+      if (st.installing) return;
+      st.installing = id; delete st.instFail[id]; paint();
+      let r = null;
+      try { r = await o.invoke('svc_install', { service: id }); } catch (e) { bad('install', e); r = { ok: false, tail: kindOf(e) === 'busy' ? tr('chat.install.busy') : '' }; }
+      try { have = new Map(((await o.invoke('chat_services')) || []).map((x) => [String(x.service).toLowerCase(), x])); rows = rowsOf(); } catch (e) { bad('services', e); }
+      st.installing = '';
+      if (r && r.ok) { st.svc = id; o.toast(tr('chat.install.done', { svc: tr('chat.svc.' + id) })); } else st.instFail[id] = (r && r.tail) || '';
+      if (modal === mine) paint();
+    };
     modal = el('div', 'chat-modal');
     const mine = modal; // 이 창 (닫기가 다른 창을 건드리지 않게 제 것만 기억)
     const card = el('div', 'chat-modal-c');
@@ -1036,9 +1055,10 @@ const OfficeChat = (() => {
       }
       card.appendChild(sv);
       const curSvc = rows.find((r) => r.id === st.svc);
-      if (curSvc && curSvc.installed && curSvc.logged_in === false && curSvc.id !== 'gemini') { // 고른 서비스에 로그인이 필요할 때만 안내
+      if (curSvc && curSvc.installed && (curSvc.logged_in === false || (curSvc.id === 'antigravity' && curSvc.logged_in !== true))) { // 로그인이 필요할 때만(Antigravity 는 알 수 없어 늘) 안내
         const g = el('button', 'chat-link', tr('chat.new.login')); g.type = 'button';
-        g.addEventListener('click', () => { (curSvc.id === 'claude' ? o.invoke('claude_login') : o.invoke('provider_login', { name: 'chatgpt' })).catch((e) => { bad('login', e); o.toast(tr('chat.login.fail')); }); });
+        const login = { claude: () => o.invoke('claude_login'), codex: () => o.invoke('provider_login', { name: 'chatgpt' }), antigravity: () => o.invoke('agy_login') }[curSvc.id];
+        g.addEventListener('click', () => { login().catch((e) => { bad('login', e); o.toast(tr('chat.login.fail')); }); });
         card.appendChild(g);
       }
       // 작업 폴더: 지금 고른 폴더 하나 + [폴더 고르기] (최근 폴더 목록은 '옵션 더보기' 안)
@@ -1051,7 +1071,7 @@ const OfficeChat = (() => {
       card.appendChild(fl);
       // 꼭 알아야 하는 경고만 늘 보인다: 처음 쓰는 폴더의 신뢰 안내, 자동 수락 경고
       if (st.svc === 'claude' && st.cwd && !recent.includes(st.cwd)) card.appendChild(el('div', 'chat-ban note', tr('chat.trust')));
-      if (((st.svc === 'claude' && cfg && cfg.auto_allow) || (st.svc === 'codex' && codexAuto)) && !warned) card.appendChild(el('div', 'chat-ban warn', tr('chat.new.auto_warn')));
+      if (((st.svc === 'claude' && cfg && cfg.auto_allow) || (st.svc === 'codex' && codexAuto) || (st.svc === 'antigravity' && cfg && cfg.agy_auto_allow)) && !warned) card.appendChild(el('div', 'chat-ban warn', tr('chat.new.auto_warn')));
       // 옵션 더보기: 승인 방식 · 최근 폴더 · 설치 안 된 서비스 · Codex 안내 (평소엔 접어 둔다)
       const moreB = el('button', 'chat-link chat-more', tr(st.more ? 'chat.new.less' : 'chat.new.more')); moreB.type = 'button';
       moreB.addEventListener('click', () => { st.more = !st.more; paint(); });
@@ -1075,15 +1095,24 @@ const OfficeChat = (() => {
           }
           card.appendChild(rf);
         }
-        for (const r of rows.filter((x) => !x.installed)) { // 설치 안 된 서비스: 설치 안내
-          const b = el('div', 'chat-svc dis');
+        for (const r of rows.filter((x) => !x.installed)) { // 설치 안 된 서비스: [설치] (공식 설치 명령), 실패하면 출력 꼬리 + 직접 설치 주소
+          const b = el('div', 'chat-svc');
           const lab = el('button', 'chat-svc-b', tr('chat.svc.' + r.id)); lab.type = 'button'; lab.disabled = true;
           b.appendChild(lab);
-          const g = el('button', 'chat-link', tr('chat.new.install')); g.type = 'button';
-          g.addEventListener('click', () => { o.invoke('open_url', { url: INSTALL_URL[r.id] }).catch(() => { o.toast(INSTALL_URL[r.id]); }); }); // 막히면 주소를 보여 준다
+          const busy = st.installing === r.id;
+          const g = el('button', 'chat-btn', tr(busy ? 'chat.install.running' : 'chat.install.go')); g.type = 'button'; g.disabled = !!st.installing;
+          g.addEventListener('click', () => install(r.id));
           b.appendChild(g);
-          b.appendChild(el('div', 'chat-svc-n chat-addr', INSTALL_URL[r.id])); // 복사할 수 있는 주소
-          if (r.id === 'gemini') b.appendChild(el('div', 'chat-svc-n', tr('chat.gemini.install')));
+          b.appendChild(el('div', 'chat-svc-n', tr(busy ? 'chat.install.wait' : 'chat.install.note')));
+          const fail = st.instFail[r.id];
+          if (fail != null) {
+            b.appendChild(el('div', 'chat-svc-n', tr('chat.install.fail')));
+            if (fail) { const tl = el('div', 'chat-svc-n chat-addr', fail.slice(-600)); tl.style.whiteSpace = 'pre-wrap'; b.appendChild(tl); } // 설치 출력 끝부분
+            const m = el('button', 'chat-link', tr('chat.new.install')); m.type = 'button';
+            m.addEventListener('click', () => { o.invoke('open_url', { url: INSTALL_URL[r.id] }).catch(() => { o.toast(INSTALL_URL[r.id]); }); }); // 막히면 주소를 보여 준다
+            b.appendChild(m);
+            b.appendChild(el('div', 'chat-svc-n chat-addr', INSTALL_URL[r.id])); // 복사할 수 있는 주소
+          }
           card.appendChild(b);
         }
         if (st.svc === 'codex') card.appendChild(el('div', 'chat-ban note', tr('chat.codex.note')));

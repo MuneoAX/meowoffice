@@ -1790,7 +1790,7 @@
   // ── 채팅 세션 (Rust runner 의 chat_sessions): 고양이 목록에 덮어쓰고, 대화 도크와 이어 준다 ──
   const chatSeen = new Map(); // 열쇠 → chat_sessions 항목 {key, service, state, cwd, project, title, started_at, last_at}
   const CHAT_BUSY = new Set(['sending', 'streaming', 'awaiting_approval', 'interrupting']);
-  const CHAT_PROVIDER = { claude: 'claude', codex: 'chatgpt', gemini: 'gemini' };
+  const CHAT_PROVIDER = { claude: 'claude', codex: 'chatgpt', antigravity: 'antigravity' };
   /**
    * chat_sessions 항목을 고양이용 세션 정보로 합친다(같은 열쇠의 기존 정보가 있으면 채팅 쪽이 우선).
    * 일하는 중(busy) = 상태가 sending·streaming·awaiting_approval·interrupting.
@@ -1944,9 +1944,11 @@
       widgets: document.getElementById('widgets'),
       invoke: window.__TAURI__.core.invoke,
       toast: (m) => ui.toast(m),
-      sessions: () => demo.agents.filter((a) => !a.leaving && /^(L:|P:chatgpt:)/.test(a.cat.id)).map((a) => {
+      // Antigravity 는 이 앱이 만든 대화(chat_sessions)만 — IDE 대화는 이어갈 수 없다
+      sessions: () => demo.agents.filter((a) => !a.leaving && (/^(L:|P:chatgpt:)/.test(a.cat.id) || (a.cat.id.startsWith('P:antigravity:') && chatSeen.has(a.cat.id)))).map((a) => {
         const info = live.sessions.get(a.cat.id) || {};
-        return { key: a.cat.id, service: a.cat.id.startsWith('L:') ? 'claude' : 'codex', name: CatModel.breedName(a.cat.breed), title: info.title || '', project: info.project || '' };
+        const id = a.cat.id;
+        return { key: id, service: id.startsWith('L:') ? 'claude' : id.startsWith('P:chatgpt:') ? 'codex' : 'antigravity', name: CatModel.breedName(a.cat.breed), title: info.title || '', project: info.project || '' };
       }),
       nameOf: (key) => { const c = all.find((x) => x.id === key); return CatModel.breedName(c ? c.breed : breedFor(key)); },
       recentFolders,
