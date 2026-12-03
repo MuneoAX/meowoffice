@@ -105,7 +105,8 @@ const hideTimers = {};
 let paused = null;
 /**
  * 이 카드는 자동 숨김 대상이 아닌지 판정.
- * 자동 숨김은 버튼이 [자세히]뿐인 카드만. 로컬 세션(응답 완료·권한 확인)·업데이트·연결 불안정, 그리고 입력 대기는
+ * 자동 숨김은 버튼이 [자세히]뿐인 카드와 로컬 세션의 응답 완료(Claude·Codex·Antigravity — 할 일이 없는 알림이라
+ * 다음 입력까지 남기면 화면을 가림, 접수 20261203-TBGH). 로컬 권한 확인·입력 대기·업데이트·연결 불안정은
  * 버튼과 관계없이 직접 닫거나 해소될 때까지 남김(닫기 ×는 가능). 목록에 없는 key 도 true.
  * @param {string} key 알림 key
  * @returns {boolean} true 면 자동 숨김 제외
@@ -113,6 +114,7 @@ let paused = null;
  */
 const keepOpen = (key) => {
   const a = alerts.find((x) => x.key === key);
+  if (a && a.env === "local" && a.state === "done") return false;
   return !a || a.state === "need_input" || buttonOf(a).id !== "details";
 };
 /**
