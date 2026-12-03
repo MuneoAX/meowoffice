@@ -119,7 +119,7 @@ I18N.add('ko', {
   "office.hud.sound": "고양이 소리 {state} (누르면 바꿈)",
   "office.hud.treats": "간식 {n}개",
   "office.md.acc.close": "접기",
-  "office.md.acc.open": "이유 보기",
+  "office.md.acc.open": "자세히",
   "office.md.image": "그림: {alt}",
   "office.mouse.zoom": "확대 · 축소",
   "office.open.desktop": "데스크톱 앱에서 여는 중",

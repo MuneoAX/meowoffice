@@ -119,7 +119,7 @@ I18N.add('ja', {
   "office.hud.sound": "猫の鳴き声 {state} (クリックで切り替え)",
   "office.hud.treats": "おやつ {n}個",
   "office.md.acc.close": "閉じる",
-  "office.md.acc.open": "理由を見る",
+  "office.md.acc.open": "詳しく",
   "office.md.image": "画像: {alt}",
   "office.mouse.zoom": "拡大 · 縮小",
   "office.open.desktop": "デスクトップアプリで開いています",

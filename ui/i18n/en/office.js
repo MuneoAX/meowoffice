@@ -119,7 +119,7 @@ I18N.add('en', {
   "office.hud.sound": "Cat sounds {state} (click to toggle)",
   "office.hud.treats": "{n} treats",
   "office.md.acc.close": "Hide",
-  "office.md.acc.open": "Show reasons",
+  "office.md.acc.open": "Details",
   "office.md.image": "Image: {alt}",
   "office.mouse.zoom": "Zoom in/out",
   "office.open.desktop": "Opening in the desktop app",

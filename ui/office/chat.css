@@ -78,15 +78,14 @@ summary.md-acc-h:focus-visible { outline: 2px solid var(--pri); outline-offset: 
 .md-acc-t .o::before { content: "▸ "; } .md-acc-t .c::before { content: "▾ "; }
 .md-acc-t .c, details[open] .md-acc-t .o { display: none; }
 details[open] .md-acc-t .c { display: inline; }
-.md-chips { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 5px; }
-.md-chip { display: inline-flex; align-items: center; border-radius: 999px; padding: 2px 9px; font-size: 12px; line-height: 1.5; }
-.md-chip.keep { background: #e3f3ea; color: #1f7a4d; font-weight: 700; }
-.md-chip.drop { background: rgba(120, 120, 140, 0.12); color: #7d7a8c; text-decoration: line-through; text-decoration-thickness: 1px; }
-.md-opts { display: grid; gap: 7px; margin-top: 8px; padding-top: 8px; border-top: 1px dashed rgba(120, 120, 140, 0.28); font-size: 12.5px; }
+.md-opts { grid-column: 1 / -1; display: grid; gap: 7px; font-size: 12.5px; } /* 후보는 한 줄에 하나씩 세로로(선택지가 문장이라), 접혀 있어도 보임 */
 .md-opt { display: grid; grid-template-columns: 16px 1fr; gap: 1px 4px; }
 .md-opt .mk { font-weight: 700; } .md-opt.keep .mk { color: #1f7a4d; } .md-opt.drop .mk { color: #8a8799; }
 .md-opt .why, .md-opt .meta { grid-column: 2; }
 .md-opt .meta { font-size: 11px; color: var(--sub); }
+details:not([open]) .md-opt .meta { display: none; } /* 회색 부가 줄(후보로 낸 사람·논의 중·다시 볼 조건)만 펼칠 때 */
+.md-opt .why { color: #4a4f5c; }
+.md-opt.drop .why::before { content: "→ "; color: #b4532a; font-weight: 700; } /* 뺀 이유는 화살표로 눈에 띄게 */
 .md-copy { position: absolute; top: 6px; right: 6px; border: 0; border-radius: 8px; padding: 3px 8px; background: rgba(255, 255, 255, 0.16); color: #e6e9f2; font: 600 11px/1.2 var(--font); cursor: pointer; }
 .md-copy:hover { background: rgba(255, 255, 255, 0.3); }
 .chat-tool { border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, 0.6); font-size: 12px; }

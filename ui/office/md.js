@@ -159,10 +159,10 @@ const MeowMd = (() => {
   const splitParen = (c) => { const s = (c || '').trim(), i = s.indexOf(' ('); return i > 0 && s.endsWith(')') ? [s.slice(0, i), s.slice(i + 2, -1)] : [s, '']; };
   /**
    * 회의록 결정 표를 결정마다 접히는 카드로 그린다(첫 칸이 같은 줄끼리 한 카드, 첫 칸이 빈 줄은 앞 카드에 붙임).
-   * 머리: 결정 + 후보 칩(✓ 고른 것 · ✕ 버린 것) — 접혀 있어도 무엇끼리 비교했는지 보인다.
-   * 펼치면 후보마다 ✓/✕ · 이름 · 한 줄 이유, 후보로 낸 사람·논의 중 다른 이유·다시 볼 조건('논의 안 됨'이면 뺌)은 작은 회색 한 줄.
+   * 머리: 결정 + 후보를 한 줄에 하나씩 세로로(선택지가 문장일 수 있어) ✓/✕ · 이름 · 한 구절 이유(뺀 것은 → 이유) — 접혀 있어도 왜 뺐는지 보인다.
+   * 펼치면 후보마다 작은 회색 한 줄만 더: 후보로 낸 사람·논의 중 다른 이유·다시 볼 조건('논의 안 됨'이면 뺌).
    * 칸 순서(.md 표 머리 그대로): 결정 | 고른 것 (이유) | 버린 선택지 | 후보로 낸 사람 | 버린 이유 | 다시 볼 조건.
-   * 펼칠 것(버린 것·고른 이유)이 없으면 펼치지 않는 카드(div).
+   * 펼쳐도 더 볼 회색 줄이 없으면 펼치지 않는 카드(div).
    * @param {string[]} head 머리 칸
    * @param {string[][]} rows 본문 줄들
    * @returns {HTMLElement}
@@ -177,37 +177,33 @@ const MeowMd = (() => {
     const wrap = el('div', 'md-accs');
     for (const g of groups) {
       const opts = g.filter((r) => !r.slice(3).every(blank));
-      const [pick, pickWhy] = splitParen(g[0][1]);
-      const open = opts.length || pickWhy;
+      const [pick, pickRaw] = splitParen(g[0][1]);
+      const [pickWhy, pickMore] = splitParen(pickRaw); // "이유 (논의 중: …)" → 이유는 늘, 논의 중은 펼칠 때
+      const items = []; // { keep, name, why, meta } — 선택지는 문장일 수 있어 한 줄에 하나씩 세로로
+      if (pick) items.push({ keep: true, name: pick, why: pickWhy, meta: pickMore ? [pickMore] : [] });
+      for (const r of opts) {
+        const [why, more] = splitParen(r[4]);
+        const meta = [];
+        if (!blank(r[3])) meta.push(`${head[3] || ''}: ${r[3]}`);
+        if (more) meta.push(more);
+        if (!blank(r[5]) && !undiscussed(r[5])) meta.push(`${head[5] || ''}: ${r[5]}`);
+        items.push({ keep: false, name: r[2] || '', why, meta });
+      }
+      const open = items.some((x) => x.meta.length); // 펼쳐도 더 볼 게 없으면 펼치지 않는 카드
       const card = el(open ? 'details' : 'div', 'md-acc');
       const sum = el(open ? 'summary' : 'div', 'md-acc-h');
       sum.appendChild(el('b', '', g[0][0] || ''));
       if (open) { const tg = el('span', 'md-acc-t'); tg.append(el('span', 'o', tr('office.md.acc.open')), el('span', 'c', tr('office.md.acc.close'))); sum.appendChild(tg); }
-      const chips = el('div', 'md-chips');
-      if (pick) chips.appendChild(el('span', 'md-chip keep', '✓ ' + pick));
-      for (const r of opts) chips.appendChild(el('span', 'md-chip drop', '✕ ' + (r[2] || '')));
-      sum.appendChild(chips);
-      card.appendChild(sum);
-      if (open) {
-        const body = el('div', 'md-opts');
-        const row = (keep, name, why, meta) => {
-          const o = el('div', 'md-opt ' + (keep ? 'keep' : 'drop'));
-          o.append(el('span', 'mk', keep ? '✓' : '✕'), el('b', '', name));
-          if (why) o.appendChild(el('span', 'why', why));
-          if (meta.length) o.appendChild(el('small', 'meta', meta.join(' · ')));
-          body.appendChild(o);
-        };
-        if (pick) row(true, pick, pickWhy, []);
-        for (const r of opts) {
-          const [why, more] = splitParen(r[4]);
-          const meta = [];
-          if (!blank(r[3])) meta.push(`${head[3] || ''}: ${r[3]}`);
-          if (more) meta.push(more);
-          if (!blank(r[5]) && !undiscussed(r[5])) meta.push(`${head[5] || ''}: ${r[5]}`);
-          row(false, r[2] || '', why, meta);
-        }
-        card.appendChild(body);
+      const body = el('div', 'md-opts'); // 접혀 있어도 보이게 머리 안에 — 고른 이유·뺀 이유가 늘 보이고, 회색 부가 줄만 펼칠 때
+      for (const x of items) {
+        const o = el('div', 'md-opt ' + (x.keep ? 'keep' : 'drop'));
+        o.append(el('span', 'mk', x.keep ? '✓' : '✕'), el('b', '', x.name));
+        if (x.why) o.appendChild(el('span', 'why', x.why));
+        if (x.meta.length) o.appendChild(el('small', 'meta', x.meta.join(' · ')));
+        body.appendChild(o);
       }
+      sum.appendChild(body);
+      card.appendChild(sum);
       wrap.appendChild(card);
     }
     return wrap;
