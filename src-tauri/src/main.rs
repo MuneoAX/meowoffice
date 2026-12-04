@@ -3661,6 +3661,58 @@ fn set_lang(app: AppHandle, choice: String, lang: String) {
     });
 }
 
+/// 전역 훅 파일(Claude settings.json, Codex·Antigravity hooks.json)의 이 앱 항목 자가 치유: 포트·토큰·exe 경로가 바뀌었거나 지워졌으면 다시 등록.
+/// 설정 포트를 잡은 설치본만 부른다(`may_heal_global_hooks`) — 개발 빌드·포트를 못 잡은 인스턴스가 자기 경로로 덮으면 그 앱을 끈 뒤 IDE 연동이 끊긴다.
+fn heal_global_hooks(c: &config::Config) {
+    // 연동 켜져 있으면 훅 자가 치유(포트·토큰 변경, 수동 삭제 대비).
+    if c.permission_hook && !c.hook_token.is_empty() {
+        if let Err(e) = hook::apply(&config::claude_dir(c), true, c.hook_port, &c.hook_token) {
+            log::error!("Claude Code 훅 적용 실패: {e}");
+        }
+    }
+    // ChatGPT(Codex)·Antigravity 훅 자가 치유: 켜 두었는데 항목이 없거나 exe 경로가 바뀌었으면 다시 등록.
+    // 명령이 바뀌면 Codex 는 다시 신뢰(trust)해야 하므로 로그에 남김.
+    for p in [provider_hook::Provider::Codex, provider_hook::Provider::Agy] {
+        let on = match p {
+            provider_hook::Provider::Codex => c.codex_hook,
+            provider_hook::Provider::Agy => c.agy_hook,
+        };
+        if !on || c.hook_token.is_empty() {
+            continue;
+        }
+        let Some(dir) = p.dir() else { continue };
+        // 서비스 설정 폴더가 없으면(미설치·삭제) 만들지 않음
+        if !dir.exists() {
+            continue;
+        }
+        let exe = match exe_string() {
+            Ok(e) => e,
+            Err(e) => {
+                log::error!("{} 훅 자가 치유 건너뜀: {e}", p.key());
+                continue;
+            }
+        };
+        let before = provider_hook::installed_command(&dir, p);
+        // Antigravity: 권한 설정이 Antigravity 가 직접 묻는 쪽(Card)일 때만 PreToolUse 항목 유지, 아니면 Stop 만
+        match provider_hook::apply(&dir, p, true, &exe, agy_card()) {
+            Ok(()) => {
+                let want = wanted_command(p, &exe);
+                match before {
+                    None => log::info!("{} 훅 다시 등록(항목 없음)", p.key()),
+                    Some(b) if b != want => log::warn!("{} 훅 명령 갱신(앱 경로 변경) — Codex 는 설정 > 훅에서 다시 신뢰해야 함", p.key()),
+                    _ => {}
+                }
+            }
+            Err(e) => log::error!("{} 훅 자가 치유 실패: {e}", p.key()),
+        }
+    }
+}
+
+/// 전역 훅 자가 치유를 해도 되는 인스턴스인지: 개발 빌드(식별자 `.dev`)가 아니고 설정 포트를 잡았을 때만.
+fn may_heal_global_hooks(identifier: &str, bound_config_port: bool) -> bool {
+    bound_config_port && !identifier.ends_with(".dev")
+}
+
 /// 앱 진입점.
 ///
 /// `--hook <codex|agy> <이벤트>` 인자면 창·트레이·로그 없이 `relay::run` 으로 훅을 중계하고 종료한다.
@@ -3747,52 +3799,10 @@ fn main() {
             Err(e) => log::warn!("Claude Code 연동 기본값 저장 실패(다음 시작 때 다시): {e}"),
         }
     }
-    // 연동 켜져 있으면 훅 자가 치유(포트·토큰 변경, 수동 삭제 대비).
-    if loaded.config.permission_hook && !loaded.config.hook_token.is_empty() {
-        let c = &loaded.config;
-        if let Err(e) = hook::apply(&config::claude_dir(c), true, c.hook_port, &c.hook_token) {
-            log::error!("Claude Code 훅 적용 실패: {e}");
-        }
-    }
-    // ChatGPT(Codex)·Antigravity 훅 자가 치유: 켜 두었는데 항목이 없거나 exe 경로가 바뀌었으면 다시 등록.
-    // 명령이 바뀌면 Codex 는 다시 신뢰(trust)해야 하므로 로그에 남김.
-    for p in [provider_hook::Provider::Codex, provider_hook::Provider::Agy] {
-        let on = match p {
-            provider_hook::Provider::Codex => loaded.config.codex_hook,
-            provider_hook::Provider::Agy => loaded.config.agy_hook,
-        };
-        if !on || loaded.config.hook_token.is_empty() {
-            continue;
-        }
-        let Some(dir) = p.dir() else { continue };
-        // 서비스 설정 폴더가 없으면(미설치·삭제) 만들지 않음
-        if !dir.exists() {
-            continue;
-        }
-        let exe = match exe_string() {
-            Ok(e) => e,
-            Err(e) => {
-                log::error!("{} 훅 자가 치유 건너뜀: {e}", p.key());
-                continue;
-            }
-        };
-        let before = provider_hook::installed_command(&dir, p);
-        // Antigravity: 권한 설정이 Antigravity 가 직접 묻는 쪽(Card)일 때만 PreToolUse 항목 유지, 아니면 Stop 만
-        match provider_hook::apply(&dir, p, true, &exe, agy_card()) {
-            Ok(()) => {
-                let want = wanted_command(p, &exe);
-                match before {
-                    None => log::info!("{} 훅 다시 등록(항목 없음)", p.key()),
-                    Some(b) if b != want => log::warn!("{} 훅 명령 갱신(앱 경로 변경) — Codex 는 설정 > 훅에서 다시 신뢰해야 함", p.key()),
-                    _ => {}
-                }
-            }
-            Err(e) => log::error!("{} 훅 자가 치유 실패: {e}", p.key()),
-        }
-    }
     // 예전 버전이 등록한 컴퓨터 제어 MCP 항목 정리(조용히, 실패해도 시작은 계속).
     mcpreg::remove_legacy(&loaded.config);
     let hook_port = loaded.config.hook_port;
+    let heal_cfg = loaded.config.clone(); // 전역 훅 자가 치유는 권한 서버가 설정 포트를 잡은 뒤에(heal_global_hooks)
     let updated = update::first_run_after_update(env!("CARGO_PKG_VERSION"), loaded.created);
     let first_install = loaded.created; // 새로 설치한 첫 실행 → 오피스를 띄워 처음 안내부터
     if updated {
@@ -3928,7 +3938,19 @@ fn main() {
             // 권한 요청 수신 서버(127.0.0.1). 연동 꺼져 있으면 요청을 결정 없이 돌려보냄.
             let host = PermitHost(app.handle().clone());
             let handle = app.handle().clone();
-            std::thread::spawn(move || permit::serve(hook_port, host, || port_busy_alert(&handle, hook_port)));
+            let identifier = app.config().identifier.clone();
+            std::thread::spawn(move || {
+                permit::serve(hook_port, host, |bound| {
+                    let heal = may_heal_global_hooks(&identifier, bound);
+                    log::debug!("전역 훅 자가 치유 판정: 개발 빌드 {} · 설정 포트 잡음 {bound} → {}", identifier.ends_with(".dev"), if heal { "실행" } else { "건너뜀" });
+                    if heal {
+                        heal_global_hooks(&heal_cfg);
+                    }
+                    if !bound {
+                        port_busy_alert(&handle, hook_port);
+                    }
+                })
+            });
 
             // 업데이트 확인(기동 10초 후, 이후 1시간마다). 실패(네트워크 준비 전·오프라인 등)는 RETRY 뒤 다시(연속 RETRY_MAX 번까지), 그래도 안 되면 다음 주기에.
             let handle = app.handle().clone();
@@ -4172,6 +4194,14 @@ mod link_tests {
 #[cfg(test)]
 mod agy_default_tests {
     use super::*;
+
+    /// 전역 훅 자가 치유는 설정 포트를 잡은 설치본만: 개발 빌드·포트를 못 잡은 인스턴스는 남의 경로를 덮지 않는다.
+    #[test]
+    fn global_hook_heal_only_for_installed_owner() {
+        assert!(may_heal_global_hooks("co.kr.muneo.usage-tray", true));
+        assert!(!may_heal_global_hooks("co.kr.muneo.usage-tray", false));
+        assert!(!may_heal_global_hooks("co.kr.muneo.usage-tray.dev", true));
+    }
 
     /// 템플릿 그대로인 설정 파일엔 줄만 덧붙여 주석을 살리고, 다시 읽으면 연동 켬·토큰이 들어 있어야 한다.
     #[test]

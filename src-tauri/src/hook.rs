@@ -165,7 +165,9 @@ pub fn apply(claude_dir: &Path, enabled: bool, port: u16, token: &str) -> Result
                 "hooks": [{
                     "type": "http",
                     "url": format!("http://127.0.0.1:{port}{path}"),
-                    "headers": { "x-muneo-token": token },
+                    // 앱 채팅 턴(어느 Meowffice 인스턴스든)이면 그 인스턴스의 포트가 채워진다 — 받는 쪽은 카드·알림을 띄우지 않는다(permit::handle)
+                    "headers": { "x-muneo-token": token, permit::CHAT_HEADER: format!("${}", permit::CHAT_PORT_ENV) },
+                    "allowedEnvVars": [permit::CHAT_PORT_ENV],
                     "timeout": timeout
                 }]
             })
@@ -231,6 +233,10 @@ mod tests {
         let v = load(&dir.join("settings.json")).unwrap();
         assert_eq!(v.pointer("/hooks/PermissionRequest").unwrap().as_array().unwrap().len(), 2);
         assert_eq!(v.pointer("/hooks/Stop").unwrap().as_array().unwrap().len(), 1);
+        // 앱 채팅 턴 표시: 환경변수를 머리글로 싣도록 허용 목록과 함께
+        let h = v.pointer("/hooks/Stop/0/hooks/0").unwrap();
+        assert_eq!(h["headers"][permit::CHAT_HEADER], format!("${}", permit::CHAT_PORT_ENV));
+        assert_eq!(h["allowedEnvVars"][0], permit::CHAT_PORT_ENV);
 
         apply(&dir, false, 47821, "t").unwrap();
         assert!(!installed(&dir));

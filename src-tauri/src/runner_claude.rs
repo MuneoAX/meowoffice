@@ -336,7 +336,8 @@ pub fn run_turn(rt: Arc<Runner>, mut p: Plan) {
         return;
     }
     let mut cmd = launcher(&exe);
-    cmd.args(args_for(&p, &hooks)).current_dir(&p.cwd);
+    // 사용자 전역 훅(settings.json)이 이 값을 머리글로 실어 보내 받는 인스턴스가 카드를 또 띄우지 않게 한다(permit::CHAT_HEADER)
+    cmd.args(args_for(&p, &hooks)).current_dir(&p.cwd).env(crate::permit::CHAT_PORT_ENV, port.to_string());
     if !cfg.claude_dir.trim().is_empty() {
         cmd.env("CLAUDE_CONFIG_DIR", cfg.claude_dir.trim());
     }

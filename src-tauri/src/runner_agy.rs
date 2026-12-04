@@ -665,7 +665,7 @@ mod tests {
         let h = LiveHost(Arc::new(LiveInner { token: cfg.hook_token.clone(), ..Default::default() }));
         {
             let h = h.clone();
-            std::thread::spawn(move || permit::serve(cfg.hook_port, h, || {}));
+            std::thread::spawn(move || permit::serve(cfg.hook_port, h, |_| {}));
         }
         {
             let h = h.clone(); // 카드가 뜨면 정해 둔 답으로

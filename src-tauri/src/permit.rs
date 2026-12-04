@@ -28,6 +28,10 @@ pub const EVENT_PATH: &str = "/muneo-event";
 pub const PROVIDER_PREFIX: &str = "/muneo-provider/";
 /// 채팅(runner) 전용 훅 경로: 앱이 `claude -p` 실행 때만 `--settings` 로 붙이는 PermissionRequest 훅(runner_claude.rs).
 pub const CHAT_PATH: &str = "/muneo-chat-permission";
+/// 앱 채팅 턴의 claude 에만 넣는 환경변수(값 = 그 인스턴스 권한 서버 포트). 전역 훅이 `CHAT_HEADER` 머리글로 옮겨 온다.
+pub const CHAT_PORT_ENV: &str = "MEOWFFICE_CHAT_PORT";
+/// 전역 훅 요청에 붙는 "앱 채팅 턴" 표시 머리글. 숫자면 채팅 턴 — 결재는 그 턴의 채팅 전용 훅이 맡으므로 전역 훅은 결정 없이 돌려보낸다.
+pub const CHAT_HEADER: &str = "x-meow-chat";
 /// 사용자 응답 대기 한도. 훅 timeout(hook.rs) 보다 짧아야 빈 응답으로 터미널 확인에 넘길 수 있음.
 pub const WAIT: Duration = Duration::from_secs(110);
 /// 채팅 승인 대기 한도(30분). 전용 훅 timeout(1800초)보다 짧아야 앱이 먼저 거절+중단 응답을 줄 수 있음.
@@ -267,14 +271,17 @@ pub fn wait_decision<H: Host>(host: &H, permit: Permit, wait: Duration, cancelle
     wait_outcome(host, permit, wait, cancelled).0
 }
 
-/// 권한 요청 서버. 설정 포트를 못 잡으면 `busy` 를 부르고 아무 빈 포트로 다시 잡는다(앱 채팅 전용이 됨).
+/// 권한 요청 서버. 설정 포트를 잡았는지를 `bound(true/false)` 로 한 번 알린다. 못 잡으면 아무 빈 포트로 다시 잡는다(앱 채팅 전용이 됨).
 /// 잡으면 `PORT` 에 적고 끝없이 받는다 — 돌아오면 둘 다 못 잡은 것.
-pub fn serve<H: Host + Clone>(port: u16, host: H, busy: impl FnOnce()) {
+pub fn serve<H: Host + Clone>(port: u16, host: H, bound: impl FnOnce(bool)) {
     let listener = match TcpListener::bind(("127.0.0.1", port)) {
-        Ok(l) => l,
+        Ok(l) => {
+            bound(true);
+            l
+        }
         Err(e) => {
             log::error!("권한 요청 서버: 설정 포트 127.0.0.1:{port} 사용 불가({e}) — 다른 Meowffice·다른 프로그램·시스템 예약일 수 있음, 빈 포트로 다시 시도");
-            busy();
+            bound(false);
             match TcpListener::bind(("127.0.0.1", 0)) {
                 Ok(l) => l,
                 Err(e) => {
@@ -333,6 +340,12 @@ fn handle<H: Host>(mut stream: TcpStream, host: &H) -> std::io::Result<()> {
     let Some(body) = read_body(&mut stream, &head, rest)? else {
         return respond(&mut stream, 400, "");
     };
+    // 앱 채팅 턴(이 인스턴스든 다른 Meowffice 든)이 부른 전역 훅: 그 턴의 채팅 훅이 결재하므로 카드·알림을 띄우지 않는다
+    let chat_turn = header(CHAT_HEADER).filter(|v| v.parse::<u16>().is_ok());
+    if (path == PATH || path == EVENT_PATH) && chat_turn.is_some() {
+        log::debug!("전역 훅 무시: 앱 채팅 턴({path}, 그 턴의 권한 서버 포트 {})", chat_turn.unwrap_or(""));
+        return respond(&mut stream, 200, "");
+    }
     if let Some(rest) = path.strip_prefix(PROVIDER_PREFIX) {
         if method != "POST" {
             return respond(&mut stream, 404, "");
@@ -1164,6 +1177,39 @@ mod tests {
         assert_eq!(out, "");
         assert!(host.permits.lock().unwrap().visible().is_empty());
         assert!(host.events.lock().unwrap().is_empty());
+    }
+
+    /// 앱 채팅 턴 표시 머리글(숫자)이 붙은 전역 훅은 소유 세션이 아니어도 카드 없이 돌려보낸다. 비었거나 치환 안 된 값이면 평소대로.
+    #[test]
+    fn global_hook_from_chat_turn_is_ignored() {
+        let host = std::sync::Arc::new(MockHost::new(false));
+        let body = json!({"tool_name": "Write", "tool_input": {"file_path": "a.txt", "content": "hi"}, "cwd": "C:/x/proj", "session_id": "s9"}).to_string();
+        let send = |hv: &str| {
+            let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let addr = listener.local_addr().unwrap();
+            let h = host.clone();
+            std::thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                let _ = handle(stream, &*h);
+            });
+            let mut c = TcpStream::connect(addr).unwrap();
+            let req = format!("POST {PATH} HTTP/1.1\r\nx-muneo-token: t\r\n{CHAT_HEADER}: {hv}\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+            c.write_all(req.as_bytes()).unwrap();
+            c
+        };
+        let mut c = send("51234");
+        let mut out = String::new();
+        c.read_to_string(&mut out).unwrap();
+        assert!(out.ends_with("\r\n\r\n") && host.permits.lock().unwrap().visible().is_empty());
+        // 치환되지 않은 값(구버전)·빈 값은 평소 흐름 → 카드가 뜬다(여기선 바로 거절해 끝냄)
+        for hv in ["", "$MEOWFFICE_CHAT_PORT"] {
+            let t = answer_later(&host, false);
+            let mut c = send(hv);
+            let mut out = String::new();
+            c.read_to_string(&mut out).unwrap();
+            t.join().unwrap();
+            assert!(out.contains("deny"), "{hv}: {out}");
+        }
     }
 
     #[test]
