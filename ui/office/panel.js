@@ -916,7 +916,7 @@ const OfficePanel = (() => {
       else { st.removeProperty('--use-' + k); st.removeProperty('--use-c-' + k); }
     }
     const tips = Object.values(use).map((u) => u.tip);
-    ovBtn.innerHTML = `<span>📁 ${esc(label)}</span>` + Object.entries(use).map(([k, u]) => `<span class="sb-u">${logo(k)}<b class="${useCls(u.p)}">${Math.round(u.p)}%</b></span>`).join('') + '<span class="sb-car" aria-hidden="true">▴</span>';
+    ovBtn.innerHTML = `<span>📁 ${esc(label)}</span>` + Object.entries(use).map(([k, u]) => `<span class="sb-u">${logo(k)}<b class="${useCls(u.p)}">${Math.round(u.p)}%</b></span>`).join('') + '<span class="sb-car" aria-hidden="true"></span>';
     ovBtn.title = tips.join('\n') || label;
     ovBtn.setAttribute('aria-label', [label, ...tips].join('. '));
     const dot = root.querySelector('.pill.live');

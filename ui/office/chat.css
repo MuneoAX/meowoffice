@@ -137,7 +137,7 @@ details:not([open]) .md-opt .meta { display: none; } /* 회색 부가 줄(후보
 .chat-in { display: block; width: 100%; min-height: 0; height: auto; }
 select.chat-in { padding: 6px 8px; }
 /* 상시근로자 '예약' 탭 (resident.js) */
-.chat-modal-c > textarea.chat-ta, .res-pane textarea.chat-ta { display: block; width: 100%; margin-top: var(--gap-xs); } /* 긴 글 칸(직접 입력 스킬·지시문)도 다른 칸과 같은 위 여백 */
+.chat-modal-c > textarea.chat-ta, .res-pane textarea.chat-ta:not([hidden]) { display: block; width: 100%; margin-top: var(--gap-xs); } /* 긴 글 칸(직접 입력 스킬·지시문)도 다른 칸과 같은 위 여백 */
 .res-sec { margin-top: var(--gap-m); }
 .res-h { margin: var(--gap-m) 0 var(--gap-xs); font-size: 13px; color: var(--ink); }
 .res-chk { display: flex; align-items: center; gap: 6px; margin-top: var(--gap-s); font-size: 13px; }
@@ -196,7 +196,7 @@ select.chat-in { padding: 6px 8px; }
 .chat-modal .chat-ban[hidden] { display: none; }
 .chat-modal-a { display: flex; justify-content: flex-end; gap: 8px; margin-top: var(--gap-l); }
 /* 창의 단추 줄은 바닥에 붙어 있다: 내용이 길어 스크롤돼도 [취소]·[시작]이 늘 보인다(카드 안쪽 여백 22·20px 을 제 여백으로 되받아 바닥까지 흰 띠) */
-.chat-modal-c > .chat-modal-a { position: sticky; bottom: 0; z-index: 1; margin: calc(var(--gap-l) - 12px) -22px -20px; padding: 12px 22px 20px; background: #fff; }
+.chat-modal-c > .chat-modal-a { position: sticky; bottom: -20px; z-index: 1; margin: calc(var(--gap-l) - 12px) -22px -20px; padding: 12px 22px 20px; background: #fff; }
 .chat-btn.danger { background: #d0392f; color: #fff; } /* 지우는 동작(돌려보내기·삭제) */
 .chat-btn.danger:hover { background: #b93027; }
 /* 로그인 안내 한 줄: 이유 + [로그인] */
@@ -245,7 +245,7 @@ select.chat-in { padding: 6px 8px; }
   background: rgba(255, 255, 255, 0.92); color: #5a48c8; font: 700 13.5px/1 var(--font); box-shadow: 0 6px 18px rgba(60, 50, 140, 0.16); transition: filter 0.12s ease, transform 0.12s ease; }
 .team-btn:hover { filter: brightness(1.03); transform: translateY(-1px); }
 .team-title { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.team-status.ro { color: var(--sub); font-weight: 500; }
+.team-status.ro { color: var(--sub); font-weight: 500; padding-bottom: 12px; } /* 끝난 방은 이 줄이 도크 맨 아래: 높이 조절 막대와 겹치지 않게 */
 .team-status.ro::before { display: none; }
 /* 회의록 파일 카드 (team.js minutesEl) */
 .team-min { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 2px 0 8px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; background: rgba(31, 36, 48, 0.03); font-size: 12px; }

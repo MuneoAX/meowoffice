@@ -1,4 +1,4 @@
-// 화면 세로 간격 검사. 사용법: npm i --no-save playwright-core && node scripts/ui-gap-check.mjs [--shots <폴더>] [--only <장면 이름 일부>] [--width 700] [--dark] (브라우저: 설치된 Chrome, UI_CHANNEL 로 다른 채널·UI_BROWSER 로 실행 파일 지정)
+// 화면 세로 간격 검사. 사용법: npm i --no-save playwright-core && npx playwright-core install chromium && node scripts/ui-gap-check.mjs [--shots <폴더>] [--only <장면 이름 일부>] [--width 700] [--dark] [--lang en]
 // ui/ 를 임시 서버로 띄우고 가짜 Tauri 로 화면마다 열어, 위아래로 놓인 형제 요소의 '보이는 부분'끼리 겹치거나 간격이 모자란 쌍을 찾는다. 있으면 끝 코드 1.
 // 보이는 부분 = 바탕·테두리가 있는 요소는 상자 전체, 없는 요소는 안의 글자·상자(안쪽 여백은 간격으로 친다).
 // 최소 간격: 상자가 끼면 MIN(4px), 글자끼리는 겹치지만 않으면 된다(두 줄 이름표 같은 줄 간격).
@@ -25,9 +25,9 @@ const server = http.createServer((q, r) => {
 await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
 const BASE = `http://127.0.0.1:${server.address().port}`;
 
-/** 브라우저 안: 가짜 Tauri (화면을 채울 만큼의 시험 값). opt.plain = 가짜 Tauri 없이 시연 화면, opt.svc 'mixed' = 로그인 안 됨·설치 안 됨, opt.tour = 처음 안내를 띄움, opt.notes = 업데이트 내역 창을 띄움 */
+/** 브라우저 안: 가짜 Tauri (화면을 채울 만큼의 시험 값). opt.plain = 가짜 Tauri 없이 시연 화면, opt.svc 'mixed' = 로그인 안 됨·설치 안 됨, opt.tour = 처음 안내를 띄움, opt.notes = 업데이트 내역 창을 띄움, opt.team = 끝난 팀 방 하나(회의록 포함) */
 function fake(opt) {
-  try { localStorage.setItem('lang', opt.lang || 'ko'); if (!opt.tour) localStorage.setItem('office.tour', 'done'); } catch (e) { /* 무시 */ }
+  try { localStorage.setItem('meow.lang', opt.lang || 'ko'); if (!opt.tour) localStorage.setItem('office.tour', 'done'); } catch (e) { /* 무시 */ }
   if (opt.plain) return; // 가짜 Tauri 없이: 화면에 든 시연 값으로 (알림 창·설정·사용량 상세)
   const now = new Date().toISOString(), at = (m) => new Date(Date.now() - m * 60e3).toISOString();
   const res = { rid: 'r1', name: '나비', breed: '', position: 'office', paused: false, jobs_on: true };
@@ -41,7 +41,10 @@ function fake(opt) {
       ? [{ service: 'claude', installed: true, logged_in: false }, { service: 'codex', installed: false, logged_in: null }, { service: 'antigravity', installed: false, logged_in: null }]
       : [{ service: 'claude', installed: true, logged_in: true }, { service: 'codex', installed: true, logged_in: true }, { service: 'antigravity', installed: true, logged_in: null }],
     skill_presets: ['status-report', 'copywriting', 'write-spec', 'svg-diagram', 'draft-response', 'variance-analysis', 'onboarding', 'review-contract', 'summarize-meeting'].map((id) => ({ id, body: '…' })),
-    get_config: {}, get_cloud: [], get_permits: [], team_store_load: null,
+    get_config: {}, get_cloud: [], get_permits: [],
+    team_store_load: !opt.team ? null : JSON.stringify({ savedAt: Date.now(), rooms: [{ id: 't1', ended: true, createdAt: Date.now(), lastAt: Date.now(), parts: [{ key: 'L:res1', service: 'claude', name: '나비' }, { key: 'L:m1', service: 'codex', name: '모네' }],
+      log: [{ who: 0, text: '배포 일정을 정해요. 금요일이 어때요?', at: Date.now() }, { who: 1, text: '검수가 남아 월요일이 안전해요.', at: Date.now() }],
+      minutes: [{ at: Date.now(), by: '나비', svc: 'claude', file: 'C:/x/회의록-1.md', pos: 2, text: '## 요약\n배포 일정을 정했다.\n\n## 결정\n- 월요일에 배포한다\n- 검수는 금요일까지\n\n## 할 일\n- 나비: 검수 목록\n\n## 남은 쟁점\n없음' }] }] }),
     get_local: { sessions: [0, 1, 2].map((i) => ({ id: 'm' + i, status: i ? 'busy' : 'idle', project: ['meowffice', 'cat-cafe', 'shop-api'][i], title: '시험 세션 ' + i, last_at: now })) },
     chat_sessions: { sessions: [{ key: 'L:res1', service: 'claude', provider: 'claude', state: 'idle', cwd: 'C:/x/나비', project: '나비', title: '', busy: false, started_at: now, last_at: now, resident: res }], hidden: [] },
     chat_history: { items: [{ id: 'u1', role: 'user', text: '이번 주 현황 보고 써 줘', at: now }, { id: 'a1', role: 'assistant', text: '## 현황 보고\n**전체 상태:** 순항\n\n- 항목 하나\n- 항목 둘\n\n다음 주 계획은 아래와 같아요.', at: now }], next_cursor: null },
@@ -72,7 +75,7 @@ function scan(MIN) {
   /** 요소의 보이는 부분. @returns {?{t: number, b: number, l: number, r: number, tk: string, bk: string}} */
   function ink(e) {
     const s = getComputedStyle(e);
-    if (s.display === 'none' || s.visibility === 'hidden' || +s.opacity < 0.05) return null;
+    if (s.display === 'none' || s.visibility === 'hidden' || +s.opacity < 0.05 || !e.checkVisibility()) return null; // checkVisibility: 접힌 <details> 안처럼 그려지지 않는 것
     const r = e.getBoundingClientRect();
     if (s.display !== 'contents' && (!r.width || !r.height)) return null;
     if (alpha(s.backgroundColor) > 0.04 || s.backgroundImage !== 'none' || /^(img|canvas|svg|input|select|textarea|video|hr)$/i.test(e.tagName)) return { t: r.top, b: r.bottom, l: r.left, r: r.right, tk: 'box', bk: 'box' };
@@ -83,7 +86,11 @@ function scan(MIN) {
     }
     for (const c of kids(e)) if (!/^(absolute|fixed)$/.test(getComputedStyle(c).position)) add(ink(c));
     if (u && s.overflowX !== 'visible') { u.l = Math.max(u.l, r.left); u.r = Math.min(u.r, r.right); } // 잘려서 안 보이는 부분(말줄임·가로 스크롤)은 뺀다
-    if (u && s.overflowY !== 'visible') { u.t = Math.max(u.t, r.top); u.b = Math.min(u.b, r.bottom); }
+    if (u && s.overflowY !== 'visible') { // 스크롤 영역: 내용이 더 있는 쪽('cut')은 스크롤 위치에 따라 달라지므로 간격을 따지지 않는다
+      u.t = Math.max(u.t, r.top); u.b = Math.min(u.b, r.bottom);
+      if (e.scrollTop > 0) u.tk = 'cut';
+      if (e.scrollHeight - e.scrollTop - e.clientHeight > 1) u.bk = 'cut';
+    }
     const top = line(s, 'Top'), bot = line(s, 'Bottom');
     if ((top || bot) && !u) u = { t: r.top, b: r.bottom, l: r.left, r: r.right, tk: 'box', bk: 'box' };
     if (u && top) { u.t = r.top; u.tk = 'box'; u.l = r.left; u.r = r.right; }
@@ -102,7 +109,7 @@ function scan(MIN) {
       if (!k) continue;
       let up = null;
       for (const p of flow) if (p.k.t < k.t - 0.5 && Math.min(p.k.r, k.r) - Math.max(p.k.l, k.l) > 2 && (!up || p.k.b > up.k.b)) up = p;
-      if (up) { const gap = k.t - up.k.b, min = up.k.bk === 'text' && k.tk === 'text' ? 0 : MIN; if (gap < min - 0.5) out.push({ a: name(up.c), b: name(c), gap: Math.round(gap * 10) / 10 }); }
+      if (up && up.k.bk !== 'cut' && k.tk !== 'cut') { const gap = k.t - up.k.b, min = up.k.bk === 'text' && k.tk === 'text' ? 0 : MIN; if (gap < min - 0.5) out.push({ a: name(up.c), b: name(c), gap: Math.round(gap * 10) / 10 }); }
       flow.push({ c, k });
     }
   })(document.body);
@@ -110,7 +117,7 @@ function scan(MIN) {
 }
 
 const OFFICE = '/office/index.html?nointro';
-const click = (p, sel, text) => (text ? p.locator(sel, { hasText: text }) : p.locator(sel)).first().click({ timeout: 5000 });
+const click = (p, sel, text) => (text ? p.locator(sel, { hasText: text }) : p.locator(sel)).first().dispatchEvent('click', {}, { timeout: 5000 }); // 3D 화면이 계속 그려져 '멈출 때까지 기다리는' 누르기는 시간 초과가 난다
 /** 장면: [이름, 주소, 가짜 Tauri 옵션, 여는 순서(p, check) — check(이름) 을 부를 때마다 그 화면을 검사한다] */
 const SCENES = [
   ['office', OFFICE, {}, async (p, check) => {
@@ -132,6 +139,10 @@ const SCENES = [
     await click(p, '.res-pane .chat-link >> nth=2'); await p.waitForTimeout(300); await check('ask');
   }],
   ['team-new', OFFICE, {}, async (p, check) => { await click(p, '.team-btn'); await p.waitForTimeout(1000); await check('create'); }],
+  ['team-room', OFFICE, { team: true }, async (p, check) => {
+    await p.evaluate(() => OfficeTeam.open('t1')); await p.waitForTimeout(1200); await check('chat'); // 대화 + 회의록 파일 카드
+    await click(p, '.team-tabs button >> nth=1'); await p.waitForTimeout(500); await check('minutes'); // 회의록(요약·결정·할 일)
+  }],
   ['update', OFFICE, { notes: true }, async (p, check) => { await p.waitForSelector('.ap-card', { timeout: 8000 }); await check('notes'); }],
   ['tour', OFFICE, { tour: true }, async (p, check) => { await p.evaluate(() => { if (!OfficeTour.isOpen()) OfficeTour.start(); }); await p.waitForTimeout(1200); await check('first'); }],
   ['usage', OFFICE, { plain: true }, async (p, check) => { await click(p, '.sb-ov'); await click(p, '.ov-more'); await p.waitForTimeout(800); await check('detail'); }],
@@ -142,7 +153,7 @@ const SCENES = [
   ['notify', '/notify.html', { plain: true }, async (p, check) => { await check('alerts'); }],
 ];
 
-const browser = await chromium.launch(process.env.UI_BROWSER ? { executablePath: process.env.UI_BROWSER } : { channel: process.env.UI_CHANNEL || 'chrome' });
+const browser = await chromium.launch(); // Playwright 가 받아 둔 Chromium 만 쓴다(설치된 Edge·Chrome 은 띄우지 않는다)
 const bad = new Map();
 let broken = 0;
 for (const [sceneName, url, opt, steps] of SCENES) {
@@ -150,14 +161,14 @@ for (const [sceneName, url, opt, steps] of SCENES) {
   const ctx = await browser.newContext({ viewport: { width: +arg('--width') || 1360, height: 900 }, colorScheme: process.argv.includes('--dark') ? 'dark' : 'light' });
   const p = await ctx.newPage();
   p.on('pageerror', (e) => console.log(`  [${sceneName}] 페이지 오류: ${e.message.slice(0, 160)}`));
-  await p.addInitScript(fake, opt);
+  await p.addInitScript(fake, { ...opt, lang: arg('--lang') });
   const check = async (step) => {
     const found = await p.evaluate(scan, MIN);
     for (const f of found) { const k = `${f.a} ↕ ${f.b}`; if (!bad.has(k)) bad.set(k, { ...f, at: `${sceneName}/${step}` }); }
     if (shots) { fs.mkdirSync(shots, { recursive: true }); await p.screenshot({ path: path.join(shots, `${sceneName}-${step}.png`) }); }
     console.log(`${sceneName}/${step}: ${found.length}`);
   };
-  try { await p.goto(BASE + url); await p.waitForTimeout(url.includes('office') ? 6000 : 1500); await steps(p, check); } catch (e) { broken++; console.log(`  [${sceneName}] 장면을 끝까지 열지 못함: ${String(e.message).split('\n')[0]}`); }
+  try { await p.goto(BASE + url); if (url === OFFICE) await p.waitForSelector('#statusbar .sb-rep', { state: 'attached', timeout: 60000 }); /* 사무실이 다 뜬 표시(상태 바 맨 끝 단추) */ await p.waitForTimeout(2500); await steps(p, check); } catch (e) { broken++; console.log(`  [${sceneName}] 장면을 끝까지 열지 못함: ${String(e.message).split('\n')[0]}`); }
   await ctx.close();
 }
 await browser.close(); server.close();
