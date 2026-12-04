@@ -11,7 +11,7 @@
 use crate::appserver::AppServer;
 use crate::jobobj::Job;
 use crate::chatstore::{self, Resident, SavedChat};
-use crate::{chatlog, codex, config, local, office, permit, runner_agy, runner_claude, runner_codex, skills};
+use crate::{chatlog, codex, config, local, office, permit, resident, runner_agy, runner_claude, runner_codex, skills};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -742,8 +742,8 @@ pub struct Session {
     pub job_of: Option<String>,
     /// 이 턴이 예약(무인) 실행인지 — `chat_send` 가 턴마다 덮어쓴다.
     pub unattended: bool,
-    /// 진행 중인 예약 실행(주인 rid, 작업 id).
-    pub run: Option<(String, String)>,
+    /// 진행 중인 예약 실행(`resident::finish_runs` 가 턴이 끝나면 닫는다).
+    pub run: Option<resident::RunTag>,
     /// 이 턴에서 무인이라 바로 거절한 결재 수(`Run::denied`).
     pub denied: u32,
 }
@@ -927,8 +927,13 @@ fn saved_of(s: &Session) -> Option<SavedChat> {
     })
 }
 
-/// 화면이 보낸 새 상시근로자 프로필을 검사하고 정리한다(이름 1~40자, 포지션 3종, 스킬 프리셋 또는 직접 입력 8KB). 작업·기록은 비우고 rid 를 새로 매긴다.
+/// 화면이 보낸 새 상시근로자 프로필: 검사·정리한 뒤 작업·기록은 비우고 rid 를 새로 매긴다.
 fn new_resident(r: Resident) -> Result<Resident, String> {
+    Ok(Resident { rid: new_uuid(), keep: false, paused: false, jobs: Vec::new(), runs: Vec::new(), ..check_profile(r)? })
+}
+
+/// 상시근로자 프로필 검사·정리(이름 1~40자, 포지션 3종, 스킬 프리셋 또는 직접 입력 8KB). 이름·포지션·스킬만 바꿔 돌려준다.
+pub fn check_profile(r: Resident) -> Result<Resident, String> {
     let name = r.name.trim().to_string();
     if name.is_empty() || name.chars().count() > 40 {
         return Err("bad_name".into());
@@ -941,7 +946,7 @@ fn new_resident(r: Resident) -> Result<Resident, String> {
     if skill.preset.as_deref().is_some_and(|p| !skills::known(p)) || skill.custom.as_ref().is_some_and(|c| c.len() > skills::CUSTOM_MAX) {
         return Err("bad_skill".into());
     }
-    Ok(Resident { rid: new_uuid(), name, breed: r.breed, position: r.position, keep: false, paused: false, skill, jobs: Vec::new(), runs: Vec::new() })
+    Ok(Resident { name, skill, ..r })
 }
 
 /// 상시근로자의 기본 작업 폴더 `문서/Meowffice/<이름>` 을 만들고 경로를 돌려준다(앱 데이터 폴더는 작업 폴더로 거부되므로 문서 폴더).
@@ -982,8 +987,15 @@ impl Runner {
         let mut live = 0;
         let mut g = self.sessions.lock().unwrap();
         let mut saved = self.saved.lock().unwrap();
-        for c in list {
+        let mut quit = 0;
+        for mut c in list {
             let key = c.service.key(&c.id);
+            // 실행 중에 앱이 꺼진 예약 실행은 다음 시작 때 닫는다
+            for x in c.resident.iter_mut().flat_map(|r| r.runs.iter_mut()).filter(|x| x.result == "running") {
+                x.result = "interrupted".into();
+                x.error = Some("app_quit".into());
+                quit += 1;
+            }
             // 상시근로자는 마지막 활동과 무관하게 늘 사무실에 있다
             let resident = c.resident.is_some();
             if (resident || chatstore::since(&c.last_at) < PRUNE_AFTER) && !g.contains_key(&key) {
@@ -995,7 +1007,11 @@ impl Runner {
             }
             saved.insert(key, c);
         }
-        log::info!("대화 보관함: {n}개 읽음, {live}개 되살림");
+        log::info!("대화 보관함: {n}개 읽음, {live}개 되살림, 앱 종료로 끊긴 예약 실행 {quit}개");
+        drop((g, saved));
+        if quit > 0 {
+            self.flush();
+        }
     }
 
     /// 세션 정보를 보관함에 적는다(`sessions` 잠금을 쥔 채 호출). 바뀌었으면 true.
@@ -1020,7 +1036,7 @@ impl Runner {
     }
 
     /// 열쇠의 세션 정보를 보관함에 적고, 바뀌었으면 파일에 쓴다.
-    fn persist(&self, key: &str) {
+    pub(crate) fn persist(&self, key: &str) {
         let changed = {
             let g = self.sessions.lock().unwrap();
             g.get(key).is_some_and(|s| self.remember(s))
@@ -1246,6 +1262,9 @@ impl Runner {
                 s.approvals.clear();
                 s.reqs.clear();
                 s.interrupting_since = None;
+                if let Some(r) = s.run.as_mut() {
+                    r.outcome = Some(outcome);
+                }
                 if outcome == Outcome::Done {
                     s.live.clear();
                     s.live_bytes = 0;
@@ -1414,6 +1433,7 @@ impl Runner {
         let (service, id, project) = {
             let g = self.sessions.lock().unwrap();
             match g.get(key) {
+                Some(s) if s.run.is_some() => return, // 예약 실행: 알림·간식은 `resident::finish_runs` 가 주인 고양이 몫으로 한 번
                 Some(s) => (s.service, s.id.clone(), project_of(&s.cwd)),
                 None => return,
             }
@@ -1709,6 +1729,11 @@ impl Runner {
 
     /// `chat_send`: 판정 재확인 후 턴을 시작한다. 거부 사유는 `view_only`·`busy_limit`·`empty`·`not_found` 코드 문자열.
     pub fn chat_send(self: &Arc<Self>, key: &str, text: &str) -> Result<(), String> {
+        self.chat_send_run(key, text, None)
+    }
+
+    /// `chat_send` + 예약 실행 표식. `run` 이 있으면 이 턴은 무인(결재 카드 없이 거절)이고, 턴 시작과 같은 잠금 안에서 표식을 붙인다.
+    pub fn chat_send_run(self: &Arc<Self>, key: &str, text: &str, run: Option<resident::RunTag>) -> Result<(), String> {
         let text = text.trim().to_string();
         if text.is_empty() {
             return Err("empty".into());
@@ -1740,6 +1765,7 @@ impl Runner {
             Agy(runner_agy::Plan),
             Codex,
         }
+        let mut run = run;
         let (acts, start) = {
             let mut g = self.sessions.lock().unwrap();
             let s = g.get_mut(key).ok_or("not_found")?;
@@ -1754,6 +1780,11 @@ impl Runner {
                 s.last_event = Instant::now();
                 s.quiet_noted = false;
                 s.warned_writer = false;
+                s.unattended = run.is_some();
+                s.denied = 0;
+                if run.is_some() {
+                    s.run = run.take();
+                }
                 let ctl = if s.service == Service::Antigravity { TurnCtl::with_gate(config::new_token()) } else { TurnCtl::new() };
                 s.ctl = Some(ctl.clone());
                 self.own(&s.id);
@@ -1860,7 +1891,8 @@ impl Runner {
                 }
                 return Ok(());
             };
-            if s.state.is_active() {
+            // 상시근로자: 예약 실행 대화가 일하는 중이어도 해고하지 않는다
+            if s.state.is_active() || s.resident.as_ref().is_some_and(|r| g.values().any(|x| x.job_of.as_deref() == Some(r.rid.as_str()) && x.state.is_active())) {
                 return Err("turn_running".into());
             }
             let r = (s.service, s.id.clone(), s.codex_loaded);
@@ -1925,6 +1957,11 @@ impl Runner {
         }
         if n % 30 == 0 {
             self.prune();
+        }
+        // 예약 실행: 끝난 것 닫기·30분 상한(매초), 예정 판정(시작 90초 뒤부터 20초마다)
+        resident::finish_runs(self);
+        if n >= 90 && n % 20 == 0 {
+            resident::sched_tick(self);
         }
     }
 

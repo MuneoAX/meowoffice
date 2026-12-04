@@ -52,6 +52,7 @@ mod providers;
 mod ptokens;
 mod relay;
 mod remotelog;
+mod resident;
 mod runner;
 mod runner_agy;
 mod runner_claude;
@@ -1562,6 +1563,33 @@ pub(crate) fn chat_turn_done(app: &AppHandle, provider: &str, session: &str, pro
         });
         alerts_changed(app);
     }
+}
+
+/// 상시근로자 예약 실행이 끝남: 알림 카드(서비스 무관, 고양이마다 한 장을 바꿔 씀)와, 마쳤으면 주인 고양이 몫 간식·보고 연출.
+///
+/// # 인자
+/// - `provider`·`session`: 주인 고양이(본 대화)의 서비스·세션 id
+/// - `title`: "이름 · 작업 제목"
+/// - `done`: 마침(간식) / 실패·자동 꺼짐
+///
+/// # 참조
+/// `resident::finish_runs`·`resident::sched_tick` 이 호출.
+pub(crate) fn sched_alert(app: &AppHandle, provider: &str, session: &str, title: &str, message: &str, done: bool) {
+    if done {
+        turn_done_treat(app, "예약 업무 완료", provider, session);
+    }
+    let now = Utc::now();
+    app.state::<AppState>().alerts.lock().unwrap().add_local(alerts::Alert {
+        key: format!("sched:{session}@{}", now.timestamp_millis()),
+        id: format!("sched:{session}"),
+        title: title.to_string(),
+        message: message.to_string(),
+        state: "done".into(),
+        env: "local".into(),
+        updated_at: now.to_rfc3339_opts(SecondsFormat::Secs, true),
+        ..Default::default()
+    });
+    alerts_changed(app);
 }
 
 /// 채팅 실행기가 Claude 세션에 새 메시지를 보낼 때 — 그 세션(에이전트 포함)의 로컬 알림("응답 완료" 등)을 해소한다.
@@ -4028,6 +4056,9 @@ fn main() {
             runner::chat_close,
             chatstore::team_store_load,
             skills::skill_presets,
+            resident::resident_get,
+            resident::resident_save,
+            resident::resident_run,
             chatstore::team_store_save,
             chatstore::minutes_save,
             chatstore::minutes_open,
