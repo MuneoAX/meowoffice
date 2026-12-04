@@ -38,7 +38,7 @@ const OfficeChat = (() => {
 
   /** @type {ChatOpts} */
   let o = null;
-  let dock, headEl, tabsEl, infoEl, paneEl, bannerEl, listEl, latestBtn, olderBtn, costEl, formEl, ta, sendBtn, menuEl;
+  let dock, headEl, tabsEl, infoEl, paneEl, jobsEl, bannerEl, listEl, latestBtn, olderBtn, costEl, formEl, ta, sendBtn, menuEl;
   let cur = null; // 지금 도크에 보이는 열쇠
   let tab = (() => { try { return localStorage.getItem('office.chatTab') === 'info' ? 'info' : 'chat'; } catch (e) { return 'chat'; } })();
   let curInfo = null; // 패널이 준 고양이 정보 { c, logo, chip }
@@ -68,6 +68,7 @@ const OfficeChat = (() => {
     return 'claude';
   }
   // Antigravity 는 이 앱이 만든 대화(실행기 목록·연 적 있는 세션)만 말을 걸 수 있다 — IDE 대화는 보기만
+  const isRes = (key) => !!(key && o && o.chatInfo && o.chatInfo(key) && o.chatInfo(key).resident); // 상시근로자 고양이인지
   const capable = (key) => svcOf(key) !== 'antigravity' || !!(o && o.chatInfo && o.chatInfo(key)) || !!(S.get(key) && S.get(key).meta);
   const live = () => !!(o && o.invoke);
   /**
@@ -818,11 +819,14 @@ const OfficeChat = (() => {
    */
   function setTab(name) {
     if (name === 'chat' && cur && !capable(cur)) name = 'info';
+    if (name === 'jobs' && !isRes(cur)) name = 'info'; // '예약' 탭은 상시근로자만
     tab = name;
     try { localStorage.setItem('office.chatTab', name); } catch (e) { /* 무시 */ }
     for (const b of tabsEl.querySelectorAll('button')) { const on = b.dataset.tab === name; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); }
     infoEl.hidden = name !== 'info';
     paneEl.hidden = name !== 'chat';
+    jobsEl.hidden = name !== 'jobs';
+    if (name === 'jobs' && cur && typeof OfficeResident !== 'undefined') OfficeResident.show(jobsEl, cur, { changed: () => { if (o.onChanged) o.onChanged(cur); }, close: doClose });
     if (name === 'chat' && cur) {
       const s = model(cur);
       if (!s.loaded && !s.loading) load(s); else paintAll(s);
@@ -845,7 +849,7 @@ const OfficeChat = (() => {
     const same = cur === key && !dock.hidden;
     if (!same) { saveDraft(); cur = key; lastInfoHtml = ''; if (!curInfo || curInfo.c.id !== key) curInfo = null; infoEl.replaceChildren(); }
     dock.hidden = false;
-    for (const b of tabsEl.querySelectorAll('button')) b.disabled = b.dataset.tab === 'chat' && !capable(key);
+    for (const b of tabsEl.querySelectorAll('button')) { b.disabled = b.dataset.tab === 'chat' && !capable(key); if (b.dataset.tab === 'jobs') b.hidden = !isRes(key); }
     setDockVar(true);
     if (forceTab) setTab(forceTab);
     else if (!same) setTab(capable(key) ? tab : 'info'); else paintHead();
@@ -880,7 +884,7 @@ const OfficeChat = (() => {
   function showExtra() {
     if (!dock || !extraEl) return;
     saveDraft(); cur = null; curInfo = null; menuEl.hidden = true; clearInterval(pollTimer);
-    for (const x of [headEl, tabsEl, infoEl, paneEl]) x.hidden = true;
+    for (const x of [headEl, tabsEl, infoEl, paneEl, jobsEl]) x.hidden = true;
     extraEl.hidden = false; dock.hidden = false; setDockVar(true);
   }
   /**
@@ -1225,13 +1229,14 @@ const OfficeChat = (() => {
     dock = el('section', 'chat-dock'); dock.id = 'chatDock'; dock.hidden = true;
     headEl = el('header', 'chat-head');
     tabsEl = el('nav', 'chat-tabs'); tabsEl.setAttribute('role', 'tablist');
-    for (const [k, lab] of [['info', 'chat.tab.info'], ['chat', 'chat.tab.chat']]) {
+    for (const [k, lab] of [['info', 'chat.tab.info'], ['chat', 'chat.tab.chat'], ['jobs', 'chat.tab.jobs']]) {
       const b = el('button', null, tr(lab)); b.type = 'button'; b.dataset.tab = k; b.setAttribute('role', 'tab');
       b.addEventListener('click', () => setTab(k));
       tabsEl.appendChild(b);
     }
     infoEl = el('div', 'chat-info wg-b');
     paneEl = el('div', 'chat-pane');
+    jobsEl = el('div', 'chat-info wg-b res-pane'); jobsEl.hidden = true; // 상시근로자 '예약' 탭 (resident.js 가 그림)
     bannerEl = el('div', 'chat-bans');
     const wrap = el('div', 'chat-listw');
     listEl = el('div', 'chat-list');
@@ -1255,7 +1260,7 @@ const OfficeChat = (() => {
     open.addEventListener('click', () => { menuEl.hidden = true; if (cur && o.openTarget) o.openTarget(cur); });
     menuEl.appendChild(open);
     paneEl.append(bannerEl, olderBtn, wrap, costEl, formEl);
-    dock.append(headEl, tabsEl, infoEl, paneEl, menuEl);
+    dock.append(headEl, tabsEl, infoEl, paneEl, jobsEl, menuEl);
     o.widgets.appendChild(dock);
 
     listEl.addEventListener('scroll', () => {
