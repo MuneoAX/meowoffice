@@ -105,7 +105,7 @@ const CatModel = (() => {
     standard: { file: 'cat_standard.glb', sitDrop: 0.14, ear: 1, quad: true, gait: { walk: [1.0, 0.246], carry: [1.0, 0.248], walk4: [0.8, 0.238] } },
     foldear: { file: 'cat_foldear.glb', sitDrop: 0.12, ear: 0.3, quad: true, gait: { walk: [1.0, 0.207], carry: [1.0, 0.211], walk4: [0.8, 0.199] } },
     longhair: { file: 'cat_longhair.glb', sitDrop: 0.10, ear: 1, quad: false, gait: { walk: [1.0, 0.187], carry: [1.0, 0.19], walk4: [0.8, 0.187] } },
-    // ai: AI 로 만든 고양이(품종마다 파일·자체 텍스처, 힉스필드 리깅 사람형 뼈). 뼈 회전·크기·위치는 코드로 손대지 않고 동작만 재생한다. speed = 걷는 속도(m/s), 동작 이름은 AI_CLIP 으로 옮긴다
+    // ai: 지금 쓰는 고양이 v2(봉제 인형 치비, scripts/build-cat-v2.mjs 가 체형 4개와 품종 무늬를 만든다. 사람형 뼈 이름, 체형마다 파일·자체 텍스처). 뼈 회전·크기·위치는 코드로 손대지 않고 동작만 재생한다. speed = 걷는 속도(m/s), 동작 이름은 AI_CLIP 으로 옮긴다
     ai: { file: null, ai: true, sitDrop: 0.065, ear: 0, quad: false, gait: { walk: [1.0, 0.32], carry: [1.0, 0.32], walk4: [0.8, 0.31] } }, // 옛 동작을 옮겨 씀(scripts/retarget-old-anims.mjs): 앉기는 엉덩이를 그대로 두고 다리만 접으므로 모델째 내림, 보폭 = 옛 보폭 × 엉덩이 높이 비
     shortleg: { file: 'cat_shortleg.glb', sitDrop: 0.06, ear: 1, quad: false, legScale: 0.7, gait: { walk: [1.0, 0.15], carry: [1.0, 0.151], walk4: [0.8, 0.15] } },
   };
@@ -115,23 +115,23 @@ const CatModel = (() => {
    * @type {Object<string, BreedInfo>}
    */
   const BREEDS = {
-    siamese: { body: 'ai', file: 'ai/korean_cheese.glb', skin: 'ai/skins/siamese.webp' }, // 옛 무늬를 AI 치즈 모델에 옮긴 그림(scripts/ai-skin-transfer.mjs)
-    russian_blue: { body: 'ai', file: 'ai/korean_cheese.glb', skin: 'ai/skins/russian_blue.webp' }, // 옛 무늬를 AI 치즈 모델에 옮긴 그림(scripts/ai-skin-transfer.mjs)
-    persian: { body: 'ai', file: 'ai/persian.glb' }, // AI 장모형 기본 모델(Tripo 생성·리깅)
-    scottish_fold: { body: 'ai', file: 'ai/scottish_fold.glb' }, // AI 접힌귀형 기본 모델
-    munchkin: { body: 'ai', file: 'ai/munchkin.glb' }, // AI 짧은다리형 기본 모델
-    maine_coon: { body: 'ai', file: 'ai/persian.glb', skin: 'ai/skins/maine_coon.webp' }, // 옛 무늬를 AI 페르시안 모델에 옮긴 그림(scripts/ai-skin-transfer.mjs)
-    bengal: { body: 'ai', file: 'ai/korean_cheese.glb', skin: 'ai/skins/bengal.webp' }, // 옛 무늬를 AI 치즈 모델에 옮긴 그림(scripts/ai-skin-transfer.mjs)
-    sphynx: { body: 'ai', file: 'ai/korean_cheese.glb', skin: 'ai/skins/sphynx.webp' }, // 옛 무늬를 AI 치즈 모델에 옮긴 그림(scripts/ai-skin-transfer.mjs)
-    ragdoll: { body: 'ai', file: 'ai/persian.glb', skin: 'ai/skins/ragdoll.webp' }, // 옛 무늬를 AI 페르시안 모델에 옮긴 그림(scripts/ai-skin-transfer.mjs)
-    norwegian_forest: { body: 'ai', file: 'ai/persian.glb', skin: 'ai/skins/norwegian_forest.webp' }, // 옛 무늬를 AI 페르시안 모델에 옮긴 그림(scripts/ai-skin-transfer.mjs)
-    turkish_angora: { body: 'ai', file: 'ai/persian.glb', skin: 'ai/skins/turkish_angora.webp' }, // 옛 무늬를 AI 페르시안 모델에 옮긴 그림(scripts/ai-skin-transfer.mjs)
-    korean_cheese: { body: 'ai', file: 'ai/korean_cheese.glb' },
-    korean_tabby: { body: 'ai', file: 'ai/korean_cheese.glb', skin: 'ai/skins/korean_tabby.webp' }, // 옛 무늬를 AI 치즈 모델에 옮긴 그림(scripts/ai-skin-transfer.mjs)
-    korean_calico: { body: 'ai', file: 'ai/korean_cheese.glb', skin: 'ai/skins/korean_calico.webp' }, // 옛 무늬를 AI 치즈 모델에 옮긴 그림(scripts/ai-skin-transfer.mjs)
-    korean_tuxedo: { body: 'ai', file: 'ai/korean_cheese.glb', skin: 'ai/skins/korean_tuxedo.webp' }, // 옛 무늬를 AI 치즈 모델에 옮긴 그림(scripts/ai-skin-transfer.mjs)
-    american_shorthair: { body: 'ai', file: 'ai/korean_cheese.glb', skin: 'ai/skins/american_shorthair.webp' }, // 옛 무늬를 AI 치즈 모델에 옮긴 그림(scripts/ai-skin-transfer.mjs)
-    boss: { body: 'ai', file: 'ai/korean_cheese.glb', skin: 'ai/skins/boss.webp' }, // 옛 무늬를 AI 치즈 모델에 옮긴 그림(scripts/ai-skin-transfer.mjs)
+    siamese: { body: 'ai', file: 'ai/korean_cheese.glb', skin: 'ai/skins/siamese.webp' }, // 일반형에 품종 무늬만 바꿔 끼움
+    russian_blue: { body: 'ai', file: 'ai/korean_cheese.glb', skin: 'ai/skins/russian_blue.webp' }, // 일반형에 품종 무늬만 바꿔 끼움
+    persian: { body: 'ai', file: 'ai/persian.glb' }, // 장모형 기본 모델
+    scottish_fold: { body: 'ai', file: 'ai/scottish_fold.glb' }, // 접힌귀형 기본 모델
+    munchkin: { body: 'ai', file: 'ai/munchkin.glb' }, // 짧은다리형 기본 모델
+    maine_coon: { body: 'ai', file: 'ai/persian.glb', skin: 'ai/skins/maine_coon.webp' }, // 장모형에 품종 무늬만 바꿔 끼움
+    bengal: { body: 'ai', file: 'ai/korean_cheese.glb', skin: 'ai/skins/bengal.webp' }, // 일반형에 품종 무늬만 바꿔 끼움
+    sphynx: { body: 'ai', file: 'ai/korean_cheese.glb', skin: 'ai/skins/sphynx.webp' }, // 일반형에 품종 무늬만 바꿔 끼움
+    ragdoll: { body: 'ai', file: 'ai/persian.glb', skin: 'ai/skins/ragdoll.webp' }, // 장모형에 품종 무늬만 바꿔 끼움
+    norwegian_forest: { body: 'ai', file: 'ai/persian.glb', skin: 'ai/skins/norwegian_forest.webp' }, // 장모형에 품종 무늬만 바꿔 끼움
+    turkish_angora: { body: 'ai', file: 'ai/persian.glb', skin: 'ai/skins/turkish_angora.webp' }, // 장모형에 품종 무늬만 바꿔 끼움
+    korean_cheese: { body: 'ai', file: 'ai/korean_cheese.glb' }, // 일반형 기본 모델
+    korean_tabby: { body: 'ai', file: 'ai/korean_cheese.glb', skin: 'ai/skins/korean_tabby.webp' }, // 일반형에 품종 무늬만 바꿔 끼움
+    korean_calico: { body: 'ai', file: 'ai/korean_cheese.glb', skin: 'ai/skins/korean_calico.webp' }, // 일반형에 품종 무늬만 바꿔 끼움
+    korean_tuxedo: { body: 'ai', file: 'ai/korean_cheese.glb', skin: 'ai/skins/korean_tuxedo.webp' }, // 일반형에 품종 무늬만 바꿔 끼움
+    american_shorthair: { body: 'ai', file: 'ai/korean_cheese.glb', skin: 'ai/skins/american_shorthair.webp' }, // 일반형에 품종 무늬만 바꿔 끼움
+    boss: { body: 'ai', file: 'ai/korean_cheese.glb', skin: 'ai/skins/boss.webp' }, // 일반형에 품종 무늬만 바꿔 끼움
   };
   /**
    * 체형 키 → 불러온 glb 컨테이너 (불러오기에 실패한 체형은 없음).
@@ -609,6 +609,8 @@ positionUpdated += normalUpdated * ${OUTLINE_W.toFixed(4)};
    * 단계는 빛의 세기에 비례해 나누므로 낮·밤 조명이 바뀌어도 그대로 맞는다. 색(텍스처)은 그대로, 명암만 만화처럼.
    */
   let ToonPlugin = null;
+  /** v2 봉제 인형 고양이는 참고 그림대로 부드러운 명암·외곽선 없음. true 면 옛 카툰 3단 명암·외곽선을 다시 쓴다 */
+  const TOON = false;
   const TOON_BANDS = 3;
   const OUTLINE_W = 0.006, OUTLINE_C = BABYLON.Color3.FromHexString('#3a2824'); // 외곽선 굵기(m)·색
   function toonPlugin() {
@@ -650,7 +652,7 @@ positionUpdated += normalUpdated * ${OUTLINE_W.toFixed(4)};
         const TP = toonPlugin();
         c.materials.forEach((m) => {
           m.metadata = { ...(m.metadata || {}), shared: true };
-          if (TP && m instanceof BABYLON.PBRMaterial) { new TP(m); m.specularIntensity = 0.3; } // 카툰 명암, 번들거림 줄임
+          if (TOON && TP && m instanceof BABYLON.PBRMaterial) { new TP(m); m.specularIntensity = 0.3; } // 카툰 명암, 번들거림 줄임
         });
         for (const me of c.meshes) if (me.skeleton && !face[key]) faceAI(me, key);
         // 입(scripts/mouth-ai.mjs): 입 선을 따라 갈라 둔 메시 + 아래턱이 내려가는 모양 변형 mouthOpen. 입속·혀를 그 자리에 둔다
@@ -893,7 +895,7 @@ positionUpdated += normalUpdated * ${OUTLINE_W.toFixed(4)};
     if (breed === 'boss') makeTie(scene, cat, model);
     model.ckey = key;
     makeMouth(scene, cat, model, body);
-    if (ai) {
+    if (ai && TOON) {
       for (const m of meshes) if (m.skeleton) toonOutline(scene, m, cat);
     }
     return model;
@@ -1060,7 +1062,7 @@ positionUpdated += normalUpdated * ${OUTLINE_W.toFixed(4)};
     const pos = me && me.getVerticesData(BABYLON.VertexBuffer.PositionKind);
     if (!neck || !pos) return;
     const inv = BABYLON.Matrix.Invert(cat.root.computeWorldMatrix(true));
-    const ny = V3.TransformCoordinates(neck.getAbsolutePosition(), inv).y + 0.015;
+    const ny = V3.TransformCoordinates(neck.getAbsolutePosition(), inv).y - 0.06; // v2: 목은 큰 머리 밑에 묻혀 안 보인다 → 턱 아래 가슴에
     const Wm = me.computeWorldMatrix(true).multiply(inv), v = new V3();
     let front = -Infinity;
     for (let i = 0; i < pos.length; i += 3) { V3.TransformCoordinatesFromFloatsToRef(pos[i], pos[i + 1], pos[i + 2], Wm, v); if (Math.abs(v.x) < 0.03 && Math.abs(v.y - ny) < 0.015) front = Math.max(front, -v.z); }
