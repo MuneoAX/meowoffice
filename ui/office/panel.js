@@ -179,6 +179,7 @@ const OfficePanel = (() => {
   const hhmm = (iso) => { const d = new Date(iso); return isNaN(d) ? '-' : d.toLocaleTimeString(lc(), { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }); };
 
   let wOver, wCats, wAlerts, wSel, clockEl, bellBtn;
+  let rowOrder = []; // 업무 현황 줄 순서(고양이 id) — 마우스가 목록 위에 있을 때 재정렬을 미루는 데 씀
   /**
    * 패널 위젯을 만들어 무대(stage)에 붙인다.
    * 위쪽 막대(Live·시계·낮밤·날씨·알림 단추)와 카드 3장(현황·업무 현황·최근 알림)·고른 고양이 카드를 만들고, 클릭 위임(탭·열기·행 선택·상세 닫기)·날씨 표시·1초 시계를 건다. 카드 끌기·저장 위치는 layoutInit.
@@ -941,7 +942,14 @@ const OfficePanel = (() => {
      * @returns {number} epoch ms
      */
     const when = (c) => Date.parse(c.lastAt || c.startedAt || '') || 0;
-    const rows = cats.slice().sort((a, b) => order(a) - order(b) || when(b) - when(a) || String(a.title || a.project).localeCompare(String(b.title || b.project))).map((c) => {
+    let sorted = cats.slice().sort((a, b) => order(a) - order(b) || when(b) - when(a) || String(a.title || a.project).localeCompare(String(b.title || b.project)));
+    // 마우스가 업무 현황 위에 있는 동안은 순서를 붙잡아 둔다(상태가 바뀌어 줄이 움직이면 같은 자리를 눌러 다른 고양이가 열림). 새로 온 고양이는 맨 뒤
+    if (wCats.matches(':hover') && rowOrder.length) {
+      const at = (c) => { const i = rowOrder.indexOf(c.id); return i < 0 ? rowOrder.length : i; };
+      sorted = sorted.map((c, i) => [c, i]).sort((x, y) => at(x[0]) - at(y[0]) || x[1] - y[1]).map((x) => x[0]);
+    }
+    rowOrder = sorted.map((c) => c.id);
+    const rows = sorted.map((c) => {
       const [ptxt, pcol] = PROVIDER[c.provider] || PROVIDER.claude;
       const [dtxt, dcls] = status(c);
       return `<div class="cat-row ${c.id === selected ? 'on' : ''}" data-cat="${esc(c.id)}" title="${t('panel.row.goto')}">

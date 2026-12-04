@@ -997,10 +997,6 @@
     feedBtn.hidden = false;
     feedBtn.style.left = (p.x * scale).toFixed(1) + 'px';
     feedBtn.style.top = (p.y * scale).toFixed(1) + 'px';
-    // 고양이가 위젯·도크 뒤에 있으면 단추가 그 카드 위로 떠 클릭을 가로챈다 — 겹치면 숨긴다(visibility 라 크기 계산은 계속됨)
-    const r = feedBtn.getBoundingClientRect();
-    const under = [...document.querySelectorAll('#widgets .wg, #chatDock')].some((w) => { if (w.hidden) return false; const b = w.getBoundingClientRect(); return b.width && r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top; });
-    feedBtn.style.visibility = under ? 'hidden' : '';
   }
 
   // 한 걸음 진행 (그리기 제외)
@@ -1924,8 +1920,9 @@
   function recentFolders() {
     const out = [];
     const add = (p) => { if (p && !out.includes(p)) out.push(p); };
-    for (const c of chatSeen.values()) add(c.cwd);
-    for (const v of live.sessions.values()) add(v.open && v.open.kind === 'local' && v.open.cwd);
+    // 상시근로자 폴더(문서/Meowffice/<이름>)·예약 실행 대화 폴더는 새 대화의 최근 폴더로 쓰지 않는다
+    for (const c of chatSeen.values()) if (!c.resident) add(c.cwd);
+    for (const [k, v] of live.sessions) if (!hiddenKeys.has(k)) add(v.open && v.open.kind === 'local' && v.open.cwd);
     for (const e of live.ended || []) add(e.open && e.open.kind === 'local' && e.open.cwd);
     return out.slice(0, 8);
   }
