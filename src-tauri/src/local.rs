@@ -958,6 +958,17 @@ pub(crate) fn pid_alive(pid: u32) -> bool {
 mod tests {
     use super::*;
 
+    /// 세션 id: 영숫자·'-' 만, '-' 로 시작하면 거부(옵션으로 읽힘), 경로 글자 거부.
+    #[test]
+    fn session_id_rules() {
+        assert!(valid_session_id("3f2a9c1e-1b2c-4d5e-8f90-123456789abc"));
+        assert!(!valid_session_id(""));
+        assert!(!valid_session_id("-p"));
+        assert!(!valid_session_id("--dangerously-skip-permissions"));
+        assert!(!valid_session_id("../x"));
+        assert!(find_transcript(&std::env::temp_dir(), "-x").is_none());
+    }
+
     /// 내 pid 는 살아 있고, pid 0·끝나서 거둔 자식의 pid 는 아니다.
     #[test]
     fn pid_alive_self_and_missing() {
@@ -1026,11 +1037,16 @@ mod tests {
 /// # 참조
 /// `last_image`·`chatlog::claude_page` 가 호출.
 pub fn find_transcript(claude_dir: &Path, session_id: &str) -> Option<PathBuf> {
-    if session_id.is_empty() || !session_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+    if !valid_session_id(session_id) {
         return None;
     }
     let projects = claude_dir.join("projects");
     std::fs::read_dir(&projects).ok()?.flatten().map(|d| d.path().join(format!("{session_id}.jsonl"))).find(|p| p.is_file())
+}
+
+/// 세션 id 로 받아도 되는 글자인지: 영숫자·'-' 만, 첫 글자가 '-' 면 안 됨(`--resume <id>` 에서 옵션으로 읽히지 않게).
+pub fn valid_session_id(id: &str) -> bool {
+    !id.is_empty() && !id.starts_with('-') && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
 /// 세션 기록에서 마지막으로 받은 이미지(사용자가 붙인 그림·도구 결과 스크린샷 등)를 data URL 로 돌려준다.

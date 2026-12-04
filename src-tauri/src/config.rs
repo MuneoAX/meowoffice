@@ -139,6 +139,11 @@ pub struct Config {
     /// 기본값 "auto". 화면이 `set_lang` 명령으로 바꾼다. 실제 언어 판정은 `i18n::resolve`.
     #[serde(default = "default_lang")]
     pub lang: String,
+    /// 사용자가 신뢰한다고 확인한 작업 폴더(앱 채팅이 폴더 안 Claude 설정·MCP 를 불러도 되는 곳, 그 아래 폴더 포함). `runner::dir_trusted` 가 본다.
+    ///
+    /// 기본값 빈 목록.
+    #[serde(default)]
+    pub trusted_dirs: Vec<String>,
 }
 
 /// `lang` 의 serde 기본값.
@@ -221,6 +226,7 @@ impl Default for Config {
             agy_hook_defaulted: false,
             agy_auto_allow: false,
             lang: default_lang(),
+            trusted_dirs: Vec::new(),
         }
     }
 }

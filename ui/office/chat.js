@@ -90,6 +90,7 @@ const OfficeChat = (() => {
   function errText(kind) {
     if (kind.includes('busy_limit')) return tr('chat.err.busy_limit');
     if (kind.includes('no_gate')) return tr('chat.err.no_gate');
+    if (kind.includes('hook_port')) return tr('chat.err.hook_port');
     if (kind.includes('auth') || kind === 'unauthorized') return tr('chat.err.auth');
     if (kind.includes('limit')) return tr('chat.err.limit', { when: '' }).replace(/\s+이후/, '').replace(/\s*after\s*\./, '.');
     if (kind.includes('exit') || kind.includes('process') || kind.includes('timeout')) return tr('chat.err.exit');
@@ -1128,7 +1129,7 @@ const OfficeChat = (() => {
       card.appendChild(fl);
       if (full && !cwdNow) card.appendChild(el('div', 'chat-svc-n res-fold', folderNote()));
       // 꼭 알아야 하는 경고만 늘 보인다: 처음 쓰는 폴더의 신뢰 안내, 자동 수락 경고(상시근로자에겐 자동 수락이 적용되지 않음)
-      if (st.svc === 'claude' && cwdNow && !recent.includes(cwdNow)) card.appendChild(el('div', 'chat-ban note', tr('chat.trust')));
+      if (st.svc === 'claude') trustNote(card, cwdNow, st, paint);
       if (!full && ((st.svc === 'claude' && cfg && cfg.auto_allow) || (st.svc === 'codex' && codexAuto) || (st.svc === 'antigravity' && cfg && cfg.agy_auto_allow)) && !warned) card.appendChild(el('div', 'chat-ban warn', tr('chat.new.auto_warn')));
       // 옵션 더보기: 승인 방식 · 최근 폴더 · Codex 안내 (평소엔 접어 둔다)
       const moreB = el('button', 'chat-link chat-more', tr(st.more ? 'chat.new.less' : 'chat.new.more')); moreB.type = 'button';
@@ -1169,7 +1170,7 @@ const OfficeChat = (() => {
         if (!full && !st.cwd) return fail('chat.new.no_folder');
         st.busy = true; go.disabled = true;
         try {
-          const args = { service: st.svc, cwd: full ? st.cwdR : st.cwd, mode: st.mode, trustAck: true };
+          const args = { service: st.svc, cwd: full ? st.cwdR : st.cwd, mode: st.mode, trustAck: true, trustDir: !!st.trustIt };
           if (full) args.resident = { name: st.name.trim(), breed: st.breed, position: st.pos, skill: st.skill === 'custom' ? { custom: st.custom } : st.skill === 'none' ? {} : { preset: st.skill } };
           const making = o.invoke('chat_new', args);
           const r = await (LOAD ? LOAD.wrap(making, card, tr('chat.new.calling'), { delay: 120 }) : making); // 고양이를 부르는 동안 창을 덮는다
@@ -1288,6 +1289,31 @@ const OfficeChat = (() => {
   }
 
   /** 항목 그리기 공통 도구 (팀 채팅방 team.js 가 같은 말풍선·마크다운·도구·결재 줄을 쓴다). */
-  const kit = { el, build, paintAsst, paintTool, paintPerm, fillPerm, svcOf, kindOf, errText, autosize: autosizeTa, isBusyState: (st) => BUSY.has(st) };
+  /**
+   * 새 대화 창의 폴더 신뢰 안내: 신뢰하지 않은 폴더면 안내 + '이 폴더 신뢰' 체크(st.trustIt → chat_new 의 trustDir, 앱이 기억).
+   * 폴더별 판정은 st.trusted 에 기억하고, 처음 보는 폴더는 물어본 뒤 다시 그린다.
+   * @param {HTMLElement} card 그릴 곳
+   * @param {string} cwd 작업 폴더(비면 아무것도 안 함)
+   * @param {Object} st 창 상태(trusted·trustIt 를 씀)
+   * @param {function():void} repaint 다시 그리기
+   * @returns {void}
+   */
+  function trustNote(card, cwd, st, repaint) {
+    if (!cwd) return;
+    st.trusted = st.trusted || {};
+    const v = st.trusted[cwd];
+    if (v === undefined) {
+      st.trusted[cwd] = null; // 묻는 중
+      Promise.resolve().then(() => o.invoke('chat_dir_trusted', { cwd })).then((ok) => { st.trusted[cwd] = !!ok; }, () => { st.trusted[cwd] = false; }).then(() => { if (card.isConnected) repaint(); });
+      return;
+    }
+    if (v !== false) return;
+    card.appendChild(el('div', 'chat-ban note', tr('chat.trust')));
+    const l = el('label', 'res-chk'); const c = el('input'); c.type = 'checkbox'; c.checked = !!st.trustIt;
+    c.addEventListener('change', () => { st.trustIt = c.checked; });
+    l.append(c, el('span', '', tr('chat.trust.ok')));
+    card.appendChild(l);
+  }
+  const kit = { el, build, paintAsst, paintTool, paintPerm, fillPerm, svcOf, kindOf, errText, trustNote, autosize: autosizeTa, isBusyState: (st) => BUSY.has(st) };
   return { init, show, hide, isOpen, setInfo, onEvent, openNew, kit, mountExtra, showExtra, extraOpen };
 })();

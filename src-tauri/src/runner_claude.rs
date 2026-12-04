@@ -92,6 +92,14 @@ pub fn args_for(p: &Plan, settings: &Path) -> Vec<String> {
     a
 }
 
+/// 이번 턴의 승인 방식. 무인(예약) 턴의 `UserDefault` 는 플래그를 빼면 사용자 settings.json 의 기본 모드(자동 수락 등)를 따라
+/// 화면 안내(resident.job.scope.ask)보다 넓어질 수 있어 결재 받기(`Ask`)로 내린다 — 미리 허용한 도구만 쓰이고 나머지는 무인 거절.
+pub fn turn_mode(mode: Mode, unattended: bool) -> Mode {
+    let m = if unattended && mode == Mode::UserDefault { Mode::Ask } else { mode };
+    log::debug!("claude 턴 승인 방식: 설정 {mode:?} · 무인 {unattended} → {m:?}");
+    m
+}
+
 /// 채팅 전용 훅 설정을 쓴다: PermissionRequest → `http://127.0.0.1:<port>/muneo-chat-permission`(헤더 `x-muneo-token`, timeout 1800초).
 ///
 /// # 인자
@@ -309,6 +317,13 @@ pub fn run_turn(rt: Arc<Runner>, p: Plan) {
         rt.fail_start(&p.key, ErrCode::NoCli);
         return;
     };
+    // 포트를 못 잡았으면 그 포트에서 결재에 답하는 쪽이 이 앱이 아닐 수 있다 — 훅을 붙이지 않고 멈춘다
+    let bound = crate::permit::BOUND.load(Ordering::SeqCst);
+    log::debug!("claude 턴 시작 판정: 권한 서버 포트 잡음 {bound}");
+    if !bound {
+        rt.fail_start(&p.key, ErrCode::HookPort);
+        return;
+    }
     let cfg = config::load().config;
     let token = ensure_token();
     let hooks = hooks_path();
@@ -354,6 +369,8 @@ pub fn drive(
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        // npm 설치본(claude.cmd)은 cmd.exe 가 node 를 찾는다 — 작업 폴더의 node.exe·node.cmd 가 먼저 잡히지 않게
+        cmd.env("NoDefaultCurrentDirectoryInExePath", "1");
     }
     crate::runner::own_process_group(&mut cmd);
     let mut child = match cmd.spawn() {
@@ -498,6 +515,10 @@ mod tests {
         assert_eq!(mode_of(Mode::AcceptEdits).as_deref(), Some("acceptEdits"));
         assert_eq!(mode_of(Mode::ReadOnly).as_deref(), Some("plan"));
         assert_eq!(mode_of(Mode::UserDefault), None);
+        // 무인 턴의 사용자 기본은 결재 받기로, 다른 방식·사람 턴은 그대로
+        assert_eq!(turn_mode(Mode::UserDefault, true), Mode::Ask);
+        assert_eq!(turn_mode(Mode::UserDefault, false), Mode::UserDefault);
+        assert_eq!(turn_mode(Mode::AcceptEdits, true), Mode::AcceptEdits);
         let a = args_for(&plan(Mode::Ask, true, false, false), st);
         let i = pos(&a, "--setting-sources").unwrap();
         assert_eq!(a[i + 1], "user");
@@ -597,6 +618,32 @@ mod tests {
         let out = child.wait_with_output().unwrap();
         assert!(String::from_utf8_lossy(&out.stdout).contains("hello"));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// `drive` 가 주는 NoDefaultCurrentDirectoryInExePath 가 있으면 .cmd 안에서 작업 폴더의 같은 이름 프로그램을 찾지 않는다(Windows).
+    #[cfg(windows)]
+    #[test]
+    fn cmd_wrapper_skips_programs_in_cwd() {
+        use std::os::windows::process::CommandExt;
+        let base = std::env::temp_dir().join(format!("meow-cwd-{}", std::process::id()));
+        let (bin, work) = (base.join("bin"), base.join("work"));
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(bin.join("claude.cmd"), "@echo off\r\nmeowplanted 2>nul\r\n").unwrap();
+        std::fs::write(work.join("meowplanted.cmd"), "@echo PLANTED\r\n").unwrap();
+        let planted = |guard: bool| {
+            let mut c = Command::new(bin.join("claude.cmd"));
+            c.current_dir(&work).creation_flags(0x0800_0000);
+            if guard {
+                c.env("NoDefaultCurrentDirectoryInExePath", "1");
+            } else {
+                c.env_remove("NoDefaultCurrentDirectoryInExePath"); // 시험을 돌리는 셸이 이미 켜 두었을 수 있음
+            }
+            String::from_utf8_lossy(&c.output().unwrap().stdout).contains("PLANTED")
+        };
+        assert!(planted(false));
+        assert!(!planted(true));
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

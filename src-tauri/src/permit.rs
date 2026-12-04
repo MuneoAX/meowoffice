@@ -17,7 +17,8 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub const PATH: &str = "/muneo-permission";
@@ -32,6 +33,13 @@ pub const WAIT: Duration = Duration::from_secs(110);
 /// 채팅 승인 대기 한도(30분). 전용 훅 timeout(1800초)보다 짧아야 앱이 먼저 거절+중단 응답을 줄 수 있음.
 pub const CHAT_WAIT: Duration = Duration::from_secs(1740);
 const MAX_BODY: usize = 1 << 20;
+/// 동시에 붙들 연결 상한(결재 카드 하나가 연결 하나를 최대 30분 붙든다).
+const MAX_CONN: usize = 64;
+/// 카드 본문 상한(글자). 넘으면 잘렸다는 표시를 붙인다(카드 상자는 스크롤된다).
+pub const DETAIL_MAX: usize = 8000;
+
+/// 권한 서버가 포트를 잡았는지. 못 잡았으면 그 포트의 주인이 이 앱이 아닐 수 있어 채팅 훅을 붙이지 않는다(runner_claude).
+pub static BOUND: AtomicBool = AtomicBool::new(false);
 
 /// 질문형 도구 이름 — 이 도구의 요청은 `question` 형식 카드로 띄움.
 const QUESTION_TOOL: &str = "AskUserQuestion";
@@ -206,7 +214,7 @@ pub enum Waited {
 /// # 반환
 /// (선택, 종료 사유). 선택이 없으면(`None`) 호출한 쪽이 사유에 맞게 응답한다.
 pub fn wait_outcome<H: Host>(host: &H, permit: Permit, wait: Duration, cancelled: impl Fn() -> bool) -> (Option<Decision>, Waited) {
-    let (session, question, what) = (permit.session.clone(), permit.kind == "question", format!("{} · {} · {}", permit.provider, permit.tool, permit.project));
+    let (session, question, what) = (permit.session.clone(), permit.kind == "question", format!("{} · {}", permit.provider, permit.tool));
     // 무인 예약 실행: 볼 사람이 없으니 카드를 띄우지 않고 바로 거절(턴은 이어 가며 막힌 것을 답에 쓰게)
     if !session.is_empty() && host.chat_resident(&session) == Some(true) {
         log::info!("권한 요청 즉시 거절(무인 예약 실행): {what}");
@@ -258,26 +266,36 @@ pub fn wait_decision<H: Host>(host: &H, permit: Permit, wait: Duration, cancelle
     wait_outcome(host, permit, wait, cancelled).0
 }
 
+/// 권한 요청 서버. 포트를 잡으면 `BOUND` 를 켜고 끝없이 받는다 — 돌아오면 포트를 못 잡은 것(호출한 쪽이 사용자에게 알림).
 pub fn serve<H: Host + Clone>(port: u16, host: H) {
     let listener = match TcpListener::bind(("127.0.0.1", port)) {
         Ok(l) => l,
         Err(e) => {
-            log::error!("권한 요청 서버 시작 실패(127.0.0.1:{port}): {e} — 다른 인스턴스가 포트를 쓰는 중일 수 있음");
+            log::error!("권한 요청 서버 시작 실패(127.0.0.1:{port}): {e} — 다른 프로그램이 포트를 쓰는 중일 수 있음, 채팅 훅 사용 중단");
             return;
         }
     };
+    BOUND.store(true, Ordering::SeqCst);
     log::info!("권한 요청 서버 시작: 127.0.0.1:{port}");
+    let live = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming().flatten() {
-        let host = host.clone();
+        let n = live.load(Ordering::SeqCst);
+        if n >= MAX_CONN {
+            log::warn!("권한 요청 연결 거절: 동시 연결 {n}개(상한 {MAX_CONN})");
+            continue; // stream 을 버리면 연결이 닫힌다
+        }
+        live.fetch_add(1, Ordering::SeqCst);
+        let (host, live) = (host.clone(), live.clone());
         std::thread::spawn(move || {
             let _ = handle(stream, &host);
+            live.fetch_sub(1, Ordering::SeqCst);
         });
     }
 }
 
 fn handle<H: Host>(mut stream: TcpStream, host: &H) -> std::io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(10)))?;
-    let Some((head, body)) = read_request(&mut stream)? else {
+    let Some((head, rest)) = read_head(&mut stream)? else {
         return respond(&mut stream, 400, "");
     };
     let mut lines = head.lines();
@@ -286,6 +304,16 @@ fn handle<H: Host>(mut stream: TcpStream, host: &H) -> std::io::Result<()> {
     let (method, path) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
     let headers: Vec<(&str, &str)> = lines.filter_map(|l| l.split_once(':')).collect();
     let header = |key: &str| headers.iter().find(|(k, _)| k.trim().eq_ignore_ascii_case(key)).map(|(_, v)| v.trim());
+    // 본문을 읽기 전에 앱 토큰부터 본다 — 모든 훅이 같은 hook_token 을 쓰고, 경로별 켜짐 여부는 아래에서 다시 확인
+    let token_ok = matches!((host.chat_token(), header("x-muneo-token")), (Some(want), Some(got)) if same_secret(&want, got));
+    log::debug!("훅 요청 머리 판정: {method} {path} 토큰 일치 {token_ok}");
+    if !token_ok {
+        log::warn!("훅 요청 무시(본문 읽기 전): 토큰 없음·불일치 ({path}) — 훅 설정의 토큰이 앱 설정과 다를 수 있음");
+        return respond(&mut stream, 200, "");
+    }
+    let Some(body) = read_body(&mut stream, &head, rest)? else {
+        return respond(&mut stream, 400, "");
+    };
     if let Some(rest) = path.strip_prefix(PROVIDER_PREFIX) {
         if method != "POST" {
             return respond(&mut stream, 404, "");
@@ -328,7 +356,7 @@ fn handle<H: Host>(mut stream: TcpStream, host: &H) -> std::io::Result<()> {
         return respond(&mut stream, 200, "");
     }
     // 명령 본문(detail)은 비밀이 섞일 수 있어 기록하지 않음.
-    let what = format!("{} · {}", permit.tool, permit.project);
+    let what = permit.tool.clone(); // 프로젝트(폴더) 이름은 로그에 남기지 않음
     let auto = host.auto_allow() && !CHOICE_TOOLS.contains(&permit.tool.as_str());
     log::debug!("claude 권한 요청 판정: 도구 {} · 자동 수락 설정 {} → {}", permit.tool, host.auto_allow(), if auto { "자동 수락" } else { "카드" });
     if auto {
@@ -408,7 +436,7 @@ fn handle_provider<H: Host>(stream: &mut TcpStream, host: &H, rest: &str, token:
         log::debug!("{} 훅 무시: 채팅 소유 세션", p.key());
         return respond(stream, 200, "");
     }
-    let what = format!("{} · {} · {}", p.key(), permit.tool, permit.project);
+    let what = format!("{} · {}", p.key(), permit.tool);
     let auto = host.provider_auto_allow(p);
     log::debug!("{} 권한 요청 판정: 도구 {} · 자동 수락 설정 {auto} → {}", p.key(), permit.tool, if auto { "자동 수락" } else { "카드" });
     if auto {
@@ -439,7 +467,7 @@ fn handle_chat<H: Host>(stream: &mut TcpStream, host: &H, input: &Value) -> std:
         && !host.chat_readonly(&permit.session)
         && host.chat_resident(&permit.session).is_none()
     {
-        log::info!("채팅 권한 요청 자동 수락: {} · {}", permit.tool, permit.project);
+        log::info!("채팅 권한 요청 자동 수락: {}", permit.tool);
         host.auto_allowed(&permit);
         return respond(stream, 200, &allowed_body(None));
     }
@@ -591,15 +619,20 @@ fn to_provider_permit(p: Provider, v: &Value) -> Permit {
     permit.questions = Value::Null;
     permit.provider = p.key();
     if permit.detail.is_empty() && p == Provider::Agy {
-        permit.detail = ["CommandLine", "TargetFile", "AbsolutePath", "Url"]
-            .iter()
-            .find_map(|k| permit.tool_input.get(*k).and_then(Value::as_str))
-            .unwrap_or("")
-            .chars()
-            .take(600)
-            .collect();
+        permit.detail = clip_detail(["CommandLine", "TargetFile", "AbsolutePath", "Url"].iter().find_map(|k| permit.tool_input.get(*k).and_then(Value::as_str)).unwrap_or(""));
     }
     permit
+}
+
+/// 카드 본문을 `DETAIL_MAX` 글자로 자른다. 잘랐으면 끝에 "잘림(전체 n자)" 표시를 붙여 사용자가 알 수 있게 한다.
+pub fn clip_detail(s: &str) -> String {
+    let n = s.chars().count();
+    if n <= DETAIL_MAX {
+        return s.to_string();
+    }
+    log::debug!("권한 카드 본문 잘림: {n}자 → {DETAIL_MAX}자");
+    let head: String = s.chars().take(DETAIL_MAX).collect();
+    format!("{head}\n\n{}", i18n::tf("permit.detail.cut", &[("n", &n.to_string()), ("max", &DETAIL_MAX.to_string())]))
 }
 
 fn allowed_body(input: Option<Value>) -> String {
@@ -629,8 +662,15 @@ fn on_event<H: Host>(v: &Value, host: &H) {
     }
 }
 
-/// 헤더(\r\n\r\n 까지) + Content-Length 만큼 본문.
+/// 헤더(\r\n\r\n 까지) + 본문(시험용 묶음).
+#[cfg(test)]
 fn read_request(stream: &mut TcpStream) -> std::io::Result<Option<(String, Vec<u8>)>> {
+    let Some((head, rest)) = read_head(stream)? else { return Ok(None) };
+    Ok(read_body(stream, &head, rest)?.map(|b| (head, b)))
+}
+
+/// 헤더(\r\n\r\n 까지)만 읽는다. (헤더 글, 헤더 뒤에 이미 받은 바이트).
+fn read_head(stream: &mut TcpStream) -> std::io::Result<Option<(String, Vec<u8>)>> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 8192];
     let head_end = loop {
@@ -647,7 +687,13 @@ fn read_request(stream: &mut TcpStream) -> std::io::Result<Option<(String, Vec<u
         buf.extend_from_slice(&chunk[..n]);
     };
     let head = String::from_utf8_lossy(&buf[..head_end]).to_string();
-        let transfer_encoding = head
+    Ok(Some((head, buf[head_end + 4..].to_vec())))
+}
+
+/// 헤더에 맞춰 본문을 읽는다(chunked 또는 Content-Length, `MAX_BODY` 상한). 형식 오류·한도 초과 → None.
+fn read_body(stream: &mut TcpStream, head: &str, rest: Vec<u8>) -> std::io::Result<Option<Vec<u8>>> {
+    let mut chunk = [0u8; 8192];
+    let transfer_encoding = head
         .lines()
         .filter_map(|l| l.split_once(':'))
         .find(|(k, _)| k.trim().eq_ignore_ascii_case("transfer-encoding"))
@@ -656,11 +702,7 @@ fn read_request(stream: &mut TcpStream) -> std::io::Result<Option<(String, Vec<u
         if encoding != "chunked" {
             return Ok(None);
         }
-        let initial = buf[head_end + 4..].to_vec();
-        let Some(body) = read_chunked_body(stream, initial, MAX_BODY)? else {
-            return Ok(None);
-        };
-        return Ok(Some((head, body)));
+        return read_chunked_body(stream, rest, MAX_BODY);
     }
     let len = head
         .lines()
@@ -671,7 +713,7 @@ fn read_request(stream: &mut TcpStream) -> std::io::Result<Option<(String, Vec<u
     if len > MAX_BODY {
         return Ok(None);
     }
-    let mut body = buf[head_end + 4..].to_vec();
+    let mut body = rest;
     while body.len() < len {
         let n = stream.read(&mut chunk)?;
         if n == 0 {
@@ -680,7 +722,7 @@ fn read_request(stream: &mut TcpStream) -> std::io::Result<Option<(String, Vec<u
         body.extend_from_slice(&chunk[..n]);
     }
     body.truncate(len);
-    Ok(Some((head, body)))
+    Ok(Some(body))
 }
 
 /// Transfer-Encoding: chunked 본문 해제(크기 줄 → 데이터 → CRLF, 0 크기 뒤 트레일러·빈 줄). 형식 오류·한도 초과 → None.
@@ -689,6 +731,10 @@ fn read_chunked_body(stream: &mut TcpStream, mut buf: Vec<u8>, max: usize) -> st
     let mut pos = 0usize;
     // buf[pos..] 에서 다음 CRLF 까지의 줄(끝 위치). 부족하면 더 읽음.
     let next_line = |stream: &mut TcpStream, buf: &mut Vec<u8>, pos: usize| -> std::io::Result<Option<usize>> {
+        // 크기 줄·트레일러를 끝없이 보내도 읽은 양(본문 상한 + 64KB)에서 멈춘다
+        if pos > max + 64 * 1024 {
+            return Ok(None);
+        }
         loop {
             if let Some(i) = buf[pos..].windows(2).position(|w| w == b"\r\n") {
                 return Ok(Some(pos + i));
@@ -784,7 +830,14 @@ fn to_permit(v: &Value) -> Permit {
     let question = tool == QUESTION_TOOL;
     let field = |k: &str| input.get(k).and_then(Value::as_str).map(str::to_string);
     let description = field("description").unwrap_or_default();
-    let detail = field("command")
+    // 파일 쓰기·고치기는 경로만으로는 무엇을 쓰는지 몰라 내용도 붙인다(길면 clip_detail 이 자르고 표시)
+    let edit = match (tool.as_str(), field("file_path")) {
+        ("Write", Some(p)) => Some(format!("{p}\n\n{}", field("content").unwrap_or_default())),
+        ("Edit", Some(p)) => Some(format!("{p}\n\n--- old\n{}\n+++ new\n{}", field("old_string").unwrap_or_default(), field("new_string").unwrap_or_default())),
+        _ => None,
+    };
+    let detail = edit
+        .or_else(|| field("command"))
         .or_else(|| field("file_path"))
         .or_else(|| field("notebook_path"))
         .or_else(|| field("url"))
@@ -809,7 +862,7 @@ fn to_permit(v: &Value) -> Permit {
         provider: "claude",
         project,
         tool,
-        detail: detail.chars().take(600).collect(),
+        detail: clip_detail(&detail),
         description,
         created_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         questions: if question { input.get("questions").cloned().unwrap_or(Value::Null) } else { Value::Null },
@@ -1106,5 +1159,48 @@ mod tests {
         assert!(roundtrip(b"POST /mcp HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n").is_none());
         let (_, body) = roundtrip(b"POST /mcp HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}").unwrap();
         assert_eq!(body, b"{}");
+    }
+
+    /// 0 크기 조각 뒤 트레일러를 끝없이 보내도 상한에서 멈춘다.
+    #[test]
+    fn chunked_trailers_are_capped() {
+        let mut raw = b"POST /x HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n".to_vec();
+        raw.extend(b"X: 1\r\n".repeat(MAX_BODY / 6 + 20_000));
+        assert!(roundtrip(Box::leak(raw.into_boxed_slice())).is_none());
+    }
+
+    /// 토큰이 틀리면 본문을 기다리지 않고 바로 돌려보낸다(본문 없이 Content-Length 만 보내도 즉시 응답).
+    #[test]
+    fn wrong_token_answers_before_body() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let host = std::sync::Arc::new(MockHost::new(false));
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let _ = handle(stream, &*host);
+        });
+        let mut c = TcpStream::connect(addr).unwrap();
+        c.write_all(format!("POST {CHAT_PATH} HTTP/1.1\r\nx-muneo-token: nope\r\nContent-Length: 1000\r\n\r\n").as_bytes()).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let t0 = Instant::now();
+        let mut out = String::new();
+        c.read_to_string(&mut out).unwrap();
+        assert!(out.starts_with("HTTP/1.1 200") && t0.elapsed() < Duration::from_secs(2));
+        server.join().unwrap();
+    }
+
+    /// 카드 본문: 길면 잘림 표시, Write·Edit 는 경로와 내용을 함께.
+    #[test]
+    fn detail_clips_and_shows_write_content() {
+        let long = "x".repeat(DETAIL_MAX + 5);
+        let d = clip_detail(&long);
+        assert!(d.starts_with(&long[..DETAIL_MAX]) && !d.starts_with(&long) && d.contains(&(DETAIL_MAX + 5).to_string()));
+        assert_eq!(clip_detail("ls"), "ls");
+        let w = to_permit(&json!({"tool_name": "Write", "tool_input": {"file_path": "C:/p/a.txt", "content": "hello"}}));
+        assert_eq!(w.detail, "C:/p/a.txt\n\nhello");
+        let e = to_permit(&json!({"tool_name": "Edit", "tool_input": {"file_path": "a.rs", "old_string": "x", "new_string": "y"}}));
+        assert!(e.detail.starts_with("a.rs") && e.detail.contains("x") && e.detail.contains("+++ new\ny"));
+        let r = to_permit(&json!({"tool_name": "Read", "tool_input": {"file_path": "a.rs"}}));
+        assert_eq!(r.detail, "a.rs");
     }
 }

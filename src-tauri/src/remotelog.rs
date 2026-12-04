@@ -76,7 +76,33 @@ pub fn mask(text: &str, home: &str, user: &str) -> String {
             out = replace_ci(&out, &format!("Users{sep}{user}"), &format!("Users{sep}<사용자>"));
         }
     }
-    mask_window_titles(&out)
+    mask_window_titles(&mask_user_dirs(&out))
+}
+
+/// `Users<구분자>` 바로 뒤 폴더 이름 하나를 가린다 — 이름이 그대로가 아닌 꼴(8.3 짧은 이름 `KF6LON~1`, 다른 계정, 홈 밖 경로에 나온 Users 폴더)까지.
+///
+/// 이름은 다음 구분자·따옴표·공백·줄 끝까지(구분자가 "-" 면 다음 "-" 까지).
+fn mask_user_dirs(s: &str) -> String {
+    let mut out = s.to_string();
+    for sep in ["\\\\", "\\", "/", "-"] {
+        let pat = format!("users{sep}");
+        let lower = out.to_ascii_lowercase(); // ASCII 만 바꾸므로 바이트 위치가 원본과 같다
+        let mut res = String::with_capacity(out.len());
+        let mut i = 0;
+        while let Some(k) = lower[i..].find(&pat) {
+            let start = i + k + pat.len();
+            let after = &out[start..];
+            let end = after
+                .find(|c: char| matches!(c, '\\' | '/' | '"' | '\'' | '\n' | '\r' | ' ' | '\t' | ',' | ';' | ':' | ')') || (sep == "-" && c == '-'))
+                .unwrap_or(after.len());
+            res.push_str(&out[i..start]);
+            res.push_str(if end == 0 { "" } else { "<사용자>" }); // 정확한 이름 가림이 남긴 꼬리(<사용자>LON~1)까지 한 덩어리로
+            i = start + end;
+        }
+        res.push_str(&out[i..]);
+        out = res;
+    }
+    out
 }
 
 /// 컴퓨터 제어 로그의 창 제목(`관리자 권한 창 '제목'`)을 가린다 — 제목에 문서 이름·계정 이름이 들어갈 수 있어서.
@@ -396,6 +422,18 @@ mod tests {
         assert!(m.contains("KF6 그대로"));
         let p = mask("프로젝트 C--Users-KF6-dev-app", r"C:\Users\KF6", "KF6");
         assert!(p.contains("C--Users-<사용자>-dev-app"));
+    }
+
+    /// 이름이 그대로가 아닌 Users 폴더(8.3 짧은 이름·다른 계정·JSON 꼴·프로젝트 폴더 꼴)도 가리고, 홈이 Users 밖이어도 홈은 가린다.
+    #[test]
+    fn mask_other_user_dir_forms() {
+        let s = r#"a C:\Users\KF6LON~1\AppData · "D:\\Users\\other\\x" · /Users/mac/y · C--Users-bob-dev · E:\Home\kf6\z"#;
+        let m = mask(s, r"E:\Home\kf6", "kf6");
+        for leak in ["KF6LON~1", "other", "mac", "bob", r"Home\kf6"] {
+            assert!(!m.contains(leak), "{leak} 남음: {m}");
+        }
+        assert!(m.contains(r"C:\Users\<사용자>\AppData") && m.contains(r#""D:\\Users\\<사용자>\\x""#) && m.contains("C--Users-<사용자>-dev") && m.contains(r"~\z"));
+        assert_eq!(mask("Users\\ 끝", "", ""), "Users\\ 끝"); // 이름이 없으면 그대로
     }
 
     #[test]

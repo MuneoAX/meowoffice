@@ -778,6 +778,21 @@ impl<R: Read> Read for Progress<'_, R> {
     }
 }
 
+/// 통째로 메모리에 읽는 html 의 상한(512 MiB).
+const MAX_HTML: u64 = 512 << 20;
+/// zip 에서 압축을 풀어 읽을 양의 합 상한(8 GiB, json 은 흘려 읽으므로 시간 상한 용도).
+const MAX_UNZIPPED: u64 = 8 << 30;
+
+/// `cap` 바이트까지만 읽는다. 더 있으면 Err("too_big"), 읽기 실패는 Err(`err`).
+fn read_capped<R: Read>(r: R, cap: u64, err: &str) -> Result<Vec<u8>, String> {
+    let mut buf = Vec::new();
+    BufReader::new(r).take(cap + 1).read_to_end(&mut buf).map_err(|_| err.to_string())?;
+    if buf.len() as u64 > cap {
+        return Err("too_big".into());
+    }
+    Ok(buf)
+}
+
 /// 내보내기 파일(zip·json·html)을 분석한다.
 ///
 /// # 인자
@@ -786,7 +801,7 @@ impl<R: Read> Read for Progress<'_, R> {
 /// - `progress`: (읽은 바이트, 전체 바이트, 읽은 항목 수) 콜백
 ///
 /// # 반환
-/// 리포트. 실패 코드: "open" "zip" "no_data" "claude_manifest" "json" "unknown".
+/// 리포트. 실패 코드: "open" "zip" "no_data" "claude_manifest" "json" "unknown" "too_big".
 ///
 /// # 참조
 /// `pick_members`, `feed_json`, `feed_html`, `Agg::finish`. `export_analyze` 가 호출.
@@ -814,24 +829,32 @@ pub(crate) fn analyze_path(path: &Path, tz: Tz, progress: &mut dyn FnMut(u64, u6
             Members::None => return Err("no_data".into()),
         };
         let total: u64 = order.iter().map(|i| files[*i].1).sum();
-        let mut done = 0u64;
+        let done = std::cell::Cell::new(0u64);
         let mut tick = |n: u64| {
-            done += n;
-            progress(done, total, items.get());
+            done.set(done.get() + n);
+            progress(done.get(), total, items.get());
         };
+        let html = matches!(picked, Members::GeminiHtml(_));
         for i in order {
             let Ok(entry) = zip.by_index(i) else { return Err("zip".into()) };
-            if let Members::GeminiHtml(_) = picked {
-                let mut buf = Vec::new();
-                BufReader::new(Progress { inner: entry, tick: &mut tick }).read_to_end(&mut buf).map_err(|_| "zip".to_string())?;
+            // 압축을 푼 실제 크기로 센다(목록의 크기는 거짓일 수 있음): 항목은 html 이면 MAX_HTML, 모두 합쳐 MAX_UNZIPPED 까지
+            let (start, left) = (done.get(), MAX_UNZIPPED.saturating_sub(done.get()));
+            let cap = if html { MAX_HTML.min(left) } else { left };
+            let entry = entry.take(cap + 1);
+            if html {
+                let buf = read_capped(Progress { inner: entry, tick: &mut tick }, cap, "zip")?;
                 feed_html(&String::from_utf8_lossy(&buf), &mut agg);
             } else if !feed_json(BufReader::with_capacity(1 << 16, Progress { inner: entry, tick: &mut tick }), &mut agg, &mut manifest) {
                 json_err = true;
             }
+            let read = done.get() - start;
+            log::debug!("내보내기 zip 항목 읽음: {read}바이트, 상한 {cap} → {}", if read > cap { "너무 큼" } else { "통과" });
+            if read > cap {
+                return Err("too_big".into());
+            }
         }
     } else if ext == "html" || ext == "htm" {
-        let mut buf = Vec::new();
-        BufReader::new(file).read_to_end(&mut buf).map_err(|_| "open".to_string())?;
+        let buf = read_capped(file, MAX_HTML, "open")?;
         feed_html(&String::from_utf8_lossy(&buf), &mut agg);
         progress(size, size, items.get());
     } else {
@@ -1158,6 +1181,13 @@ mod tests {
         assert_eq!(parse_time(&json!("2023-11-14T22:13:20Z")), Some(want));
         assert_eq!(parse_time(&json!("2023-11-14T22:13:20+00:00")), Some(want));
         assert_eq!(parse_time(&Value::Null), None);
+    }
+
+    /// 상한까지는 읽고, 한 바이트라도 넘으면 too_big.
+    #[test]
+    fn read_capped_limits() {
+        assert_eq!(read_capped(&b"abc"[..], 3, "open").unwrap(), b"abc");
+        assert_eq!(read_capped(&b"abcd"[..], 3, "open").unwrap_err(), "too_big");
     }
 
     /// 글자 수 세기와 토큰 어림.

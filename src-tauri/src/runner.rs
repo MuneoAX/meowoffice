@@ -177,6 +177,8 @@ pub enum ErrCode {
     Rpc,
     /// Antigravity: 문지기 훅이 걸리지 않은 턴이라 멈춤(runner_agy).
     NoGate,
+    /// 권한 서버가 포트를 못 잡아 채팅 결재 훅을 붙일 수 없음(runner_claude).
+    HookPort,
     Unknown,
 }
 
@@ -193,6 +195,7 @@ impl ErrCode {
             ErrCode::AppServerExit => "app_server_exit",
             ErrCode::Rpc => "rpc",
             ErrCode::NoGate => "no_gate",
+            ErrCode::HookPort => "hook_port",
             ErrCode::Unknown => "unknown",
         }
     }
@@ -616,9 +619,26 @@ fn now_iso() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
-/// Claude 기록 폴더 이름 규칙: 영숫자 외 문자를 `-` 로 바꾼다.
-fn project_dir_name(cwd: &Path) -> String {
-    cwd.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
+/// 사용자가 이 폴더(또는 그 위 폴더)를 신뢰한다고 확인했는지(순수 함수).
+///
+/// 앱에서 확인한 목록(`trusted_dirs`)과 Claude Code 가 직접 물어 받은 신뢰(.claude.json `projects.<경로>.hasTrustDialogAccepted`)를 본다.
+/// 기록 폴더(projects/<이름>)가 있는지로는 판단하지 않는다 — 첫 대화만 지나면 확인 없이 신뢰되고, 이름 규칙상 다른 폴더와 겹친다.
+fn dir_trusted(cwd: &Path, mine: &[String], claude_json: &Value) -> bool {
+    let n = norm(cwd);
+    let accepted = claude_json
+        .get("projects")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter(|(_, v)| v.get("hasTrustDialogAccepted").and_then(Value::as_bool) == Some(true))
+        .map(|(k, _)| k.as_str());
+    mine.iter().map(String::as_str).chain(accepted).any(|d| is_under(&n, &norm(Path::new(d))))
+}
+
+/// 이 PC 의 설정·.claude.json 으로 `dir_trusted` 를 판정한다.
+fn folder_trusted(cwd: &Path, cfg: &config::Config) -> bool {
+    let claude_json = std::fs::read_to_string(crate::mcpreg::path(cfg)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+    dir_trusted(cwd, &cfg.trusted_dirs, &claude_json)
 }
 
 // ── 턴 제어·세션 ────────────────────────────────────────────────────────────
@@ -1658,7 +1678,7 @@ impl Runner {
     /// `chat_new`: 폴더 검사 후 새 세션을 만든다. Claude 는 UUID 를 직접 만들고, Codex 는 `thread/start` 로 id 를 받는다.
     /// Antigravity 는 첫 턴의 init 이 대화 id 를 정하므로 임시 id 로 만들고 그때 열쇠를 바꾼다(`mark_started` → `Rekey`).
     /// `resident` 가 있으면 상시근로자 고양이(상한 `MAX_RESIDENTS`)로 만든다 — 작업 폴더가 비면 `문서/Meowffice/<이름>` 을 만들어 쓴다.
-    pub fn chat_new(self: &Arc<Self>, service: Service, cwd: &str, mode: Mode, trust_ack: bool, resident: Option<Resident>) -> Result<Value, String> {
+    pub fn chat_new(self: &Arc<Self>, service: Service, cwd: &str, mode: Mode, trust_ack: bool, trust_dir: bool, resident: Option<Resident>) -> Result<Value, String> {
         let resident = match resident {
             Some(r) => {
                 let n = self.saved.lock().unwrap().values().filter(|c| c.resident.is_some()).count();
@@ -1677,8 +1697,18 @@ impl Runner {
         let cwd = check_cwd_real(&cwd).map_err(str::to_string)?;
         let key = match service {
             Service::Claude => {
-                let dir = config::claude_dir(&config::load().config);
-                let trusted = dir.join("projects").join(project_dir_name(&cwd)).is_dir();
+                let l = config::load();
+                let mut cfg = l.config;
+                let known = folder_trusted(&cwd, &cfg);
+                // 이번에 신뢰한다고 확인했으면 기억한다(설정 파일을 못 읽은 상태면 저장하지 않음 — 다른 설정을 기본값으로 덮지 않게)
+                if trust_dir && !known && l.note.is_none() {
+                    cfg.trusted_dirs.push(cwd.display().to_string());
+                    if let Err(e) = config::save(&l.path, &cfg) {
+                        log::warn!("신뢰 폴더 저장 실패: {e}");
+                    }
+                }
+                let trusted = known || trust_dir;
+                log::debug!("claude 새 대화 신뢰 판정: 저장된 신뢰 {known} · 이번 확인 {trust_dir} · 확인 없이 진행 {trust_ack} → 신뢰 {trusted}");
                 if !trusted && !trust_ack {
                     return Err("trust_required".into());
                 }
@@ -1713,10 +1743,10 @@ impl Runner {
     /// `chat_fork`: 사본 세션을 만든다(원본은 그대로 둠).
     pub fn chat_fork(self: &Arc<Self>, key: &str) -> Result<Value, String> {
         self.ensure_session(key)?;
-        let (service, id, cwd, mode, title, cwd_ok) = {
+        let (service, id, cwd, mode, title, cwd_ok, trusted) = {
             let g = self.sessions.lock().unwrap();
             let s = g.get(key).ok_or("not_found")?;
-            (s.service, s.id.clone(), s.cwd.clone(), s.mode, s.title.clone(), s.cwd_ok)
+            (s.service, s.id.clone(), s.cwd.clone(), s.mode, s.title.clone(), s.cwd_ok, s.trusted)
         };
         if !cwd_ok {
             return Err("bad_cwd".into());
@@ -1724,7 +1754,7 @@ impl Runner {
         let new_key = match service {
             Service::Claude => {
                 let nid = new_uuid();
-                let mut s = Session::new(service, &nid, cwd, true, mode, title, true);
+                let mut s = Session::new(service, &nid, cwd, true, mode, title, trusted); // 사본은 원본의 신뢰를 그대로
                 s.fork_src = Some(id);
                 let k = s.key.clone();
                 self.sessions.lock().unwrap().insert(k.clone(), s);
@@ -1819,7 +1849,7 @@ impl Runner {
                         key: s.key.clone(),
                         id: s.id.clone(),
                         cwd: s.cwd.clone(),
-                        mode: s.mode,
+                        mode: runner_claude::turn_mode(s.mode, s.unattended),
                         resume: s.fork_src.clone(),
                         fork: s.fork_src.is_some(),
                         started: s.started && has_transcript,
@@ -2225,10 +2255,16 @@ pub fn chat_history(app: AppHandle, key: String, cursor: Option<String>, limit: 
     rt(&app).chat_history(&key, cursor, limit)
 }
 
-/// 새 대화 만들기.
+/// 새 대화 만들기. `trust_dir` = 사용자가 이 폴더를 신뢰한다고 확인함(기억), `trust_ack` = 신뢰하지 않은 채(폴더 설정 없이) 진행해도 됨.
 #[tauri::command(async)]
-pub fn chat_new(app: AppHandle, service: Service, cwd: String, mode: Option<Mode>, trust_ack: Option<bool>, resident: Option<Resident>) -> Result<Value, String> {
-    rt(&app).chat_new(service, &cwd, mode.unwrap_or_default(), trust_ack.unwrap_or(false), resident)
+pub fn chat_new(app: AppHandle, service: Service, cwd: String, mode: Option<Mode>, trust_ack: Option<bool>, trust_dir: Option<bool>, resident: Option<Resident>) -> Result<Value, String> {
+    rt(&app).chat_new(service, &cwd, mode.unwrap_or_default(), trust_ack.unwrap_or(false), trust_dir.unwrap_or(false), resident)
+}
+
+/// 이 작업 폴더를 사용자가 신뢰한다고 확인했는지(새 대화 창의 신뢰 안내용). 폴더가 쓸 수 없으면 false.
+#[tauri::command(async)]
+pub fn chat_dir_trusted(cwd: String) -> bool {
+    check_cwd_real(&cwd).is_ok_and(|p| folder_trusted(&p, &config::load().config))
 }
 
 /// 말 보내기(턴 시작).
@@ -2280,6 +2316,21 @@ pub async fn pick_folder(window: tauri::WebviewWindow) -> Option<String> {
 mod tests {
     use super::*;
     use ChatState as S;
+
+    /// 신뢰 판정: 앱 목록·Claude 신뢰(위 폴더 포함)만, 이름이 비슷한 다른 폴더·확인 안 된 항목은 아님.
+    #[test]
+    fn dir_trust_rules() {
+        let base = std::env::temp_dir().join("meow-trust");
+        let (a, a2) = (base.join("my proj"), base.join("my-proj"));
+        let mine = vec![a.display().to_string()];
+        assert!(dir_trusted(&a, &mine, &Value::Null));
+        assert!(dir_trusted(&a.join("sub"), &mine, &Value::Null));
+        assert!(!dir_trusted(&a2, &mine, &Value::Null)); // 기록 폴더 이름 규칙으로는 같은 이름이던 폴더
+        assert!(!dir_trusted(&base.join("my proj2"), &mine, &Value::Null));
+        let cj = |ok: bool| json!({ "projects": { base.to_string_lossy().replace('\\', "/"): { "hasTrustDialogAccepted": ok } } });
+        assert!(dir_trusted(&a2, &[], &cj(true)));
+        assert!(!dir_trusted(&a2, &[], &cj(false)));
+    }
 
     /// 작업 폴더 안 바로가기(Windows 정션·unix 심볼릭 링크)가 보호 폴더를 가리키면 그 너머는 보호 폴더 안·작업 폴더 밖이고, 아직 없는 파일도 실제 위치로 판정한다.
     #[test]

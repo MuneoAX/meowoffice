@@ -241,7 +241,7 @@ fn start(rt: &Arc<Runner>, st: Start) {
         let key = if st.keep {
             st.owner.clone()
         } else {
-            let v = rt.chat_new(st.service, &st.cwd, st.mode, true, None)?;
+            let v = rt.chat_new(st.service, &st.cwd, st.mode, true, false, None)?;
             let k = v["key"].as_str().unwrap_or_default().to_string();
             if let Some(s) = rt.sessions.lock().unwrap().get_mut(&k) {
                 s.job_of = Some(st.rid.clone());

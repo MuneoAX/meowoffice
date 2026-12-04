@@ -17,9 +17,11 @@ Var MuneoHadDesktop
   ReadRegStr $R8 HKCU "${MUNEO_UNINSTROOT}\${NAME}" "UninstallString"
   ; 설치 폴더는 제조사 키 기본값에서(InstallLocation 은 따옴표가 붙어 있어 _?= 에 못 씀).
   ReadRegStr $R9 HKCU "${MANUKEY}\${NAME}" ""
+  ; 제거 항목(UninstallString)의 명령줄은 실행하지 않는다 — 설치 폴더의 uninstall.exe 만 고정 이름으로 실행.
   ${If} $R8 != ""
   ${AndIf} $R9 != ""
   ${AndIf} $R9 != $INSTDIR
+  ${AndIf} ${FileExists} "$R9\uninstall.exe"
     DetailPrint "이전 설치본 제거: $R9"
     ; 예전 제거 프로그램이 바탕화면 바로가기도 지우므로 미리 기억.
     ${If} ${FileExists} "$DESKTOP\${NAME}.lnk"
@@ -27,7 +29,7 @@ Var MuneoHadDesktop
     ${EndIf}
     ; /UPDATE 없이 /P 로 실행 → 예전 제거 항목·바로가기까지 삭제(앱 데이터 삭제 체크박스는 passive 에서 꺼짐).
     ; _?= 로 제자리 실행해 끝날 때까지 기다림(템플릿의 재설치 처리와 같은 방식).
-    ExecWait '$R8 /P _?=$R9'
+    ExecWait '"$R9\uninstall.exe" /P _?=$R9'
     Delete "$R9\uninstall.exe"
     RMDir "$R9"
     DeleteRegKey HKCU "${MANUKEY}\${NAME}"

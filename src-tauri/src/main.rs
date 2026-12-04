@@ -309,7 +309,7 @@ fn agy_turn_done(app: &AppHandle, v: &serde_json::Value) {
     let cwd = Some(s("cwd")).filter(|c| !c.is_empty()).or_else(|| v.pointer("/workspacePaths/0").and_then(|x| x.as_str())).unwrap_or("");
     let project = cwd.rsplit(['\\', '/']).find(|x| !x.is_empty()).unwrap_or("").to_string();
     let now = Utc::now();
-    log::info!("Antigravity 턴 끝남 알림: {project}");
+    log::info!("Antigravity 턴 끝남 알림"); // 프로젝트(폴더) 이름은 로그에 남기지 않음
     app.state::<AppState>().alerts.lock().unwrap().add_local(alerts::Alert {
         key: format!("local:agy:{id}@{}", now.timestamp_millis()),
         id: format!("agy:{id}"),
@@ -1177,7 +1177,7 @@ fn poll_providers(app: &AppHandle, tick: u64) {
             for f in codex::poll_finished() {
                 let now = Utc::now();
                 let title = if f.title.is_empty() { f.project.clone() } else { f.title.clone() };
-                log::info!("Codex 턴 끝남 알림: {}", f.project);
+                log::info!("Codex 턴 끝남 알림");
                 turn_done_treat(app, "Codex 작업 완료", "chatgpt", &f.id);
                 app.state::<AppState>().alerts.lock().unwrap().add_local(alerts::Alert {
                     key: format!("local:codex:{}@{}", f.id, f.turn),
@@ -1546,7 +1546,7 @@ fn turn_done_treat(app: &AppHandle, why: &str, provider: &str, session: &str) {
 /// # 참조
 /// `turn_done_treat`, `alerts::Alerts::add_local`. `runner::Runner::report_done` 이 호출.
 pub(crate) fn chat_turn_done(app: &AppHandle, provider: &str, session: &str, project: &str) {
-    log::info!("채팅 턴 완료 보고: {provider} · {project}");
+    log::info!("채팅 턴 완료 보고: {provider}");
     turn_done_treat(app, "채팅 작업 완료", provider, session);
     if provider == "claude" && !app.state::<AppState>().office_ready.load(Ordering::SeqCst) {
         let now = Utc::now();
@@ -2905,6 +2905,24 @@ async fn refresh_update(app: &AppHandle) -> Result<Option<update::Available>, St
 /// 업데이트 알림 카드의 세션 자리 id(로컬 알림 목록을 같이 씀 — 세션 id 와 겹치지 않음).
 const UPDATE_ALERT: &str = "app-update";
 
+/// 권한 서버가 포트를 못 잡았을 때 알림 카드. 그 포트의 주인이 이 앱이 아닐 수 있어 결재·채팅 훅을 쓸 수 없음을 알린다.
+fn port_busy_alert(app: &AppHandle, port: u16) {
+    let added = app.state::<AppState>().alerts.lock().unwrap().add_local(alerts::Alert {
+        key: format!("app-port@{port}"),
+        id: "app-port".into(),
+        title: i18n::tf("port.busy.title", &[("port", &port.to_string())]),
+        message: i18n::t("port.busy.message").into(),
+        state: "status".into(),
+        env: "status".into(),
+        updated_at: Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
+        ..Default::default()
+    });
+    log::debug!("포트 사용 중 알림 카드: 추가 {added}");
+    if added {
+        alerts_changed(app);
+    }
+}
+
 /// 방금 설치된 업데이트 내역(1회). 패널 시작 시 불러 모달로 표시.
 ///
 /// # 반환
@@ -3208,7 +3226,9 @@ fn open_link(target: &str) -> Result<(), String> {
 /// `desktop_session_for`, `open_link`. UI 의 `invoke('open_local_session')`(office/office.js) 가 호출.
 #[tauri::command(async)] // 메인 스레드 밖에서(외부 프로세스·파일 읽기 대기로 창이 멈추지 않게)
 fn open_local_session(id: String, cwd: String, active: bool, tool: Option<String>) -> Result<&'static str, String> {
-    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+    let ok = local::valid_session_id(&id);
+    log::debug!("세션 열기 id 검사: {}자 → {}", id.len(), if ok { "통과" } else { "거부" });
+    if !ok {
         return Err(i18n::t("err.bad_session_id").into());
     }
     let codex = tool.as_deref() == Some("codex");
@@ -3907,7 +3927,11 @@ fn main() {
 
             // 권한 요청 수신 서버(127.0.0.1). 연동 꺼져 있으면 요청을 결정 없이 돌려보냄.
             let host = PermitHost(app.handle().clone());
-            std::thread::spawn(move || permit::serve(hook_port, host));
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                permit::serve(hook_port, host);
+                port_busy_alert(&handle, hook_port); // serve 가 돌아왔다 = 포트를 못 잡음
+            });
 
             // 업데이트 확인(기동 10초 후, 이후 1시간마다). 실패(네트워크 준비 전·오프라인 등)는 RETRY 뒤 다시(연속 RETRY_MAX 번까지), 그래도 안 되면 다음 주기에.
             let handle = app.handle().clone();
@@ -4049,6 +4073,7 @@ fn main() {
             runner::chat_open,
             runner::chat_history,
             runner::chat_new,
+            runner::chat_dir_trusted,
             runner::chat_send,
             runner::chat_interrupt,
             runner::chat_fork,

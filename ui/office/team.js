@@ -835,7 +835,7 @@ const OfficeTeam = (() => {
           md.appendChild(b);
         }
         card.appendChild(md);
-        if (st.fresh.claude && st.cwd && !recent.includes(st.cwd)) card.appendChild(el('div', 'chat-ban note', tr('chat.trust')));
+        if (st.fresh.claude) K().trustNote(card, st.cwd, st, paintM);
       }
       card.appendChild(el('div', 'chat-ban note', tr('team.note.keep')));
       if (st.err) card.appendChild(el('div', 'chat-ban err', st.err));
@@ -868,7 +868,7 @@ const OfficeTeam = (() => {
       try {
         for (const s of svcs) {
           if (!st.fresh[s.id]) continue;
-          const r = await o.invoke('chat_new', { service: s.id, cwd: st.cwd, mode: st.mode, trustAck: true });
+          const r = await o.invoke('chat_new', { service: s.id, cwd: st.cwd, mode: st.mode, trustAck: true, trustDir: s.id === 'claude' && !!st.trustIt });
           if (!r || !r.key) throw new Error('no_key');
           made.push(r.key); out.push({ key: r.key, service: s.id });
         }

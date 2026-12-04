@@ -392,7 +392,7 @@ fn base_permit(kind: &'static str, tool: &str, project: String, detail: String, 
         provider: "chatgpt",
         project,
         tool: tool.to_string(),
-        detail: crate::runner::truncate(&detail, 600),
+        detail: crate::permit::clip_detail(&detail),
         description,
         created_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         questions: Value::Null,
@@ -401,7 +401,7 @@ fn base_permit(kind: &'static str, tool: &str, project: String, detail: String, 
     }
 }
 
-/// 명령 실행 승인 요청 → 카드(`Bash`, 본문 = 명령 600자, 설명 = reason).
+/// 명령 실행 승인 요청 → 카드(`Bash`, 본문 = 명령(`permit::DETAIL_MAX` 자, 넘으면 잘림 표시), 설명 = reason).
 pub fn permit_from_command(params: &Value, fallback_project: &str) -> permit::Permit {
     let s = |k: &str| params.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     let cwd = s("cwd");
@@ -527,7 +527,7 @@ pub fn on_server_request(rt: &Arc<Runner>, srv: &Arc<AppServer>, id: &Value, met
             let question = permit.kind == "question";
             // 자동 수락(질문형 제외, 홈·드라이브 루트 제외)
             if !question && permit::Host::chat_auto_allow(&host, "chatgpt") && crate::runner::auto_allow_cwd_ok(&cwd) && permit::Host::chat_resident(&host, &permit.session).is_none() {
-                log::info!("채팅 권한 요청 자동 수락: {} · {project}", permit.tool);
+                log::info!("채팅 권한 요청 자동 수락: {}", permit.tool);
                 permit::Host::auto_allowed(&host, &permit);
                 srv.respond(id, approval_result(Some(&permit::Decision::Allow(None))));
                 return;
@@ -589,9 +589,10 @@ mod tests {
         let p = permit_from_command(&params, "fallback");
         assert_eq!((p.kind, p.provider, p.tool.as_str(), p.project.as_str()), ("tool", "chatgpt", "Bash", "proj"));
         assert_eq!((p.detail.as_str(), p.description.as_str(), p.session.as_str()), ("npm test", "테스트 실행", "th1"));
-        // 본문은 600자 상한
-        let long = json!({"command": "x".repeat(900), "threadId": "t"});
-        assert_eq!(permit_from_command(&long, "p").detail.chars().count(), 600);
+        // 본문은 DETAIL_MAX 자 상한 + 잘림 표시
+        let long = json!({"command": "x".repeat(crate::permit::DETAIL_MAX + 1), "threadId": "t"});
+        let d = permit_from_command(&long, "p").detail;
+        assert!(d.starts_with(&"x".repeat(crate::permit::DETAIL_MAX)) && !d.ends_with('x'));
         // cwd 가 없으면 세션 프로젝트로
         assert_eq!(permit_from_command(&json!({"command": "ls", "threadId": "t"}), "fallback").project, "fallback");
     }

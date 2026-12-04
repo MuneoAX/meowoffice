@@ -13,7 +13,7 @@ const NAME: &str = "muneo-computer";
 const LEGACY_PATH: &str = "/mcp";
 
 /// .claude.json 위치: claude_dir 설정·CLAUDE_CONFIG_DIR 이 있으면 그 안, 아니면 ~/.claude.json(~/.claude 폴더 밖).
-fn path(cfg: &config::Config) -> PathBuf {
+pub(crate) fn path(cfg: &config::Config) -> PathBuf {
     let custom = !cfg.claude_dir.trim().is_empty() || std::env::var("CLAUDE_CONFIG_DIR").is_ok_and(|d| !d.trim().is_empty());
     if custom {
         return config::claude_dir(cfg).join(".claude.json");
@@ -68,13 +68,7 @@ fn remove_at(path: &Path) -> Result<bool, String> {
         let _ = std::fs::remove_file(&tmp);
         return Err("저장 중 .claude.json 이 바뀌어 다음 시작 때 다시 시도함".into());
     }
-    let bak = path.with_extension("json.muneo-bak");
-    if !bak.exists() {
-        if let Err(e) = std::fs::copy(path, &bak) {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(format!("백업 실패: {e}"));
-        }
-    }
+    // 백업은 만들지 않는다: 지우는 것은 이 앱이 넣었던 항목 하나뿐이고, .claude.json 전체(계정·대화 기록 정보)를 복사해 남기면 안 된다
     std::fs::rename(&tmp, path).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         e.to_string()
@@ -107,6 +101,7 @@ mod tests {
         let keys: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
         assert_eq!(keys, ["numStartups", "mcpServers", "zeta"]);
         assert!(!remove_at(&file).unwrap()); // 두 번째는 할 일 없음
+        assert!(!file.with_extension("json.muneo-bak").exists()); // 전체 사본을 남기지 않음
         let _ = std::fs::remove_dir_all(file.parent().unwrap());
     }
 
