@@ -741,6 +741,8 @@ const OfficeChat = (() => {
   async function autoWarnOnce(key) {
     try {
       if (localStorage.getItem('office.chatAutoWarned') === '1') return;
+      const ci = o.chatInfo ? o.chatInfo(key) : null;
+      if (ci && ci.resident) return; // 상시근로자에겐 자동 수락이 적용되지 않는다
       const svc = svcOf(key);
       let on = false;
       if (svc === 'claude') { const c = await o.invoke('get_config'); on = !!(c && c.auto_allow); }
@@ -910,6 +912,8 @@ const OfficeChat = (() => {
 
   // ── 새 대화 창 ──────────────────────────────────────────
   let modal = null, opening = false;
+  const RES_SKILL = { office: 'status-report', marketing: 'copywriting', planning: 'write-spec' }; // 포지션별 기본 스킬 프리셋
+  const CUSTOM_MAX = 8192; // 직접 입력 스킬 상한(바이트, Rust skills::CUSTOM_MAX 와 같음)
   const LOAD = typeof OfficeLoading !== 'undefined' ? OfficeLoading : null; // 공통 로딩 표시 (loading.js)
   /**
    * 새 대화 창을 연다: 고양이 · 서비스(설치 안 된 서비스의 [설치] 포함) · 작업 폴더만 보이고, 승인 방식·최근 폴더·과금 안내는 '옵션 더보기' 로 접어 둔다(신뢰·자동 수락 경고는 해당될 때 늘 보임).
@@ -919,9 +923,10 @@ const OfficeChat = (() => {
     if (!live() || modal || opening) return;
     opening = true; // 준비(서비스·설정 조회)하는 동안 또 눌러도 창이 두 번 뜨지 않게
     let services = [];
-    let cfg = null, codexAuto = false;
+    let cfg = null, codexAuto = false, presets = [];
     const prep = (async () => {
       try { services = (await o.invoke('chat_services')) || []; } catch (e) { bad('services', e); }
+      try { presets = (await o.invoke('skill_presets')) || []; } catch (e) { bad('presets', e); }
       try { cfg = await o.invoke('get_config'); } catch (e) { /* 무시 */ }
       try { const h = await o.invoke('get_provider_hook', { name: 'chatgpt' }); codexAuto = !!(h && h.auto_allow); } catch (e) { /* 무시 */ }
     })();
@@ -932,6 +937,8 @@ const OfficeChat = (() => {
     const recent = (o.recentFolders ? o.recentFolders() : []).slice(0, 8);
     const choices = o.catChoices ? o.catChoices() : []; // 고를 수 있는 고양이(품종)들: { id, name, level }
     const st = { svc: (rows.find((r) => r.installed && r.logged_in) || rows[0]).id, cwd: recent[0] || '', mode: 'ask', busy: false, breed: '', more: false, installing: '', instFail: {} }; // breed '' = 아무나(열쇠로 정해짐)
+    // 상시근로자: kind 'full' 이면 이름·포지션·스킬(프리셋 id | 'custom' | 'none')·폴더(비면 문서/Meowffice/이름)
+    Object.assign(st, { kind: 'part', name: '', pos: 'office', skill: RES_SKILL.office, skillSet: false, custom: '', cwdR: '' });
     /**
      * [설치]: 공식 설치 명령을 창 없이 돌리고(svc_install, 최대 10분) 끝나면 서비스 목록을 다시 읽는다. 실패하면 출력 꼬리를 남겨 보인다.
      * @param {string} id 서비스
@@ -1038,6 +1045,7 @@ const OfficeChat = (() => {
       car.append(prev, track, next);
       catBox.append(el('div', 'chat-lb', tr('chat.new.cat')), pv, car);
       try { if (o.catPreview) o.catPreview.show(cv, st.breed); else cv.hidden = true; } catch (e) { bad('preview', e); cv.hidden = true; } // 미리보기를 못 띄워도 고르기는 된다
+      catBox.setAny = (on) => { cards[0].hidden = !on; if (!on && !st.breed) pickCat(items[1].id, false); }; // 상시근로자는 품종을 꼭 고른다 ('아무나' 숨김)
       catBox.recenter = () => { const b = cards[Math.max(0, items.findIndex((c) => c.id === st.breed))]; if (b && b.isConnected) center(b, false); };
       requestAnimationFrame(() => pickCat(st.breed, false)); // 붙은 뒤 폭이 정해지면 가운데로
     }
@@ -1050,8 +1058,20 @@ const OfficeChat = (() => {
       card.appendChild(el('h3', 'chat-modal-h', tr('chat.new.title')));
       const x = el('button', 'chat-modal-x', '×'); x.type = 'button'; x.title = tr('chat.new.cancel'); x.addEventListener('click', close); // 오른쪽 위 닫기
       card.appendChild(x);
+      // 맨 위: 파트타임(대화하는 동안만) | 상시근로자(늘 있음·예약 업무)
+      const kinds = el('div', 'chat-modes chat-kinds');
+      for (const k of ['part', 'full']) {
+        const b = el('button', 'chat-mode' + (st.kind === k ? ' on' : ''), tr(k === 'part' ? 'resident.new.kind_chat' : 'resident.new.kind_resident')); b.type = 'button';
+        b.addEventListener('click', () => { st.kind = k; paint(); });
+        kinds.appendChild(b);
+      }
+      card.appendChild(kinds);
+      const full = st.kind === 'full';
+      card.appendChild(el('div', 'chat-svc-n', tr(full ? 'resident.new.note' : 'resident.new.part_note')));
+      if (catBox && catBox.setAny) catBox.setAny(!full);
       // 고양이: 이 대화를 맡을 고양이(품종)를 고른다. '아무나' 면 예전처럼 알아서 정해진다
       if (catBox) { card.appendChild(catBox); if (catBox.recenter) requestAnimationFrame(catBox.recenter); } // 한 번 만든 것을 다시 붙인다 (미리보기 화면이 그리기마다 새로 만들어지지 않게). 떼었다 붙이면 줄 위치가 처음으로 돌아가므로 다시 맞춘다
+      if (full) paintResident();
       // 서비스: 쓸 수 있는 것은 단추 한 줄로, 설치 안 된 서비스는 바로 밑에 [설치] (접어 두면 설치할 수 있는 줄 모름)
       card.appendChild(el('div', 'chat-lb', tr('chat.new.service')));
       const sv = el('div', 'chat-modes');
@@ -1092,14 +1112,17 @@ const OfficeChat = (() => {
       // 작업 폴더: 지금 고른 폴더 하나 + [폴더 고르기] (최근 폴더 목록은 '옵션 더보기' 안)
       card.appendChild(el('div', 'chat-lb', tr('chat.new.folder')));
       const fl = el('div', 'chat-folders');
-      if (st.cwd) { const cw = el('div', 'chat-fold on', st.cwd.split(/[\/]/).filter(Boolean).slice(-2).join('/') || st.cwd); cw.title = st.cwd; fl.appendChild(cw); }
+      const cwdNow = full ? st.cwdR : st.cwd;
+      const setCwd = (p) => { if (full) st.cwdR = p; else st.cwd = p; };
+      if (cwdNow) { const cw = el('div', 'chat-fold on', cwdNow.split(/[\/]/).filter(Boolean).slice(-2).join('/') || cwdNow); cw.title = cwdNow; fl.appendChild(cw); }
       const pick = el('button', 'chat-btn', tr('chat.new.pick')); pick.type = 'button';
-      pick.addEventListener('click', async () => { try { const p = await o.invoke('pick_folder'); if (p) { st.cwd = p; paint(); } } catch (e) { bad('pick', e); } });
+      pick.addEventListener('click', async () => { try { const p = await o.invoke('pick_folder'); if (p) { setCwd(p); paint(); } } catch (e) { bad('pick', e); } });
       fl.appendChild(pick);
       card.appendChild(fl);
-      // 꼭 알아야 하는 경고만 늘 보인다: 처음 쓰는 폴더의 신뢰 안내, 자동 수락 경고
-      if (st.svc === 'claude' && st.cwd && !recent.includes(st.cwd)) card.appendChild(el('div', 'chat-ban note', tr('chat.trust')));
-      if (((st.svc === 'claude' && cfg && cfg.auto_allow) || (st.svc === 'codex' && codexAuto) || (st.svc === 'antigravity' && cfg && cfg.agy_auto_allow)) && !warned) card.appendChild(el('div', 'chat-ban warn', tr('chat.new.auto_warn')));
+      if (full && !cwdNow) card.appendChild(el('div', 'chat-svc-n res-fold', folderNote()));
+      // 꼭 알아야 하는 경고만 늘 보인다: 처음 쓰는 폴더의 신뢰 안내, 자동 수락 경고(상시근로자에겐 자동 수락이 적용되지 않음)
+      if (st.svc === 'claude' && cwdNow && !recent.includes(cwdNow)) card.appendChild(el('div', 'chat-ban note', tr('chat.trust')));
+      if (!full && ((st.svc === 'claude' && cfg && cfg.auto_allow) || (st.svc === 'codex' && codexAuto) || (st.svc === 'antigravity' && cfg && cfg.agy_auto_allow)) && !warned) card.appendChild(el('div', 'chat-ban warn', tr('chat.new.auto_warn')));
       // 옵션 더보기: 승인 방식 · 최근 폴더 · Codex 안내 (평소엔 접어 둔다)
       const moreB = el('button', 'chat-link chat-more', tr(st.more ? 'chat.new.less' : 'chat.new.more')); moreB.type = 'button';
       moreB.addEventListener('click', () => { st.more = !st.more; paint(); });
@@ -1117,25 +1140,31 @@ const OfficeChat = (() => {
           card.appendChild(el('div', 'chat-lb', tr('chat.new.recent')));
           const rf = el('div', 'chat-folders');
           for (const f of recent) {
-            const b = el('button', 'chat-fold' + (st.cwd === f ? ' on' : ''), f.split(/[\/]/).filter(Boolean).slice(-2).join('/') || f); b.type = 'button'; b.title = f;
-            b.addEventListener('click', () => { st.cwd = f; paint(); });
+            const b = el('button', 'chat-fold' + (cwdNow === f ? ' on' : ''), f.split(/[\/]/).filter(Boolean).slice(-2).join('/') || f); b.type = 'button'; b.title = f;
+            b.addEventListener('click', () => { setCwd(f); paint(); });
             rf.appendChild(b);
           }
           card.appendChild(rf);
         }
         if (st.svc === 'codex') card.appendChild(el('div', 'chat-ban note', tr('chat.codex.note')));
+        if (full) card.appendChild(el('div', 'chat-ban note', tr('resident.noauto.note')));
       }
       const err = el('div', 'chat-ban err'); err.hidden = true; card.appendChild(err);
       const acts = el('div', 'chat-modal-a');
       const cancel = el('button', 'chat-btn', tr('chat.new.cancel')); cancel.type = 'button'; cancel.addEventListener('click', close);
-      const go = el('button', 'chat-btn pri', tr('chat.new.start')); go.type = 'button';
+      const go = el('button', 'chat-btn pri', tr(full ? 'resident.hire' : 'chat.new.start')); go.type = 'button';
       const cur0 = rows.find((r) => r.id === st.svc);
       go.disabled = st.busy || !cur0 || !cur0.installed || cur0.logged_in === false;
       go.addEventListener('click', async () => {
-        if (!st.cwd) { err.textContent = tr('chat.new.no_folder'); err.hidden = false; return; }
+        const fail = (k) => { err.textContent = tr(k); err.hidden = false; };
+        if (full && !st.name.trim()) return fail('resident.name_needed');
+        if (full && st.skill === 'custom' && new TextEncoder().encode(st.custom.trim()).length > CUSTOM_MAX) return fail('resident.err.skill_long');
+        if (!full && !st.cwd) return fail('chat.new.no_folder');
         st.busy = true; go.disabled = true;
         try {
-          const making = o.invoke('chat_new', { service: st.svc, cwd: st.cwd, mode: st.mode, trustAck: true });
+          const args = { service: st.svc, cwd: full ? st.cwdR : st.cwd, mode: st.mode, trustAck: true };
+          if (full) args.resident = { name: st.name.trim(), breed: st.breed, position: st.pos, skill: st.skill === 'custom' ? { custom: st.custom } : st.skill === 'none' ? {} : { preset: st.skill } };
+          const making = o.invoke('chat_new', args);
           const r = await (LOAD ? LOAD.wrap(making, card, tr('chat.new.calling'), { delay: 120 }) : making); // 고양이를 부르는 동안 창을 덮는다
           if ((st.svc === 'claude' && cfg && cfg.auto_allow) || (st.svc === 'codex' && codexAuto)) { try { localStorage.setItem('office.chatAutoWarned', '1'); } catch (e) { /* 무시 */ } }
           close();
@@ -1143,11 +1172,43 @@ const OfficeChat = (() => {
         } catch (e) {
           bad('new', e); st.busy = false; go.disabled = false;
           const k = kindOf(e);
-          err.textContent = k.includes('busy_limit') ? tr('chat.err.busy_limit') : tr('chat.new.fail'); err.hidden = false;
+          err.textContent = tr(k.includes('busy_limit') ? 'chat.err.busy_limit' : k.includes('resident_limit') ? 'resident.err.limit' : k.includes('bad_skill') ? 'resident.err.skill_long' : 'chat.new.fail'); err.hidden = false;
         }
       });
       acts.append(cancel, go);
       card.appendChild(acts);
+    };
+    /** 비워 둔 폴더 안내: 문서/Meowffice/<이름> 을 만들어 씀 */
+    const folderNote = () => tr('resident.folder.default_note', { name: st.name.trim() || tr('resident.name') });
+    /**
+     * 상시근로자 칸: 이름 · 포지션 · 스킬(프리셋 / 직접 입력 / 없음). 포지션을 바꾸면 스킬을 직접 고르기 전까지 그 포지션의 기본 프리셋으로.
+     * @returns {void}
+     */
+    const paintResident = () => {
+      card.appendChild(el('div', 'chat-lb', tr('resident.name')));
+      const nm = el('input', 'chat-ta chat-in'); nm.maxLength = 40; nm.value = st.name; nm.placeholder = tr('resident.name_ph');
+      nm.addEventListener('input', () => { st.name = nm.value; const n = card.querySelector('.res-fold'); if (n) n.textContent = folderNote(); });
+      card.appendChild(nm);
+      card.appendChild(el('div', 'chat-lb', tr('resident.position')));
+      const ps = el('div', 'chat-modes');
+      for (const p of ['office', 'marketing', 'planning']) {
+        const b = el('button', 'chat-mode' + (st.pos === p ? ' on' : ''), tr('resident.pos.' + p)); b.type = 'button';
+        b.addEventListener('click', () => { st.pos = p; if (!st.skillSet) st.skill = RES_SKILL[p]; paint(); });
+        ps.appendChild(b);
+      }
+      card.appendChild(ps);
+      card.appendChild(el('div', 'chat-lb', tr('resident.skill')));
+      const sel = el('select', 'chat-ta chat-in');
+      for (const v of presets.map((p) => p.id).concat(['custom', 'none'])) { const op = el('option', '', tr('resident.skill.' + v)); op.value = v; sel.appendChild(op); }
+      sel.value = st.skill;
+      sel.addEventListener('change', () => { st.skill = sel.value; st.skillSet = true; paint(); });
+      card.appendChild(sel);
+      if (st.skill === 'custom') {
+        const ta2 = el('textarea', 'chat-ta'); ta2.value = st.custom; ta2.placeholder = tr('resident.skill.custom_ph'); ta2.maxLength = CUSTOM_MAX;
+        ta2.addEventListener('input', () => { st.custom = ta2.value; });
+        card.appendChild(ta2);
+      }
+      card.appendChild(el('div', 'chat-svc-n', tr('resident.skill.note')));
     };
     paint();
     o.widgets.appendChild(modal);

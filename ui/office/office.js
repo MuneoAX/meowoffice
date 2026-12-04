@@ -895,6 +895,31 @@
    * 월드 위치를 화면에 투영해 CSS 좌표로 옮기고, 이름은 계정 이름(live.name) 또는 "대표".
    * @returns {void}
    */
+  // 상시근로자 이름표: 고양이 발밑에 "이름 · 포지션" (켜진 예약이 있으면 시계)
+  const resTags = new Map();
+  /**
+   * 상시근로자 고양이 이름표를 만들고·지우고 발밑 화면 위치에 놓는다.
+   * @param {BABYLON.Matrix} tm 장면 변환 행렬
+   * @param {BABYLON.Viewport} vp 화면 영역
+   * @param {number} scale 렌더 픽셀 → CSS 픽셀
+   * @returns {void}
+   */
+  function placeResTags(tm, vp, scale) {
+    const seen = new Set();
+    for (const cat of all) {
+      const r = chatSeen.get(cat.id) && chatSeen.get(cat.id).resident;
+      if (!r) continue;
+      seen.add(cat.id);
+      let el = resTags.get(cat.id);
+      if (!el) { el = document.createElement('div'); el.className = 'nametag res-tag'; bubbleLayer.appendChild(el); resTags.set(cat.id, el); }
+      const txt = (r.jobs_on ? '⏰ ' : '') + r.name + ' · ' + t('resident.pos.' + r.position);
+      if (el.textContent !== txt) el.textContent = txt;
+      const p = BABYLON.Vector3.Project(cat.root.position, BABYLON.Matrix.Identity(), tm, vp);
+      el.style.left = (p.x * scale).toFixed(1) + 'px';
+      el.style.top = (p.y * scale).toFixed(1) + 'px';
+    }
+    for (const [id, el] of resTags) if (!seen.has(id)) { el.remove(); resTags.delete(id); }
+  }
   function placeBossTag() {
     const w = engine.getRenderWidth(), h = engine.getRenderHeight();
     const scale = canvas.clientWidth / w;
@@ -903,6 +928,7 @@
     if (bossTag.textContent !== name) bossTag.textContent = name;
     bossTag.style.left = (p.x * scale).toFixed(1) + 'px';
     bossTag.style.top = (p.y * scale).toFixed(1) + 'px';
+    placeResTags(scene.getTransformMatrix(), camera.viewport.toGlobal(w, h), scale);
   }
   /**
    * 모든 고양이 말풍선을 화면 위치에 놓기.
@@ -1082,6 +1108,17 @@
    */
   const breedFor = (key) => (BREEDS.includes(catPick[key]) ? catPick[key] : BREEDS[hash(key) % BREEDS.length]);
   /**
+   * 고양이 이름: 상시근로자면 붙인 이름, 아니면 품종 이름.
+   * @param {string} key 세션 열쇠
+   * @returns {string}
+   */
+  function catName(key) {
+    const r = chatSeen.get(key) && chatSeen.get(key).resident;
+    if (r && r.name) return r.name;
+    const c = all.find((x) => x.id === key);
+    return CatModel.breedName(c ? c.breed : breedFor(key));
+  }
+  /**
    * 세션 열쇠가 바뀜(Antigravity 첫 턴의 대화 id 확정): 같은 고양이(품종·이름·자리·말풍선)와 세션 정보를 새 열쇠로 옮기고 옛 열쇠 항목은 지운다.
    * 옮기지 않으면 새 열쇠로 다른 품종 고양이가 하나 더 출근했다가 옛 고양이가 퇴근한다.
    * @param {string} from 옛 열쇠
@@ -1109,6 +1146,7 @@
    */
   function spawn(info) {
     if (all.some((c) => c.id === info.key)) return; // 아직 퇴근 중인 같은 세션: 나간 뒤 다시 내려온다(despawn 참고)
+    if (info.resident && info.resident.breed) setCatPick(info.key, info.resident.breed); // 상시근로자는 고용 때 고른 품종 (다른 PC·지운 저장소에서도)
     const cat = OfficeCat.create(scene, { id: info.key, breed: breedFor(info.key) });
     cat.provider = info.provider;
     cat.meshes.forEach((m) => { shadows.addShadowCaster(m); m.receiveShadows = true; });
@@ -1457,7 +1495,7 @@
       },
       alerts: live.alerts,
       cats: demo.agents.map((a) => ({
-        id: a.cat.id, name: CatModel.breedName(a.cat.breed), level: demo.levelOf(a.cat.breed), treats: demo.balance(), provider: a.cat.provider || 'claude',
+        id: a.cat.id, name: catName(a.cat.id), level: demo.levelOf(a.cat.breed), treats: demo.balance(), provider: a.cat.provider || 'claude',
         title: (a.info && a.info.title) || '', project: a.project || '', ...statusInfo(a),
         busy: LIVE ? a.liveBusy : a.what === 'work',
         startedAt: a.info && a.info.startedAt, lastAt: a.info && a.info.lastAt,
@@ -1824,6 +1862,7 @@
       // 시작은 원래 세션 쪽(실행기가 등록한 시각이 아님), 마지막 갱신은 둘 중 늦은 쪽
       lastAt: (Date.parse(c.last_at) || 0) >= (Date.parse(p.lastAt) || 0) ? c.last_at || p.lastAt || '' : p.lastAt, startedAt: p.startedAt || c.started_at || '',
       open: p.open || (c.key.startsWith('L:') ? { kind: 'local', id: c.key.slice(2), cwd: c.cwd || '', active: false } : null),
+      resident: c.resident || null,
     };
   }
   /**
@@ -1947,7 +1986,7 @@
       toast: (m) => ui.toast(m),
       onClose: () => clearSelection(),
       chatInfo: (k) => chatSeen.get(k) || null,
-      nameOf: (key) => { const c = all.find((x) => x.id === key); return CatModel.breedName(c ? c.breed : breedFor(key)); },
+      nameOf: catName,
       recentFolders,
       onCreated: (key, svc, breed) => { if (breed) setCatPick(key, breed); chatCreated(key).catch(() => {}); },
       catPreview: typeof OfficeCatPreview !== 'undefined' ? OfficeCatPreview.create(scene) : null,
@@ -1967,9 +2006,9 @@
       sessions: () => demo.agents.filter((a) => !a.leaving && (/^(L:|P:chatgpt:)/.test(a.cat.id) || (a.cat.id.startsWith('P:antigravity:') && chatSeen.has(a.cat.id)))).map((a) => {
         const info = live.sessions.get(a.cat.id) || {};
         const id = a.cat.id;
-        return { key: id, service: id.startsWith('L:') ? 'claude' : id.startsWith('P:chatgpt:') ? 'codex' : 'antigravity', name: CatModel.breedName(a.cat.breed), title: info.title || '', project: info.project || '' };
+        return { key: id, service: id.startsWith('L:') ? 'claude' : id.startsWith('P:chatgpt:') ? 'codex' : 'antigravity', name: catName(id), title: info.title || '', project: info.project || '' };
       }),
-      nameOf: (key) => { const c = all.find((x) => x.id === key); return CatModel.breedName(c ? c.breed : breedFor(key)); },
+      nameOf: catName,
       recentFolders,
       onCreated: () => pollChat(),
       onStage: (id, keys) => { if (keys && keys.length) teamKeys.set(id, keys.slice()); else teamKeys.delete(id); return demo.setTeam(id, keys && keys.length ? keys : null); },

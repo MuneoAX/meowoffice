@@ -123,6 +123,10 @@ details:not([open]) .md-opt .meta { display: none; } /* 회색 부가 줄(후보
 .chat-modal-c { width: min(460px, calc(100% - 40px)); max-height: calc(100% - 60px); overflow-y: auto; border-radius: 18px; background: #fff; padding: 20px 22px; box-shadow: 0 16px 48px rgba(20, 24, 60, 0.3); }
 .chat-modal-h { margin: 0 0 6px; font-size: 17px; }
 .chat-lb { margin: 14px 0 6px; font-size: 12px; font-weight: 700; color: var(--sub); }
+/* 새 대화 창: 파트타임 | 상시근로자 전환, 이름·스킬 칸 */
+.chat-kinds .chat-mode { flex: 1; }
+.chat-in { display: block; width: 100%; min-height: 0; height: auto; }
+select.chat-in { padding: 6px 8px; }
 .chat-svcs { display: flex; flex-direction: column; gap: 6px; }
 .chat-svc { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 4px; border-radius: 12px; border: 1px solid var(--line); }
 .chat-svc.on { border-color: var(--pri); background: var(--pri-soft); }
