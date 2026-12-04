@@ -98,7 +98,7 @@ const G = {
   eye: { x: 0.155, y: -0.044, rx: 0.089, ry: 0.0955 },
   face: { noseY: -0.11, noseOut: 0.001, noseR: [0.03, 0.015, 0.02], muzX: 0.016, muzY: -0.137, muzOut: 0.004, muzR: [0.019, 0.018, 0.02] },
   whisker: [[0.2375, 0.514, 0.13, 0.346, 0.518, 0.037], [0.22, 0.492, 0.137, 0.32, 0.46, 0.05], [0.201, 0.473, 0.141, 0.275, 0.4255, 0.073]], whiskerR: 0.014,
-  body: { cy: 0.225, cz: 0.008, rx: 0.15, ryU: 0.19, bottom: 0.125, rzF: 0.128, rzB: 0.111, eN: 1.225, eE: 1.2812, taper: -0.0875, eND: 0.5, eEL: 0.742 },
+  body: { cy: 0.225, cz: 0.008, rx: 0.15, ryU: 0.19, bottom: 0.14, rzF: 0.128, rzB: 0.111, eN: 1.225, eE: 1.2812, taper: -0.0875, eND: 0.5, eEL: 0.742 },
   arm: { a: [0.095, 0.355, 0.024], b: [0.166, 0.23, 0], rA: 0.032, rB: 0.055, kA: 1.7, kB: 1.2188 },
   leg: { x: 0.074, top: 0.03, az: 0.006, bz: 0.003, rA: 0.07, rB: 0.07, c: 0.066, rzK: 1.0737, sq: 0.8, flare: 0.3 },
   tail: { y: 0.052, z: -0.118, r: 0.059 },
@@ -231,6 +231,9 @@ function build(v) {
   }
   bones.push(["tail_root", "mixamorig:Hips", [0, ty, -0.08]]);
   TAIL.forEach((n, i) => bones.push([n, i ? TAIL[i - 1] : "tail_root", [0, ty, TAILZ[i]]]));
+  // 귀 뿌리: 머리 겉면 가까운 정점의 법선을 머리 법선 쪽으로 돌려 이음선의 명암이 끊기지 않게 한다(조각은 그대로)
+  const earN = (p) => { const q = sub(p, hc), r = [h.rx, q[1] > 0 ? h.ryU : h.ryD, q[2] > 0 ? h.rzF : h.rzB], f = Math.hypot(q[0] / r[0], q[1] / r[1], q[2] / r[2]); return [norm([q[0] / r[0] ** 2, q[1] / r[1] ** 2, q[2] / r[2] ** 2]), smooth(0.05, 0, (f - 1) * 0.28)]; };
+  for (const p of parts) if (/^ear/.test(p.name)) p.blendN = earN;
   for (const p of parts) if (/^(ear|nose|muzzle|whisker|cheek)/.test(p.name)) p.inHead = true; // 머리 뼈에 같이 묶인 조각: 머리 속에 묻힌 면은 뺀다(mesh)
   return { parts, bones, face, headZ };
 }
@@ -260,7 +263,7 @@ const COATS = {
   sphynx: { v: "korean_cheese", base: "#e6bfad", eye: "#5aa6d6" },
   korean_tabby: { v: "korean_cheese", base: "#9d958a", stripe: "#4d463f", belly: "#f1ebe1", socks: "#f1ebe1", eye: "#c9a23a" },
   korean_calico: { v: "korean_cheese", base: "#fbf6ee", patches: ["#e8943e", "#3a3536"], eye: "#c9a23a" },
-  korean_tuxedo: { v: "korean_cheese", base: "#35383f", belly: "#fbfaf8", socks: "#fbfaf8", eye: "#8a5cc8" },
+  korean_tuxedo: { v: "korean_cheese", base: "#35303c", belly: "#fbfaf8", socks: "#fbfaf8", eye: "#8a5cc8" },
   american_shorthair: { v: "korean_cheese", base: "#c6c9cd", stripe: "#4a4d52", belly: "#f3f3f3", eye: "#c9a23a" },
   boss: { v: "korean_cheese", base: "#9aa3b2", belly: "#eef0f4", socks: "#eef0f4", eye: "#8a5cc8" },
   maine_coon: { v: "persian", base: "#8f6e4c", stripe: "#4a3526", belly: "#dcc8a8", eye: "#c9a23a" },
@@ -268,7 +271,7 @@ const COATS = {
   norwegian_forest: { v: "persian", base: "#9c7d5a", stripe: "#54402c", belly: "#f5eee2", socks: "#f5eee2", eye: "#5fa648" },
   turkish_angora: { v: "persian", base: "#fbf8f2", eye: "#5aa6d6" },
 };
-const REF = { base: "#4b4954", eye: "#8a5cc8" }; // 참고 그림 색(--ref)
+const REF = { base: "#35303c", eye: "#7e4ccf" }; // 참고 그림 색(--ref)
 const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
 const MUZZLE_DIR = norm([0, -0.45, 0.89]), FACE_DIR = norm([0, -0.2, 1]);
 
@@ -295,8 +298,8 @@ function fur(C, name, d, a, s) {
 function eyeColor(C, ex, ey) {
   const r = Math.hypot(ex, ey), iris = hex(C.eye), ix = ex + 0.03, iy = ey - 0.02, ir = Math.hypot(ix, iy);
   let c = [252, 250, 252];
-  c = mix(c, mix(mix(iris, [255, 255, 255], 0.3), mul(iris, 0.6), smooth(-0.7, 0.7, iy)), smooth(0.97, 0.93, ir)); // 홍채: 아래는 밝고 위는 어둡게
-  c = mix(c, [255, 255, 255], 0.3 * smooth(0.6, 0.8, ir) * smooth(0.94, 0.88, ir) * smooth(-0.15, -0.6, iy)); // 홍채 아래쪽 밝은 띠(유리알에 비친 빛)
+  c = mix(c, mix(mix(iris, [255, 255, 255], 0.12), mul(iris, 0.5), smooth(-0.7, 0.7, iy)), smooth(0.97, 0.93, ir)); // 홍채: 아래는 밝고 위는 어둡게
+  c = mix(c, [255, 255, 255], 0.3 * smooth(0.68, 0.84, ir) * smooth(0.94, 0.88, ir) * smooth(-0.15, -0.6, iy)); // 홍채 아래쪽 밝은 띠(유리알에 비친 빛)
   c = mix(c, [24, 19, 32], smooth(0.87, 0.81, Math.hypot(ex + 0.16, ey - 0.1))); // 동공: 홍채보다 안쪽 위로 치우쳐 바깥 아래 홍채가 넓게 보인다
   c = mix(c, [255, 255, 255], smooth(0.24, 0.2, Math.hypot(ex + 0.44, ey - 0.41)));
   c = mix(c, [255, 255, 255], smooth(0.08, 0.05, Math.hypot(ex - 0.2, ey + 0.5)) * 0.8);
@@ -368,6 +371,7 @@ function mesh(parts, boneIndex) {
       const a = i / nu, b = j / nv, p = P(a, b), bb = Math.min(1 - 0.02, Math.max(0.02, b)); // 극점에선 둘레 기울기가 0 이라 조금 안쪽에서 잰다
       let n = norm(cross(sub(P(a + E, bb), P(a - E, bb)), sub(P(a, bb + E), P(a, bb - E))));
       if (dot(n, sub(P(a, bb), part.inside(a, bb))) < 0) n = mul(n, -1);
+      if (part.blendN) { const [n2, w] = part.blendN(p); n = norm(lerp(n, n2, w)); }
       pos.push(...p); nor.push(...n);
       uv.push((x0 + PAD + a * (w - 2 * PAD)) / TEX, (y0 + PAD + (1 - b) * (h - 2 * PAD)) / TEX);
       const ws = part.W(p, a, b).sort((u, v) => v[1] - u[1]).slice(0, 4), sum = ws.reduce((s, x) => s + x[1], 0);
@@ -396,9 +400,9 @@ function mesh(parts, boneIndex) {
   return { pos: pick(pos, 3), nor: pick(nor, 3), uv: pick(uv, 2), jnt: pick(jnt, 4), wgt: pick(wgt, 4), idx: idx.map((k) => map[k]), open };
 }
 
-// 거칠기 그림(G 채널, UV 는 털 텍스처와 같음): 눈 칸만 매끈하게 → 재질 하나로 눈에만 빛 반사가 생긴다(재질·셰이더 추가 없음)
+// 거칠기 그림(G 채널, UV 는 털 텍스처와 같음): 눈 칸만 조금 매끈하게 → 재질 하나로 눈에만 옅은 빛 반사가 생긴다(더 매끈하면 주변이 비쳐 동공이 뿌옇게 뜬다)(재질·셰이더 추가 없음)
 const RW = TEX / 4, rough = Buffer.alloc(RW * RW * 3, 255);
-for (const k of ["eyeL", "eyeR"]) { const [x0, y0, w, h] = CELL[k].map((n) => n / 4); for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) rough.set([0, 90, 0], (y * RW + x) * 3); }
+for (const k of ["eyeL", "eyeR"]) { const [x0, y0, w, h] = CELL[k].map((n) => n / 4); for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) rough.set([0, 215, 0], (y * RW + x) * 3); }
 for (let i = 2; i < rough.length; i += 3) rough[i] = 0; // B = 금속성 0
 const ROUGH = await sharp(rough, { raw: { width: RW, height: RW, channels: 3 } }).webp({ lossless: true }).toBuffer();
 
