@@ -69,8 +69,9 @@ const OfficeCatPreview = (() => {
             copy.disableLighting = true; copy.diffuseColor = BABYLON.Color3.Black(); copy.specularColor = BABYLON.Color3.Black();
             copy.emissiveColor = BABYLON.Color3.FromHexString('#c4c4cc').toLinearSpace();
           } else {
-            copy.diffuseTexture = m.material.diffuseTexture || null;
-            if (m.material.diffuseColor) copy.diffuseColor = m.material.diffuseColor.clone();
+            copy.diffuseTexture = m.material.diffuseTexture || m.material.albedoTexture || null; // v2 고양이는 PBR 이라 무늬가 albedoTexture 에 있다
+            const base = m.material.diffuseColor || m.material.albedoColor;
+            if (base) copy.diffuseColor = base.clone();
             if (m.material.emissiveColor) copy.emissiveColor = m.material.emissiveColor.clone();
             copy.specularColor = m.material.specularColor ? m.material.specularColor.clone() : new BABYLON.Color3(0.05, 0.05, 0.05);
           }
@@ -139,11 +140,11 @@ const OfficeCatPreview = (() => {
       });
     }
     /**
-     * 카메라를 지금 pitch 에 맞춰 고양이 둘레(거리 1.72m)에 놓고 고양이 가슴께를 보게 한다.
+     * 카메라를 지금 pitch 에 맞춰 고양이 둘레(거리 2.1m)에 놓고 고양이 가운데를 보게 한다(v2 고양이는 머리가 커서 귀까지 들어오게 조금 멀리·높이).
      * @returns {void}
      */
     function aim() {
-      const D = 1.72, ty = SPOT.y + 0.84;
+      const D = 2.1, ty = SPOT.y + 0.95;
       cam.position.set(SPOT.x, ty + Math.sin(pitch) * D, SPOT.z - Math.cos(pitch) * D);
       cam.setTarget(new BABYLON.Vector3(SPOT.x, ty, SPOT.z));
     }
