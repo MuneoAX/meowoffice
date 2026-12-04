@@ -78,7 +78,7 @@ pub struct Resident {
     /// 품종(빈 값 = 열쇠로 정해짐).
     #[serde(default)]
     pub breed: String,
-    /// "office" | "marketing" | "planning".
+    /// "office" | "marketing" | "planning" | "designer".
     pub position: String,
     /// 예약 실행을 본 대화에 이어서(기본 false = 실행마다 새 대화).
     #[serde(default)]

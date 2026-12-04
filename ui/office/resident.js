@@ -58,7 +58,7 @@ const OfficeResident = (() => {
     w.appendChild(nm);
     w.appendChild(el('div', 'chat-lb', tr('resident.position')));
     const ps = el('div', 'chat-modes');
-    for (const p of ['office', 'marketing', 'planning']) {
+    for (const p of ['office', 'marketing', 'planning', 'designer']) {
       const b = btn('chat-mode' + (d.position === p ? ' on' : ''), tr('resident.pos.' + p), () => { d.position = p; for (const x of ps.children) x.classList.toggle('on', x === b); });
       ps.appendChild(b);
     }

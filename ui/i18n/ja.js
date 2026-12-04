@@ -25,6 +25,8 @@ I18N.add('ja', {
   'weather.partly': '晴れ時々曇り',
   'weather.cloudy': '曇り',
   // 사무실 방 표지판 (roomsigns.js)
+  'room.design': 'デザイン室',
+  'room.design.use': '描く机',
   'room.work': '執務室',
   'room.work.use': '仕事用のデスク',
   'room.meetA': '会議室 A',
@@ -235,6 +237,8 @@ I18N.add('ja', {
   'resident.pos.office': '事務アシスタント',
   'resident.pos.marketing': 'マーケティング',
   'resident.pos.planning': '企画',
+  'resident.pos.designer': 'デザイナー',
+  'resident.skill.svg-diagram': 'SVG 図解',
   'resident.skill': 'スキル',
   'resident.skill.status-report': '状況報告',
   'resident.skill.stakeholder-update': '関係者向けアップデート',

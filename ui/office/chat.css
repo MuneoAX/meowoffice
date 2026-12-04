@@ -88,6 +88,9 @@ details:not([open]) .md-opt .meta { display: none; } /* 회색 부가 줄(후보
 .md-opt.drop .why::before { content: "→ "; color: #b4532a; font-weight: 700; } /* 뺀 이유는 화살표로 눈에 띄게 */
 .md-copy { position: absolute; top: 6px; right: 6px; border: 0; border-radius: 8px; padding: 3px 8px; background: rgba(255, 255, 255, 0.16); color: #e6e9f2; font: 600 11px/1.2 var(--font); cursor: pointer; }
 .md-copy:hover { background: rgba(255, 255, 255, 0.3); }
+/* ```svg 그림 (md.js svgBlock) */
+.md-svg img { display: block; max-width: 100%; height: auto; border-radius: 10px; background: #fff; border: 1px solid var(--line); }
+.md-svg .md-copy { background: rgba(31, 36, 48, 0.55); }
 .chat-tool { border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, 0.6); font-size: 12px; }
 .chat-tool summary { display: flex; align-items: center; gap: 8px; padding: 6px 10px; cursor: pointer; list-style: none; }
 .chat-tool summary::-webkit-details-marker { display: none; }

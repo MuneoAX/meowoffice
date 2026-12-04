@@ -25,6 +25,8 @@ I18N.add('ko', {
   'weather.partly': '구름 조금',
   'weather.cloudy': '흐림',
   // 사무실 방 표지판 (roomsigns.js)
+  'room.design': '디자인실',
+  'room.design.use': '그리는 책상',
   'room.work': '업무실',
   'room.work.use': '일하는 책상',
   'room.meetA': '회의실 A',
@@ -235,6 +237,8 @@ I18N.add('ko', {
   'resident.pos.office': '사무 보조',
   'resident.pos.marketing': '마케팅',
   'resident.pos.planning': '기획',
+  'resident.pos.designer': '디자이너',
+  'resident.skill.svg-diagram': 'SVG 도식화',
   'resident.skill': '스킬',
   'resident.skill.status-report': '현황 보고',
   'resident.skill.stakeholder-update': '관계자 업데이트',

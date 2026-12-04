@@ -68,5 +68,15 @@
     "license_from": "LICENSE",
     "modified": true,
     "changes": "frontmatter replaced; context-file check, references/ links, related-skill mentions and the reference-dependent \"Create Once, Distribute Twice\" section removed (size)"
+  },
+  {
+    "name": "meow-svg-diagram",
+    "repo": "MuneoAX/meowoffice",
+    "commit": null,
+    "path": "skills/meow-svg-diagram/SKILL.md",
+    "license": "MIT",
+    "license_from": "LICENSE (this repository)",
+    "modified": false,
+    "changes": "written for Meowffice (no suitable MIT/Apache public skill found: the only MIT candidate had no adoption)"
   }
 ]

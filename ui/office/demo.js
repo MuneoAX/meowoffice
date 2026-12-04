@@ -1255,7 +1255,10 @@ const OfficeDemo = (() => {
      */
     function add(cat, info = {}) {
       const used = new Set(agents.map((x) => x.desk));
-      const desk = office.desks.find((d) => !used.has(d) && !d.taken);
+      // 디자이너(상시근로자)는 디자인실 책상을, 그 밖은 업무실 책상을 먼저 — 한쪽이 차면 다른 쪽 빈 책상
+      const design = !!(info.resident && info.resident.position === 'designer');
+      const free = office.desks.filter((d) => !used.has(d) && !d.taken);
+      const desk = free.find((d) => (d.room === 'design') === design) || free[0];
       if (!desk) return null;
       const a = { cat, desk, spot: null, until: rnd(4, 9), what: 'work', alert: null, project: info.project || '', liveBusy: !!info.busy, info };
       agents.push(a);

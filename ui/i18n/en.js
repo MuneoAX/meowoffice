@@ -23,6 +23,8 @@ I18N.add('en', {
   'weather.partly': 'Partly cloudy',
   'weather.cloudy': 'Cloudy',
   // 사무실 방 표지판 (roomsigns.js)
+  'room.design': 'Design Studio',
+  'room.design.use': 'Drawing desks',
   'room.work': 'Workspace',
   'room.work.use': 'Desks',
   'room.meetA': 'Meeting room A',
@@ -233,6 +235,8 @@ I18N.add('en', {
   'resident.pos.office': 'Office assistant',
   'resident.pos.marketing': 'Marketing',
   'resident.pos.planning': 'Planning',
+  'resident.pos.designer': 'Designer',
+  'resident.skill.svg-diagram': 'SVG diagrams',
   'resident.skill': 'Skill',
   'resident.skill.status-report': 'Status report',
   'resident.skill.stakeholder-update': 'Stakeholder update',

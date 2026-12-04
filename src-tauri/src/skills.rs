@@ -16,6 +16,7 @@ const PRESETS: &[(&str, &str)] = &[
     ("content-strategy", include_str!("../../skills/meow-content-strategy/SKILL.md")),
     ("write-spec", include_str!("../../skills/meow-write-spec/SKILL.md")),
     ("pre-mortem", include_str!("../../skills/meow-pre-mortem/SKILL.md")),
+    ("svg-diagram", include_str!("../../skills/meow-svg-diagram/SKILL.md")),
 ];
 
 /// 직접 입력 스킬 길이 상한(바이트).

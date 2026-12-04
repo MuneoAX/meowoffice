@@ -376,19 +376,23 @@ const OpenOffice = (() => {
   const faceTo = (x, z, tx, tz) => Math.atan2(-(tx - x), -(tz - z));
 
   // ═══ 왼쪽 날개: 업무 (마주 보는 책상 4개 묶음 x 6). 중정 쪽 x 8.7~9.8 은 복도 ═══
+  // 남서쪽 첫 묶음(p 0)은 디자인실: 상시근로자 디자이너 고양이가 먼저 앉는 책상(room 'design', demo.add). 통로 선(z 6.0·x 4.45)을 이웃 줄과 같이 써서 유리 가벽 대신 깔개·표지로 나눈다
   [[2.55, 3.5], [6.35, 3.5], [2.55, 8.5], [6.35, 8.5], [2.55, 13.5], [6.35, 13.5]].forEach(([cx, cz], p) => {
+    const room = p === 0 ? 'design' : undefined;
+    if (room) put('rugRectangle', cx, cz, 0, 0, { carpet: ['rug'], carpetDarker: ['rugDark'] }, 1.45);
     for (const sx of [-0.735, 0.735]) {
       const sd = [Math.sign(sx), 0];
       put('@desk', cx + sx, cz - 0.39, 0);
       // 책상 스탠드(관절형): 책상 바깥쪽 뒤 끝에서 앉는 쪽을 비춘다
       put('@deskLamp', cx + sx + Math.sign(sx) * 0.55, cz - 0.39 + 0.2, 0, 0.77);
       put('chairDesk', cx + sx, cz - 1.08, PI, 0, { carpet: ['dark'] });
-      withChair(spot(`desk-${p}-s${sx > 0 ? 1 : 0}`, 'desk', cx + sx, cz - 1.08, FACE.north, 'sit', 0.5, 'type'), sd);
+      Object.assign(withChair(spot(`desk-${p}-s${sx > 0 ? 1 : 0}`, 'desk', cx + sx, cz - 1.08, FACE.north, 'sit', 0.5, 'type'), sd), { room });
       put('@desk', cx + sx, cz + 0.39, PI);
       put('@deskLamp', cx + sx + Math.sign(sx) * 0.55, cz + 0.39 - 0.2, PI, 0.77);
       put('chairDesk', cx + sx, cz + 1.08, 0, 0, { carpet: ['dark'] });
-      withChair(spot(`desk-${p}-n${sx > 0 ? 1 : 0}`, 'desk', cx + sx, cz + 1.08, FACE.south, 'sit', 0.5, 'type'), sd);
+      Object.assign(withChair(spot(`desk-${p}-n${sx > 0 ? 1 : 0}`, 'desk', cx + sx, cz + 1.08, FACE.south, 'sit', 0.5, 'type'), sd), { room });
     }
+    if (room) put('lampRoundFloor', 0.5, cz); // 디자인실 서쪽 벽 스탠드
     put(p % 2 ? 'plantSmall3' : 'plantSmall2', cx, cz, 0, 0.77); // 네 책상 가운데 (바깥 끝은 스탠드 자리)
   });
   put('pottedPlant', 0.55, 0.55);
