@@ -186,5 +186,5 @@ pub const TABLE: &[(&str, &str, &str, &str)] = &[
     ("sched.why.timeout", "시간 초과", "timed out", "タイムアウト"),
     ("sched.why.bad_cwd", "작업 폴더 없음", "work folder missing", "作業フォルダーなし"),
     ("sched.why.other", "오류", "error", "エラー"),
-    ("skill.reply_lang", "답은 한국어로 쓰세요.", "Write your answer in English.", "回答は日本語で書いてください。"),
+    ("skill.reply_lang", "답은 한국어로 쓰세요. 위 스킬의 양식이 영어여도 제목·머리글·표 머리·상태 이름까지 모두 한국어로 옮겨 쓰세요.", "Write your answer in English, including titles, headings, table headers and status labels.", "回答は日本語で書いてください。上のスキルの書式が英語でも、タイトル・見出し・表の見出し・状態名まですべて日本語に訳してください。"),
 ];

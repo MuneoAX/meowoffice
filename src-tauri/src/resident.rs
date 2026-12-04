@@ -108,6 +108,14 @@ pub fn due(when: &When, last: &str, now: NaiveDateTime) -> Due {
     }
 }
 
+/// 기록·로그용 원래 예정 시각: 간격 업무는 마지막 실행 + 간격(`due` 는 지금을 돌려준다), 그 밖은 판정한 예정 그대로.
+fn planned_at(when: &When, last: &str, at: NaiveDateTime) -> NaiveDateTime {
+    match (when, parse(last)) {
+        (When::Every { min }, Some(l)) => l + CDur::minutes(i64::from(*min)),
+        _ => at,
+    }
+}
+
 /// 다음 예정 시각(표시용).
 pub fn next(when: &When, last: &str, now: NaiveDateTime) -> Option<NaiveDateTime> {
     let last = parse(last)?;
@@ -200,17 +208,19 @@ pub fn sched_tick(rt: &Arc<Runner>) {
                 } else {
                     None
                 };
-                log::debug!("예약 판정 {}: 예정 {} 늦음 {}분 → {}", &j.id[..j.id.len().min(8)], fmt(at), late.num_minutes(), skip.unwrap_or("실행"));
+                // 기록·로그의 예정 시각: 간격 업무는 '지금'으로 판정되지만 원래 예정은 마지막 실행 + 간격(실제 지연이 보이게, 동작은 그대로)
+                let planned = planned_at(&j.when, &j.last, at);
+                log::debug!("예약 판정 {}: 예정 {} 늦음 {}분 → {}", &j.id[..j.id.len().min(8)], fmt(planned), (now - planned).num_minutes(), skip.unwrap_or("실행"));
                 j.last = fmt(at);
                 if matches!(j.when, When::Once { .. }) {
                     j.on = false;
                 }
                 match skip {
-                    Some(why) => runs.push(Run { job: j.id.clone(), due: fmt(at), result: why.into(), ..Default::default() }),
+                    Some(why) => runs.push(Run { job: j.id.clone(), due: fmt(planned), result: why.into(), ..Default::default() }),
                     None => {
                         today += 1;
                         keep_started |= r.keep;
-                        runs.push(Run { job: j.id.clone(), due: fmt(at), started: fmt(now), result: "running".into(), ..Default::default() });
+                        runs.push(Run { job: j.id.clone(), due: fmt(planned), started: fmt(now), result: "running".into(), ..Default::default() });
                         starts.push(Start { owner: key.clone(), rid: r.rid.clone(), job: j.id.clone(), prompt: j.prompt.clone(), keep: r.keep, service, cwd: cwd.clone(), mode });
                     }
                 }
@@ -547,6 +557,14 @@ mod tests {
         // 시계가 뒤로: 처리한 예정보다 앞이면 다시 돌지 않음
         assert_eq!(due(&daily, "2026-12-05T09:00", t("2026-12-05T08:00")), Due::Wait);
         assert_eq!(due(&When::At { hm: "25:00".into(), days: vec![] }, "2026-12-04T00:00", t("2026-12-05T00:00")), Due::Wait);
+    }
+
+    #[test]
+    fn planned_shows_real_delay_for_interval() {
+        let w = When::Every { min: 60 };
+        assert_eq!(planned_at(&w, "2026-12-04T08:00", t("2026-12-04T11:30")), t("2026-12-04T09:00"));
+        let d = When::At { hm: "09:00".into(), days: vec![] };
+        assert_eq!(planned_at(&d, "2026-12-03T09:00", t("2026-12-04T09:00")), t("2026-12-04T09:00"));
     }
 
     #[test]

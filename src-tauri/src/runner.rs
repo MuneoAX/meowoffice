@@ -1644,13 +1644,22 @@ impl Runner {
             .collect()
     }
 
-    /// 사무실에 고양이로 띄우지 않을 열쇠: 예약 실행 대화(보관함에 남은 것 전부) — 로컬·Codex 세션 조회가 같은 대화를 따로 고양이로 띄우지 않게.
-    pub fn hidden_keys(&self) -> Vec<String> {
-        let mut v: Vec<String> = self.saved.lock().unwrap().iter().filter(|(_, c)| c.job_of.is_some()).map(|(k, _)| k.clone()).collect();
+    /// 로컬·다른 서비스 조회와 지난 세션 목록이 따로 다루지 않을 열쇠 → 주인 고양이 열쇠(이름·품종을 빌려 씀, 해고됐으면 빈 값).
+    /// 예약 실행 대화(보관함에 남은 것 전부)와 상시근로자 본 대화(제 자신이 주인 — 고양이는 chat_sessions 줄로만).
+    pub fn hidden_keys(&self) -> Vec<(String, String)> {
+        let runs: Vec<(String, String)> = self.saved.lock().unwrap().iter().filter_map(|(k, c)| Some((k.clone(), c.job_of.clone()?))).collect();
         let g = self.sessions.lock().unwrap();
-        v.extend(g.values().filter(|s| s.job_of.is_some()).map(|s| s.key.clone()));
+        let owner = |rid: &str| g.values().find(|s| s.resident.as_ref().is_some_and(|r| r.rid == rid)).map(|s| s.key.clone()).unwrap_or_default();
+        let mut v: Vec<(String, String)> = runs.into_iter().map(|(k, rid)| (k, owner(&rid))).collect();
+        for s in g.values() {
+            if s.resident.is_some() {
+                v.push((s.key.clone(), s.key.clone()));
+            } else if let Some(rid) = &s.job_of {
+                v.push((s.key.clone(), owner(rid)));
+            }
+        }
         v.sort();
-        v.dedup();
+        v.dedup_by(|a, b| a.0 == b.0);
         v
     }
 
@@ -2605,7 +2614,7 @@ mod tests {
         let list = rt.chat_sessions();
         assert_eq!(list.len(), 1);
         assert_eq!((list[0]["key"].as_str(), list[0]["busy"].as_bool(), list[0]["resident"]["name"].as_str()), (Some("L:own"), Some(true), Some("나비")));
-        assert_eq!(rt.hidden_keys(), vec!["L:run".to_string()]);
+        assert_eq!(rt.hidden_keys(), vec![("L:own".to_string(), "L:own".to_string()), ("L:run".to_string(), "L:own".to_string())]);
         rt.prune();
         let g = rt.sessions.lock().unwrap();
         assert!(g.contains_key("L:own") && g.contains_key("L:run") && !g.contains_key("L:quiet"));
