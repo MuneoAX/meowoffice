@@ -268,8 +268,9 @@ const OfficeApp = (() => {
       const BULLET = /^[-*•]\s*/;
       const hasBullets = lines.some((l) => BULLET.test(l));
       const isHead = (l) => /^#+\s*/.test(l) || (hasBullets && !BULLET.test(l));
+      const fmt = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>'); // 이스케이프 뒤라 **굵게** 만 태그로
       const li = lines.length
-        ? lines.map((l) => (isHead(l) ? `<li class="head">${esc(l.replace(/^#+\s*/, ''))}</li>` : `<li>${esc(l.replace(BULLET, ''))}</li>`)).join('')
+        ? lines.map((l) => (isHead(l) ? `<li class="head">${fmt(l.replace(/^#+\s*/, ''))}</li>` : `<li>${fmt(l.replace(BULLET, ''))}</li>`)).join('')
         : `<li class="ap-muted">${t('app.upd.noNotes')}</li>`;
       return `<ul class="ap-notes">${li}</ul>`;
     };
