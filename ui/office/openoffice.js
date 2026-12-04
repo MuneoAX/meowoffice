@@ -9,7 +9,7 @@
  * @see create
  */
 // 개방형 사무실 (ㄷ자 건물 + 중정 + 공원).
-//   왼쪽 날개: 업무 책상 24자리 / 본관(가장 안쪽): 토의실 · 로비와 대표실 · 라운지 / 오른쪽 날개: 서재 · 카페
+//   왼쪽 날개: 업무 책상 24자리(북쪽 8자리는 유리 가벽으로 나눈 상주 라인) / 본관(가장 안쪽): 토의실 · 로비와 대표실 · 라운지 / 오른쪽 날개: 서재 · 카페
 //   중정: 사각 연못(대표실 앞, 배산임수) + 둘레 나무 데크 산책로 + 한가운데 분수대
 //   바깥: 곡선 산책로 공원(연못, 조각상, 꽃밭, 조경석), 건물 뒤 나무 언덕
 // 이 모듈은 공간과 자리(spot), 길(통로 선), 결재판 내려놓는 줄 자리(DROP)만 정의한다. 누가 어디로 갈지는 정하지 않는다.
@@ -277,6 +277,7 @@ const OpenOffice = (() => {
   // 공간 나누는 유리 가벽 (낮은 턱 없이 바닥까지 유리). 문틈은 통로 선이 지나는 곳에만 둔다.
   const PARTS = [
     { name: '업무실 유리벽', axis: 'z', at: 18.0, from: 0.2, to: 8.6, gaps: [[3.75, 5.15]] },
+    { name: '상주 라인 유리벽', axis: 'z', at: 11.0, from: 0.2, to: 8.6, gaps: [[3.75, 5.15], [7.45, 8.6]] }, // 북쪽 줄(상시근로자)과 나머지 업무실 사이
     { name: '업무실 복도 유리벽', axis: 'x', at: 8.6, from: 0.2, to: 18.1, gaps: [[5.3, 6.7], [15.3, 16.7]] },
     { name: '회의실 유리벽', axis: 'z', at: 20.2, from: 0.2, to: 12.0, gaps: [[0.2, 1.5], [10.9, 12.0]] },
     { name: '회의실 유리벽', axis: 'x', at: 12.0, from: 20.3, to: 27.8, gaps: [] },
@@ -376,10 +377,9 @@ const OpenOffice = (() => {
   const faceTo = (x, z, tx, tz) => Math.atan2(-(tx - x), -(tz - z));
 
   // ═══ 왼쪽 날개: 업무 (마주 보는 책상 4개 묶음 x 6). 중정 쪽 x 8.7~9.8 은 복도 ═══
-  // 남서쪽 첫 묶음(p 0)은 디자인실: 상시근로자 디자이너 고양이가 먼저 앉는 책상(room 'design', demo.add). 통로 선(z 6.0·x 4.45)을 이웃 줄과 같이 써서 유리 가벽 대신 깔개·표지로 나눈다
+  // 북쪽 줄(cz 13.5, p 4·5)은 상주 라인: 유리 가벽(z 11, PARTS)으로 나눈 방의 책상 8자리 — 상시근로자 고양이가 먼저 앉는다(room 'resident', demo.add)
   [[2.55, 3.5], [6.35, 3.5], [2.55, 8.5], [6.35, 8.5], [2.55, 13.5], [6.35, 13.5]].forEach(([cx, cz], p) => {
-    const room = p === 0 ? 'design' : undefined;
-    if (room) put('rugRectangle', cx, cz, 0, 0, { carpet: ['rug'], carpetDarker: ['rugDark'] }, 1.45);
+    const room = cz > 11 ? 'resident' : undefined;
     for (const sx of [-0.735, 0.735]) {
       const sd = [Math.sign(sx), 0];
       put('@desk', cx + sx, cz - 0.39, 0);
@@ -392,7 +392,6 @@ const OpenOffice = (() => {
       put('chairDesk', cx + sx, cz + 1.08, 0, 0, { carpet: ['dark'] });
       Object.assign(withChair(spot(`desk-${p}-n${sx > 0 ? 1 : 0}`, 'desk', cx + sx, cz + 1.08, FACE.south, 'sit', 0.5, 'type'), sd), { room });
     }
-    if (room) put('lampRoundFloor', 0.5, cz); // 디자인실 서쪽 벽 스탠드
     put(p % 2 ? 'plantSmall3' : 'plantSmall2', cx, cz, 0, 0.77); // 네 책상 가운데 (바깥 끝은 스탠드 자리)
   });
   put('pottedPlant', 0.55, 0.55);
@@ -573,9 +572,12 @@ const OpenOffice = (() => {
   // 찻자리 더: 서쪽 둥근 탁자 하나 더(남북으로 마주 앉기) + 동쪽 둥근 탁자(동서로 마주 앉기)
   put('tableRound', 24.55, 15.6, 0);
   put('chairRounded', 24.55, 14.55, FACE.north);
-  withChair(spot('ct-c-s', 'cafe', 24.55, 14.55, FACE.north, 'sit', 0.46, 'drink'), [1, 0]);
+  // 이 탁자는 디자이너 작업 자리: 노트북 두 대, 자리 종류는 책상(room 'cafe' — 디자이너 상시근로자가 먼저 앉아 노트북으로 타자)
+  Object.assign(withChair(spot('ct-c-s', 'desk', 24.55, 14.55, FACE.north, 'sit', 0.46, 'type'), [1, 0]), { room: 'cafe' });
   put('chairRounded', 24.55, 16.65, FACE.south);
-  withChair(spot('ct-c-n', 'cafe', 24.55, 16.65, FACE.south, 'sit', 0.46, 'talk'), [1, 0]);
+  Object.assign(withChair(spot('ct-c-n', 'desk', 24.55, 16.65, FACE.south, 'sit', 0.46, 'type'), [1, 0]), { room: 'cafe' });
+  put('laptop', 24.55, 15.3, 0, 0.77);
+  put('laptop', 24.55, 15.9, PI, 0.77);
   put('tableRound', 28.7, 16.1, PI / 2);
   put('chairRounded', 27.75, 16.1, FACE.east);
   withChair(spot('ct-d-w', 'cafe', 27.75, 16.1, FACE.east, 'sit', 0.46, 'drink'), [0, 1]);
@@ -905,7 +907,7 @@ const OpenOffice = (() => {
   // ── 통로 선 ────────────────────────────────────────────────
   const LINES = [
     // 왼쪽 날개
-    [0.8, 1.0, 8.1, 1.0], [0.8, 6.0, 9.2, 6.0], [0.8, 11.0, 8.1, 11.0], [0.8, 16.0, 9.2, 16.0],
+    [0.8, 1.0, 8.1, 1.0], [0.8, 6.0, 9.2, 6.0], [0.8, 10.6, 8.1, 10.6], [0.8, 11.4, 8.1, 11.4], [0.8, 16.0, 9.2, 16.0], // z 11 은 상주 라인 유리벽 — 양쪽에 한 줄씩
     [4.45, 1.0, 4.45, 19.2], [8.1, 1.0, 8.1, 16.0],
     [9.2, 1.0, 9.2, 19.2], // 왼쪽 복도
     // 본관 복도 + 토의실

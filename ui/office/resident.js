@@ -11,6 +11,9 @@ const OfficeResident = (() => {
   const btn = (cls, text, fn) => { const b = el('button', cls, text); b.type = 'button'; b.addEventListener('click', fn); return b; };
   const toast = (m) => { if (typeof ui !== 'undefined' && ui.toast) ui.toast(m); };
   const CUSTOM_MAX = 8192; // 직접 입력 스킬 상한(바이트, Rust skills::CUSTOM_MAX)
+  const RES_SKILL = { office: 'status-report', marketing: 'copywriting', planning: 'write-spec', designer: 'svg-diagram' }; // 포지션별 기본 스킬(chat.js 새 대화 창과 같음)
+  /** 지역 시각 yyyy-MM-ddTHH:mm (datetime-local 값) */
+  const localStamp = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
   let box = null, key = null, data = null, presets = null, edit = null, timer = 0, cb = {};
   /** "2026-12-04T09:00" → "12/04 09:00" */
   const when = (s) => (s ? s.slice(5, 10).replace('-', '/') + ' ' + s.slice(11, 16) : '');
@@ -59,7 +62,10 @@ const OfficeResident = (() => {
     w.appendChild(el('div', 'chat-lb', tr('resident.position')));
     const ps = el('div', 'chat-modes');
     for (const p of ['office', 'marketing', 'planning', 'designer']) {
-      const b = btn('chat-mode' + (d.position === p ? ' on' : ''), tr('resident.pos.' + p), () => { d.position = p; for (const x of ps.children) x.classList.toggle('on', x === b); });
+      const b = btn('chat-mode' + (d.position === p ? ' on' : ''), tr('resident.pos.' + p), () => {
+        if (sel.value === RES_SKILL[d.position] && RES_SKILL[p]) { sel.value = RES_SKILL[p]; cu.hidden = true; } // 예전 포지션 기본 스킬 그대로였을 때만 새 기본값으로(직접 고른 스킬은 둠)
+        d.position = p; for (const x of ps.children) x.classList.toggle('on', x === b);
+      });
       ps.appendChild(b);
     }
     w.appendChild(ps);
@@ -157,7 +163,9 @@ const OfficeResident = (() => {
         }
         val.append(tm, ds, el('div', 'chat-svc-n', tr('resident.job.days_note')));
       } else {
-        const at = el('input', 'chat-ta chat-in'); at.type = 'datetime-local'; at.value = j.when.at || '';
+        // 맥 WKWebView 는 빈 값을 회색 자리표시로만 보여 줘 분만 바꾸면 값이 비므로 실제 값(지금 + 1시간)을 채운다
+        if (!j.when.at) j.when.at = localStamp(new Date(Date.now() + 3600e3));
+        const at = el('input', 'chat-ta chat-in'); at.type = 'datetime-local'; at.value = j.when.at;
         at.addEventListener('input', () => { j.when.at = at.value.slice(0, 16); });
         val.appendChild(at);
       }
@@ -174,7 +182,12 @@ const OfficeResident = (() => {
       btn('chat-btn', tr('chat.new.cancel'), () => { edit = null; paint(); }),
       btn('chat-btn pri', tr('resident.save'), async () => {
         j.title = ti.value.trim(); j.prompt = pr.value.trim();
-        if (!j.title || !j.prompt || (j.when.kind === 'once' && !j.when.at)) { toast(tr('resident.job.bad')); return; }
+        if (!j.title || !j.prompt) { toast(tr('resident.job.bad')); return; }
+        // 시각은 입력 칸에서 바로 읽는다(input 이벤트 없이 바뀌는 웹뷰 대비)
+        const atIn = val.querySelector('input[type=datetime-local]'), tmIn = val.querySelector('input[type=time]');
+        if (atIn) j.when.at = atIn.value.slice(0, 16);
+        if (tmIn) j.when.hm = tmIn.value.slice(0, 5);
+        if ((j.when.kind === 'once' && (new Date(j.when.at) <= new Date()) && !edit.j.id) || (j.when.kind === 'once' && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(j.when.at || '')) || (j.when.kind === 'at' && !/^\d{2}:\d{2}$/.test(j.when.hm || ''))) { toast(tr('resident.job.bad_time')); return; }
         if (j.when.kind === 'every' && !(j.when.min >= 15)) { toast(tr('resident.job.min_interval')); return; }
         const d = copy();
         if (edit.i >= 0) d.jobs[edit.i] = j; else d.jobs.push(j);
@@ -239,5 +252,12 @@ const OfficeResident = (() => {
     timer = setInterval(() => { if (!box || box.hidden || !box.isConnected) { clearInterval(timer); return; } refresh(); }, 15000);
   }
   window.addEventListener('meow-lang', () => { if (box && !box.hidden) paint(); });
+  // 턴이 끝나면(어느 대화든 상태 이벤트) 곧 다시 읽어 '실행 중' 기록이 바로 바뀌게 — 본체가 끝난 실행을 1초 안에 닫으므로 1.5초 뒤
+  let soon = 0;
+  if (window.__TAURI__ && window.__TAURI__.event) window.__TAURI__.event.listen('chat', (e) => {
+    const t0 = e.payload && e.payload.ev && e.payload.ev.t;
+    if ((t0 !== 'state' && t0 !== 'turn_end') || !box || box.hidden || soon) return;
+    soon = setTimeout(() => { soon = 0; refresh(); }, 1500);
+  });
   return { show };
 })();

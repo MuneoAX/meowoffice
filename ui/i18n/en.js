@@ -23,8 +23,8 @@ I18N.add('en', {
   'weather.partly': 'Partly cloudy',
   'weather.cloudy': 'Cloudy',
   // 사무실 방 표지판 (roomsigns.js)
-  'room.design': 'Design Studio',
-  'room.design.use': 'Drawing desks',
+  'room.resident': 'Full-time Row',
+  'room.resident.use': 'Desks for full-time cats',
   'room.work': 'Workspace',
   'room.work.use': 'Desks',
   'room.meetA': 'Meeting room A',
@@ -290,6 +290,7 @@ I18N.add('en', {
   'resident.job.on': 'On',
   'resident.job.min_interval': 'The interval must be at least 15 minutes.',
   'resident.job.bad': 'Check the title, instructions and time.',
+  'resident.job.bad_time': 'Pick the run time again (a one-time run needs a future date and time).',
   'resident.job.too_many': 'Up to 10 scheduled tasks.',
   'resident.job.started': 'Started.',
   'resident.job.scope.ask': 'Scheduled runs only read and use tools you pre-allowed in the agent’s own settings. Other file edits and commands are denied since nobody is watching.',

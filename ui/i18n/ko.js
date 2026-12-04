@@ -25,8 +25,8 @@ I18N.add('ko', {
   'weather.partly': '구름 조금',
   'weather.cloudy': '흐림',
   // 사무실 방 표지판 (roomsigns.js)
-  'room.design': '디자인실',
-  'room.design.use': '그리는 책상',
+  'room.resident': '상주 라인',
+  'room.resident.use': '상시근로자 책상',
   'room.work': '업무실',
   'room.work.use': '일하는 책상',
   'room.meetA': '회의실 A',
@@ -292,6 +292,7 @@ I18N.add('ko', {
   'resident.job.on': '켜기',
   'resident.job.min_interval': '간격은 15분 이상이어야 해요.',
   'resident.job.bad': '제목·지시문·시각을 확인해 주세요.',
+  'resident.job.bad_time': '실행 시각을 다시 골라 주세요(한 번 실행은 앞으로의 날짜·시각).',
   'resident.job.too_many': '예약 업무는 10개까지예요.',
   'resident.job.started': '실행을 시작했어요.',
   'resident.job.scope.ask': '예약 실행에서는 읽기와, 에이전트 설정에서 미리 허용해 둔 도구만 써요. 그 밖의 파일 수정·명령은 볼 사람이 없어 거절돼요.',

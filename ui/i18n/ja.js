@@ -25,8 +25,8 @@ I18N.add('ja', {
   'weather.partly': '晴れ時々曇り',
   'weather.cloudy': '曇り',
   // 사무실 방 표지판 (roomsigns.js)
-  'room.design': 'デザイン室',
-  'room.design.use': '描く机',
+  'room.resident': '常勤ライン',
+  'room.resident.use': '常勤猫の机',
   'room.work': '執務室',
   'room.work.use': '仕事用のデスク',
   'room.meetA': '会議室 A',
@@ -292,6 +292,7 @@ I18N.add('ja', {
   'resident.job.on': 'オン',
   'resident.job.min_interval': '間隔は15分以上にしてください。',
   'resident.job.bad': 'タイトル・指示・時刻を確認してください。',
+  'resident.job.bad_time': '実行時刻を選び直してください(1回の実行は今後の日時)。',
   'resident.job.too_many': '予約した仕事は10件までです。',
   'resident.job.started': '実行を開始しました。',
   'resident.job.scope.ask': '予約実行では読み取りと、エージェントの設定で事前に許可したツールだけを使います。それ以外のファイル変更・コマンドは確認する人がいないため拒否されます。',

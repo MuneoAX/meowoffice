@@ -1255,15 +1255,16 @@ const OfficeDemo = (() => {
      */
     function add(cat, info = {}) {
       const used = new Set(agents.map((x) => x.desk));
-      // 디자이너(상시근로자)는 디자인실 책상을, 그 밖은 업무실 책상을 먼저 — 한쪽이 차면 다른 쪽 빈 책상
-      const design = !!(info.resident && info.resident.position === 'designer');
+      // 자리 고르는 순서(방 이름 d.room): 디자이너는 카페 노트북 탁자 → 상주 라인 → 업무실, 다른 상시근로자는 상주 라인 → 업무실, 파트타임은 업무실 → 상주 라인(카페 탁자는 디자이너만)
+      const r = info.resident;
+      const order = !r ? [undefined, 'resident'] : r.position === 'designer' ? ['cafe', 'resident', undefined] : ['resident', undefined];
       const free = office.desks.filter((d) => !used.has(d) && !d.taken);
-      const desk = free.find((d) => (d.room === 'design') === design) || free[0];
+      const desk = order.map((room) => free.find((d) => d.room === room)).find(Boolean);
       if (!desk) return null;
       const a = { cat, desk, spot: null, until: rnd(4, 9), what: 'work', alert: null, project: info.project || '', liveBusy: !!info.busy, info };
       agents.push(a);
       reserve(a, desk); a.at = desk; OfficeCat.setSpot(cat, desk); cat.root.position.y = 0;
-      OfficeCat.setPose(cat, 'sit', 0.5); OfficeCat.setAct(cat, 'type');
+      OfficeCat.setPose(cat, 'sit', desk.seatY || 0.5); OfficeCat.setAct(cat, 'type');
       if (a.liveBusy) a.until = Infinity;
       return desk;
     }

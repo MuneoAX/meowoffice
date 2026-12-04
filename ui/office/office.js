@@ -997,6 +997,10 @@
     feedBtn.hidden = false;
     feedBtn.style.left = (p.x * scale).toFixed(1) + 'px';
     feedBtn.style.top = (p.y * scale).toFixed(1) + 'px';
+    // 고양이가 위젯·도크 뒤에 있으면 단추가 그 카드 위로 떠 클릭을 가로챈다 — 겹치면 숨긴다(visibility 라 크기 계산은 계속됨)
+    const r = feedBtn.getBoundingClientRect();
+    const under = [...document.querySelectorAll('#widgets .wg, #chatDock')].some((w) => { if (w.hidden) return false; const b = w.getBoundingClientRect(); return b.width && r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top; });
+    feedBtn.style.visibility = under ? 'hidden' : '';
   }
 
   // 한 걸음 진행 (그리기 제외)
@@ -1113,6 +1117,8 @@
    * @returns {string}
    */
   function catName(key) {
+    const owner = hiddenKeys.get(key);
+    if (owner && owner !== key) return catName(owner); // 예약 실행 대화: 주인 고양이 이름
     const r = chatSeen.get(key) && chatSeen.get(key).resident;
     if (r && r.name) return r.name;
     const c = all.find((x) => x.id === key);
@@ -1495,7 +1501,7 @@
       },
       alerts: live.alerts,
       cats: demo.agents.map((a) => ({
-        id: a.cat.id, name: catName(a.cat.id), level: demo.levelOf(a.cat.breed), treats: demo.balance(), provider: a.cat.provider || 'claude',
+        id: a.cat.id, name: catName(a.cat.id), breed: CatModel.breedName(a.cat.breed), level: demo.levelOf(a.cat.breed), treats: demo.balance(), provider: a.cat.provider || 'claude',
         title: (a.info && a.info.title) || '', project: a.project || '', ...statusInfo(a),
         busy: LIVE ? a.liveBusy : a.what === 'work',
         startedAt: a.info && a.info.startedAt, lastAt: a.info && a.info.lastAt,
@@ -1845,7 +1851,7 @@
   }
   // ── 채팅 세션 (Rust runner 의 chat_sessions): 고양이 목록에 덮어쓰고, 대화 도크와 이어 준다 ──
   const chatSeen = new Map(); // 열쇠 → chat_sessions 항목 {key, service, state, cwd, project, title, started_at, last_at, resident}
-  let hiddenKeys = new Set(); // chat_sessions.hidden: 예약 실행 대화 열쇠 — 로컬·다른 서비스 조회가 따로 고양이로 띄우지 않게
+  let hiddenKeys = new Map(); // chat_sessions.hidden: 열쇠 → 주인 고양이 열쇠. 예약 실행 대화·상시근로자 본 대화 — 로컬·다른 서비스 조회·지난 세션이 따로 띄우지 않게
   const CHAT_BUSY = new Set(['sending', 'streaming', 'awaiting_approval', 'interrupting']);
   const CHAT_PROVIDER = { claude: 'claude', codex: 'chatgpt', antigravity: 'antigravity' };
   /**
@@ -1876,7 +1882,7 @@
     const r = await window.__TAURI__.core.invoke('chat_sessions').catch(() => null);
     const list = r && r.sessions;
     if (!Array.isArray(list)) return;
-    hiddenKeys = new Set(r.hidden || []);
+    hiddenKeys = new Map(r.hidden || []);
     chatSeen.clear();
     for (const c of list) if (c && c.key) chatSeen.set(c.key, c);
     for (const [k, c] of chatSeen) {

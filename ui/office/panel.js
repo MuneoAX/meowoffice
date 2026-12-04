@@ -17,6 +17,7 @@
  * @typedef {Object} PanelCat
  * @property {string} id 고양이(세션) id
  * @property {string} name 고양이 이름
+ * @property {string} [breed] 품종 이름(상시근로자는 name 이 붙인 이름이라 부제에 품종을 따로)
  * @property {number} [treats] 남은 간식(고양이에게 줄 수 있는 수)
  * @property {{level: number, xp: number, next: number}} [level] 고양이(품종) 레벨 — 받아 온 간식이 경험치 (demo.levelOf)
  * @property {string} provider claude | chatgpt | antigravity
@@ -946,7 +947,7 @@ const OfficePanel = (() => {
       return `<div class="cat-row ${c.id === selected ? 'on' : ''}" data-cat="${esc(c.id)}" title="${t('panel.row.goto')}">
         <span class="coin-logo" title="${ptxt}">${logo(c.provider)}</span>
         <div class="cat-m"><div class="cat-t">${esc(c.title || c.project || c.name)}</div>
-        <div class="cat-s">${esc(c.name)}${c.level ? ` · Lv.${c.level.level}` : ''}${c.project && c.title ? ' · ' + esc(c.project) : ''}</div></div>
+        <div class="cat-s">${esc(c.breed || c.name)}${c.level ? ` · Lv.${c.level.level}` : ''}${c.project && c.title ? ' · ' + esc(c.project) : ''}</div></div>
         <span class="chip ${dcls}">${esc(dtxt)}</span>${c.open ? `<button class="row-open" data-open-cat="${esc(c.id)}" title="${t('panel.row.open')}">${OPEN_IC}</button>` : ''}</div>`;
     }).join('');
     // 지난 세션: 끝난 로컬 세션(새 터미널에서 재개) · 지난 클라우드 세션(링크) — 예전 관리 창의 세션 목록
