@@ -891,6 +891,7 @@ positionUpdated += normalUpdated * ${OUTLINE_W.toFixed(4)};
       model.propY = S.y - L1 * 1.02; // 팔꿈치 높이(위팔을 몸 옆으로 곧게 내림)
       model.propZ = -Math.max(-S.z + L2 * 0.95, (isFinite(belly) ? belly : 0.1) + 0.13); // 상자 가운데(고양이 자리 z, 앞 = 음수): 팔꿈치에서 아래팔을 수평으로 거의 다 편 곳
     }
+    blobShadow(scene, cat);
     model.props = makeProps(scene, cat, model);
     if (breed === 'boss') makeTie(scene, cat, model);
     model.ckey = key;
@@ -899,6 +900,32 @@ positionUpdated += normalUpdated * ${OUTLINE_W.toFixed(4)};
       for (const m of meshes) if (m.skeleton) toonOutline(scene, m, cat);
     }
     return model;
+  }
+
+  /** 발밑 접지 그림자의 원본 원판(숨김) — 고양이마다 인스턴스로 써서 몇 마리든 그리기 호출은 하나 */
+  let blobSrc = null;
+  /**
+   * 고양이 발밑에 은은한 동그란 그림자를 깐다(가운데가 짙고 가장자리로 사라짐). 해 그림자와 달리 늘 발밑에 있어 바닥에 붙어 보이게 한다.
+   * 검은색을 투명도로만 얹으므로 낮·밤 조명에 그대로 어울린다. 고양이 자리(root)를 따라다니고 root 를 지울 때 같이 지워진다.
+   * @param {BABYLON.Scene} scene 장면
+   * @param {Cat} cat 고양이
+   * @returns {void}
+   */
+  function blobShadow(scene, cat) {
+    if (!blobSrc || blobSrc.isDisposed()) {
+      blobSrc = BABYLON.MeshBuilder.CreateDisc('cat:blob', { radius: 0.5, tessellation: 20 }, scene);
+      blobSrc.rotation.x = Math.PI / 2; blobSrc.bakeCurrentTransformIntoVertices();
+      const tex = new BABYLON.DynamicTexture('cat:blob', 64, scene, false), g = tex.getContext(), grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+      grad.addColorStop(0, 'rgba(255,255,255,0.42)'); grad.addColorStop(0.55, 'rgba(255,255,255,0.2)'); grad.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = grad; g.fillRect(0, 0, 64, 64); tex.update(); tex.hasAlpha = true;
+      const m = new BABYLON.StandardMaterial('cat:blob', scene);
+      m.diffuseColor = m.specularColor = m.emissiveColor = BABYLON.Color3.Black(); m.disableLighting = true;
+      m.opacityTexture = tex; m.backFaceCulling = false; m.zOffset = -2; // 바닥과 겹쳐 깜빡이지 않게
+      m.metadata = { shared: true };
+      blobSrc.material = m; blobSrc.isPickable = false; blobSrc.isVisible = false; // 원본은 숨기고 인스턴스만 그린다
+    }
+    const b = blobSrc.createInstance(cat.id + ':blob');
+    b.parent = cat.root; b.position.y = 0.012; b.scaling.set(0.66, 1, 0.6); b.isPickable = false;
   }
 
   /**

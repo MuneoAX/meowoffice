@@ -319,8 +319,10 @@ function color(C, part, a, b) {
     return mix(fur(C, "ear", null, a, b), hex("#f6a9bc"), smooth(0.1, 0.4, sn) * smooth(0.68 - s * 0.3, 0.56 - s * 0.3, cs) * smooth(0.86, 0.76, s));
   }
   const d = part.kind === "limb" ? null : sphDir(a, b); let c = fur(C, name, d, a, b);
-  if (name === "head") c = mul(c, 1 - 0.28 * smooth(-0.35, -0.95, d[1])); // 턱 밑으로 갈수록 어둡게: 둥근 공으로 읽힌다
-  if (name === "body") c = mul(c, 1 - 0.25 * smooth(0.55, 0.95, d[1])); // 머리에 가린 어깨 위쪽 그늘
+  // 그려 넣는 그늘(앱 조명은 고르게 밝아 조각 사이 그늘이 안 생긴다): 턱 밑, 머리에 가린 어깨, 팔에 가린 옆구리, 팔 안쪽, 다리 안쪽·윗동
+  if (name === "head") c = mul(c, 1 - 0.34 * smooth(-0.3, -0.95, d[1]));
+  if (name === "body") c = mul(c, (1 - 0.3 * smooth(0.5, 0.95, d[1])) * (1 - 0.22 * smooth(0.55, 0.95, Math.abs(d[0])) * smooth(-0.6, 0, d[1])));
+  if (part.kind === "limb") { const p = part.P(a, b), x = Math.abs(p[0]); c = mul(c, name === "arm" ? 1 - 0.3 * smooth(0.16, 0.09, x) : (1 - 0.3 * smooth(0.035, 0.005, x)) * (1 - 0.2 * smooth(0.09, 0.14, p[1]))); }
   if (name !== "head" || d[2] <= 0) return c;
   // 눈구멍 둘레 그늘: 눈 가장자리 바로 밖을 어둡게(위쪽일수록 진하게) — 눈이 얼굴에 파묻혀 보인다
   const p = sub(part.P(a, b), part.origin), v = (p[1] - G.eye.y) / G.eye.ry, q = Math.hypot((Math.abs(p[0]) - G.eye.x) / G.eye.rx, v);
