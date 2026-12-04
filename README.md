@@ -2,7 +2,7 @@
   <img src="assets/readme/logo.png" alt="" width="88">
 </p>
 <h1 align="center">Meowffice</h1>
-<p align="center"><b>Every AI coding session clocks in as a cat employee.</b></p>
+<p align="center"><b>A desktop office where AI cat employees work.</b></p>
 <p align="center">
   <b>English</b> | <a href="README.ko.md">한국어</a> | <a href="README.ja.md">日本語</a>
 </p>
@@ -13,9 +13,9 @@
   <a href="https://github.com/MuneoAX/meowoffice"><img src="https://badgen.net/github/stars/MuneoAX/meowoffice?icon=github&label=stars&color=555&cache=3600" alt="GitHub stars"></a>
 </p>
 
-A desktop office where every AI coding session clocks in as a **cat employee**.
-From the tray next to your clock, Meowffice shows the **usage limits** of Claude Code · Codex (ChatGPT) · Antigravity,
-and pops up **alert cards** when a session is waiting for a permission, an answer, or a review. In the 3D office window, each working session moves around as a cat.
+A desktop office where AI cat employees work. Claude Code · Codex (ChatGPT) · Antigravity sessions clock in as **cat employees**.
+In the 3D office the cats get to work, gather in the team chat room for meetings that leave **minutes**, and you can talk to them right inside the office.
+When a session needs a permission, an answer, or a review, its cat brings you an **approval** or Meowffice pops up an **alert card**, and the tray next to your clock shows each service's **usage limits**.
 
 Windows 10/11 · macOS (Rust + Tauri v2, vanilla HTML·CSS·JS, Babylon.js)
 
@@ -41,10 +41,11 @@ Other versions: [all releases](https://github.com/MuneoAX/meowoffice/releases). 
 
 ## Features
 
-- **Usage tray**: 5-hour and weekly limit ring gauges, per-model token usage (from this PC's logs), time until reset
-- **Session alerts**: cards for finished replies, waiting for input, and waiting for review; accept/deny permission requests right from the card (optional)
-- **Cat office**: one cat clocks in per session — it works, brings approvals (permission requests) to you, and levels up when you give it treats. Weather and seasons follow your real location
-- **Chat**: talk to Claude Code · Codex sessions inside the office (uses the CLIs you already have installed)
+- **Cat office**: one cat clocks in per session — it works, brings approvals (permission requests) to you, and levels up when you give it treats. Weather and seasons follow your real location. Approvals, treats, cat sounds, graphics, alerts, and help live in the **☰ menu** at the top, and the **Report a problem** button on the status bar at the bottom lets you report an issue right away
+- **Team meetings · minutes**: in a **team chat room**, 2 to 6 cats (Claude Code · Codex · Antigravity can be mixed) gather in a meeting room and answer in turn in one room; each cat sees the answers before it. Press **Minutes** and one participant acts as the note-taker, summarizing the conversation into summary, discussion, decisions, to-dos, and open issues, saved as a file. Decisions show as collapsible **decision cards** (accordion): what was chosen, the rejected options, and why they were rejected are visible even when collapsed; expand to see who proposed each option and when to revisit it
+- **Chat**: 1:1 chats with Claude Code · Codex · Antigravity sessions inside the office (uses the CLIs you already have installed). If a CLI is missing, one click on **Install** runs that service's official install command, and **Sign in** starts the sign-in when needed
+- **Alerts · approvals**: cards for finished replies, waiting for input, and waiting for review; accept/deny permission requests right from the card (optional)
+- **Usage**: in the tray, 5-hour and weekly limit ring gauges, per-model token usage (from this PC's logs), time until reset
 - **Languages**: Korean, English, and Japanese (follows your system language; change it in Settings)
 
 <table>
@@ -65,12 +66,15 @@ Download from the [latest release](https://github.com/MuneoAX/meowoffice/release
 - macOS: `*.dmg` (not notarized, so the first launch is blocked — try opening it once, then click **Open Anyway** at the bottom of **System Settings › Privacy & Security**. On macOS 14 and earlier, right-click → Open in Finder also works)
 
 To see usage, each service's CLI must be **signed in with your own account** (Claude Code: `claude` → `/login`, Codex: `codex login`).
-The app has no login of its own. Updates install automatically from the app.
+The app has no account of its own. If a CLI is missing or not signed in, the **Install** and **Sign in** buttons in the new chat window install it and start the sign-in for you. Updates install automatically from the app.
 
-### Uninstall on macOS
+### Uninstall
 
 1. First turn off every integration switch you turned on under the app's **Settings › AI services** (Claude, ChatGPT, Antigravity). They write this app's hooks into `~/.claude/settings.json`, `~/.codex/hooks.json` and `~/.gemini/config/hooks.json`, and turning them off removes only this app's entries. If you just delete the app, the hooks stay and those CLIs keep calling an app that is gone.
-2. Quit from the menu bar icon › **Quit**, then delete the app, the login item and the data folders (settings and logs).
+2. If you have chatted with Antigravity in the app, also delete the `"meowffice-chat"` entry from `~/.gemini/config/hooks.json` (on Windows, `%USERPROFILE%\.gemini\config\hooks.json`) by hand. It is registered separately from the integration switch, so it stays even when the switch is off.
+3. Quit from the tray (menu bar on macOS) icon › **Quit**, then delete the app, the login item and the data folders (settings, logs, chat history, and minutes).
+
+macOS:
 
 ```sh
 rm -rf /Applications/Meowffice.app \
@@ -78,6 +82,16 @@ rm -rf /Applications/Meowffice.app \
   ~/Library/"Application Support"/co.kr.muneo.muneo-claude-usage-tray \
   ~/Library/Caches/co.kr.muneo.usage-tray \
   ~/Library/WebKit/co.kr.muneo.usage-tray
+```
+
+Windows: uninstall Meowffice from **Settings › Apps › Installed apps**, then delete the rest in PowerShell.
+
+```powershell
+Remove-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run -Name muneo-claude-usage-tray -ErrorAction SilentlyContinue
+Remove-Item -Recurse -Force -ErrorAction SilentlyContinue `
+  "$env:APPDATA\muneo\muneo-claude-usage-tray", `
+  "$env:LOCALAPPDATA\muneo\muneo-claude-usage-tray", `
+  "$env:LOCALAPPDATA\co.kr.muneo.usage-tray"
 ```
 
 ## Privacy
@@ -102,17 +116,18 @@ are **undocumented endpoints** that each CLI uses internally.
 | Claude Code integration (permission requests · finished tasks) | **On by default** (from 0.6.16, turned on once at first launch if Claude Code is installed — without it, finished tasks give no treats or alerts). Adds an HTTP hook to `~/.claude/settings.json` (backed up first) and receives permission requests as cards. Stays off once you turn it off in Settings | The hook only listens on `127.0.0.1` and is verified with a random token |
 | **Auto-accept mode** | Off by default. **Accepts permission requests immediately without asking** | The AI's file edits and commands run without confirmation. Prompt injections run too, so a confirmation dialog appears when you turn it on |
 | Codex · Antigravity hooks | Adds hooks to each app's settings (Codex off by default, Antigravity on by default) | Same as the Claude Code integration |
+| Antigravity chat approval hook (`meowffice-chat`) | When you chat with Antigravity in the app, adds a global hook entry `meowffice-chat` to `~/.gemini/config/hooks.json`. Headless agy asks nothing, so this hook asks the app before every tool call and follows the chat's approval mode (if the hook can't be set, the chat doesn't start). It is registered separately from the integration switch above, so it stays even when the switch is off | Runs when agy starts and before every tool call, but only acts in chats the app started (when the `MEOWFFICE_AGY_CHAT` environment variable is set). agy you run yourself, e.g. in a terminal, only gets a very short delay from one extra shell call |
 
 ## Build
 
 ```sh
 npm ci
-cd src-tauri && cargo run          # dev run
+npm run dev                        # dev run (uses a separate identifier, so it runs alongside an installed copy)
 npm run build                      # installers (src-tauri/target/release/bundle/)
 ```
 
 - Requirements: Rust (stable), Node.js 20+, WebView2 on Windows (built into Windows 11), Xcode Command Line Tools on macOS
-- Open `ui/index.html`, `ui/notify.html`, or `ui/office/index.html` directly in a browser to preview with demo data
+- Open `ui/notify.html` or `ui/office/index.html` directly in a browser to preview with demo data
 - 3D sources (.blend, original glb) are not in the public repo because of their size. The optimized models the app uses are in `ui/office/models/`
 - Translations live in `ui/i18n/` (`ko` is the base language). `node scripts/i18n-check.mjs` reports missing keys and leftover hard-coded text
 
@@ -120,7 +135,7 @@ Pushing a tag (`v*`) makes GitHub Actions build the Windows and macOS installers
 
 ## Contact
 
-Please report bugs and ideas in [Issues](https://github.com/MuneoAX/meowoffice/issues). In the app, Settings › About › Logs [Send] lets you attach your logs.
+Please report bugs and ideas in [Issues](https://github.com/MuneoAX/meowoffice/issues). In the app, the **Report a problem** button on the office's bottom status bar or Settings › About › Logs [Send] lets you attach your logs.
 
 ## License
 

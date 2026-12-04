@@ -2,7 +2,7 @@
   <img src="assets/readme/logo.png" alt="" width="88">
 </p>
 <h1 align="center">Meowffice · 고양이사무실</h1>
-<p align="center"><b>AI 코딩 세션 하나하나가 고양이 직원으로 출근합니다.</b></p>
+<p align="center"><b>AI 고양이 직원들이 일하는 데스크톱 사무실</b></p>
 <p align="center">
   <a href="README.md">English</a> | <b>한국어</b> | <a href="README.ja.md">日本語</a>
 </p>
@@ -13,9 +13,9 @@
   <a href="https://github.com/MuneoAX/meowoffice"><img src="https://badgen.net/github/stars/MuneoAX/meowoffice?icon=github&label=stars&color=555&cache=3600" alt="GitHub stars"></a>
 </p>
 
-AI 코딩 세션 하나하나가 **고양이 직원**이 되어 출근하는 데스크톱 사무실입니다.
-시계 옆 트레이에서 Claude Code · Codex(ChatGPT) · Antigravity 의 **사용량 한도**를 보여 주고,
-세션이 권한·질문·검토를 기다리면 **알림 카드**를 띄웁니다. 3D 사무실 창에서는 일하는 세션이 고양이로 움직입니다.
+AI 고양이 직원들이 일하는 데스크톱 사무실입니다. Claude Code · Codex(ChatGPT) · Antigravity 세션이 **고양이 직원**으로 출근합니다.
+3D 사무실에서 고양이들이 일하고, 팀 채팅방에 모여 회의하고 **회의록**을 남기며, 사무실 안에서 바로 대화할 수 있습니다.
+권한·질문·검토가 필요하면 **결재**를 받으러 오거나 **알림 카드**를 띄우고, 시계 옆 트레이에서 각 서비스의 **사용량 한도**도 보여 줍니다.
 
 Windows 10/11 · macOS (Rust + Tauri v2, 바닐라 HTML·CSS·JS, Babylon.js)
 
@@ -41,10 +41,11 @@ Windows 10/11 · macOS (Rust + Tauri v2, 바닐라 HTML·CSS·JS, Babylon.js)
 
 ## 주요 기능
 
-- **사용량 트레이**: 5시간·주간 한도 링 게이지, 모델별 토큰 사용량(이 PC 의 로그 기준), 초기화까지 남은 시간
-- **세션 알림**: 응답 완료·입력 대기·검토 대기 카드, 권한 요청을 카드에서 수락/거절(선택 기능)
-- **고양이 사무실**: 세션마다 고양이 한 마리가 출근해 일하고, 결재(권한 승인)를 받으러 오고, 간식을 받으면 레벨이 오릅니다. 날씨·계절이 실제 위치를 따라갑니다
-- **채팅**: 사무실 안에서 Claude Code · Codex 세션과 대화(설치된 CLI 를 그대로 사용)
+- **고양이 사무실**: 세션마다 고양이 한 마리가 출근해 일하고, 결재(권한 승인)를 받으러 오고, 간식을 받으면 레벨이 오릅니다. 날씨·계절이 실제 위치를 따라갑니다. 결재함·간식·고양이 소리·화질·알림·도움말은 위쪽 **☰ 메뉴**에 있고, 아래 상태 바의 **오류 제보** 단추로 문제를 바로 알릴 수 있습니다
+- **팀 회의·회의록**: **팀 채팅방**에 고양이 2~6마리(Claude Code · Codex · Antigravity 를 섞어도 됨)가 회의실로 모여 한 방에서 차례로 답하고, 뒤에 답하는 고양이는 앞 고양이의 답을 봅니다. **회의록** 단추를 누르면 참가자 한 명이 서기가 되어 대화를 요약·논의 내용·결정 사항·할 일·남은 쟁점으로 정리해 파일로 저장합니다. 결정 사항은 결정마다 접히는 **결정 카드**(아코디언)로 보여 주며, 고른 것과 버린 선택지·버린 이유가 접힌 채로도 보이고 펼치면 후보를 낸 사람과 다시 볼 조건이 보입니다
+- **대화**: 사무실 안에서 Claude Code · Codex · Antigravity 세션과 1:1 대화(설치된 CLI 를 그대로 사용). CLI 가 없으면 **설치** 단추 한 번으로 각 서비스의 공식 설치 명령을 실행하고, 로그인이 필요하면 **로그인** 단추로 바로 시작합니다
+- **알림·결재**: 응답 완료·입력 대기·검토 대기 카드, 권한 요청을 카드에서 수락/거절(선택 기능)
+- **사용량**: 트레이에서 5시간·주간 한도 링 게이지, 모델별 토큰 사용량(이 PC 의 로그 기준), 초기화까지 남은 시간
 - **언어**: 한국어·영어·일본어(시스템 언어를 따르고, 설정에서 바꿀 수 있음)
 
 <table>
@@ -65,12 +66,15 @@ Windows 10/11 · macOS (Rust + Tauri v2, 바닐라 HTML·CSS·JS, Babylon.js)
 - macOS: `*.dmg` (공증이 없어 처음 열면 막힙니다. 한 번 열어 본 뒤 **시스템 설정 › 개인정보 보호 및 보안** 아래쪽의 **그래도 열기**. macOS 14 이하는 Finder 에서 우클릭 → 열기도 됩니다)
 
 사용량을 보려면 각 서비스 CLI 에 **자기 계정으로 로그인**돼 있어야 합니다(Claude Code: `claude` → `/login`, Codex: `codex login`).
-앱 자체 로그인은 없습니다. 업데이트는 앱이 알아서 설치합니다.
+앱 자체 계정은 없습니다. CLI 가 없거나 로그인이 안 돼 있으면 새 대화 창의 **설치**·**로그인** 단추로 바로 설치하고 로그인을 시작할 수 있습니다. 업데이트는 앱이 알아서 설치합니다.
 
-### macOS 에서 지우기
+### 지우기
 
 1. 먼저 앱 **설정 › AI 서비스** 의 Claude · ChatGPT · Antigravity 에서 켜 둔 연동 스위치를 모두 끕니다. 연동은 `~/.claude/settings.json`, `~/.codex/hooks.json`, `~/.gemini/config/hooks.json` 에 이 앱의 훅을 적어 두며, 끄면 이 앱의 항목만 지웁니다. 앱만 지우면 훅이 남아 해당 CLI 가 없는 앱을 부릅니다.
-2. 메뉴 막대 아이콘 › **종료** 로 앱을 끈 뒤, 앱과 자동 시작 항목, 데이터 폴더(설정·로그)를 지웁니다.
+2. 앱에서 Antigravity 와 대화한 적이 있으면 `~/.gemini/config/hooks.json`(Windows 는 `%USERPROFILE%\.gemini\config\hooks.json`)에서 `"meowffice-chat"` 항목도 직접 지웁니다. 이 항목은 연동 스위치와 따로 등록되어 스위치를 꺼도 남습니다.
+3. 트레이(macOS 는 메뉴 막대) 아이콘 › **종료** 로 앱을 끈 뒤, 앱과 자동 시작 항목, 데이터 폴더(설정·로그·대화 기록·회의록)를 지웁니다.
+
+macOS:
 
 ```sh
 rm -rf /Applications/Meowffice.app \
@@ -78,6 +82,16 @@ rm -rf /Applications/Meowffice.app \
   ~/Library/"Application Support"/co.kr.muneo.muneo-claude-usage-tray \
   ~/Library/Caches/co.kr.muneo.usage-tray \
   ~/Library/WebKit/co.kr.muneo.usage-tray
+```
+
+Windows: **설정 › 앱 › 설치된 앱** 에서 Meowffice 를 제거한 뒤, PowerShell 에서 나머지를 지웁니다.
+
+```powershell
+Remove-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run -Name muneo-claude-usage-tray -ErrorAction SilentlyContinue
+Remove-Item -Recurse -Force -ErrorAction SilentlyContinue `
+  "$env:APPDATA\muneo\muneo-claude-usage-tray", `
+  "$env:LOCALAPPDATA\muneo\muneo-claude-usage-tray", `
+  "$env:LOCALAPPDATA\co.kr.muneo.usage-tray"
 ```
 
 ## 개인정보
@@ -102,17 +116,18 @@ rm -rf /Applications/Meowffice.app \
 | Claude Code 연동(권한 요청·작업 완료) | **기본 켬**(0.6.16 부터, Claude Code 가 있으면 첫 시작 때 한 번 켜짐 — 꺼져 있으면 작업 완료 간식·알림이 안 생겨서). `~/.claude/settings.json` 에 HTTP 훅을 추가(수정 전 백업). 권한 요청을 카드로 받음. 설정에서 끄면 그대로 유지 | 훅은 `127.0.0.1` 전용이고 무작위 토큰으로 검증 |
 | **자동 수락 모드** | 기본 꺼짐. 권한 요청을 **묻지 않고 바로 수락** | AI 의 파일 수정·명령 실행이 확인 없이 실행됩니다. 프롬프트 주입도 그대로 실행될 수 있어, 켤 때 확인 창을 띄웁니다 |
 | Codex·Antigravity 훅 | 각 앱 설정에 훅 추가(Codex 기본 꺼짐, Antigravity 기본 켬) | Claude Code 연동과 같음 |
+| Antigravity 대화 결재 훅(`meowffice-chat`) | 앱에서 Antigravity 와 대화하면 `~/.gemini/config/hooks.json` 에 전역 훅 항목 `meowffice-chat` 을 추가. 화면 없이 도는 agy 는 아무것도 묻지 않아서, 이 훅이 도구 호출마다 앱에 물어 대화의 승인 방식대로 처리(훅을 걸 수 없으면 대화를 시작하지 않음). 위 연동 스위치와 따로 등록되어 스위치를 꺼도 남음 | agy 를 실행할 때와 모든 도구 호출 전에 실행되지만, 앱이 띄운 대화(환경변수 `MEOWFFICE_AGY_CHAT` 이 있을 때)에서만 동작합니다. 터미널 등에서 직접 쓰는 agy 에는 셸을 한 번 거치는 아주 짧은 지연만 생깁니다 |
 
 ## 빌드
 
 ```sh
 npm ci
-cd src-tauri && cargo run          # 개발 실행
+npm run dev                        # 개발 실행 (식별자를 바꿔 띄워 설치본과 따로 뜸)
 npm run build                      # 설치 파일 (src-tauri/target/release/bundle/)
 ```
 
 - 필요: Rust(stable), Node.js 20+, Windows 는 WebView2(11 기본 내장), macOS 는 Xcode Command Line Tools
-- `ui/index.html`, `ui/notify.html`, `ui/office/index.html` 은 브라우저로 직접 열면 데모 데이터로 미리 볼 수 있습니다
+- `ui/notify.html`, `ui/office/index.html` 은 브라우저로 직접 열면 데모 데이터로 미리 볼 수 있습니다
 - 3D 원본(.blend, 원본 glb)은 용량 때문에 공개 저장소에 넣지 않았습니다. 앱이 쓰는 최적화본은 `ui/office/models/` 에 있습니다
 - 번역은 `ui/i18n/`(기준 언어 `ko`). `node scripts/i18n-check.mjs` 가 빠진 키·남은 하드코딩 문구를 알려 줍니다
 
@@ -120,7 +135,7 @@ npm run build                      # 설치 파일 (src-tauri/target/release/bun
 
 ## 문의
 
-버그·제안은 [Issues](https://github.com/MuneoAX/meowoffice/issues) 에 남겨 주세요. 앱 안에서는 설정 › 정보 › 로그 [보내기]로 로그를 함께 보낼 수 있습니다.
+버그·제안은 [Issues](https://github.com/MuneoAX/meowoffice/issues) 에 남겨 주세요. 앱 안에서는 사무실 아래 상태 바의 **오류 제보** 단추나 설정 › 정보 › 로그 [보내기]로 로그를 함께 보낼 수 있습니다.
 
 ## 라이선스
 
