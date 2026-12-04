@@ -280,7 +280,7 @@ pub fn serve<H: Host + Clone>(port: u16, host: H, bound: impl FnOnce(bool)) {
             l
         }
         Err(e) => {
-            log::error!("권한 요청 서버: 설정 포트 127.0.0.1:{port} 사용 불가({e}) — 다른 Meowffice·다른 프로그램·시스템 예약일 수 있음, 빈 포트로 다시 시도");
+            log::warn!("권한 요청 서버: 설정 포트 127.0.0.1:{port} 사용 불가({e}) — 다른 Meowffice·다른 프로그램·시스템 예약일 수 있음, 빈 포트로 다시 시도");
             bound(false);
             match TcpListener::bind(("127.0.0.1", 0)) {
                 Ok(l) => l,
