@@ -847,7 +847,6 @@ const OfficeTeam = (() => {
         const n = count();
         if (n < 2) { st.err = tr('team.new.need2'); paintM(); return; }
         if (n > MAX_PARTS) { st.err = tr('team.new.max', { n: MAX_PARTS }); paintM(); return; }
-        if (anyFresh() && !st.cwd) { st.err = tr('chat.new.no_folder'); paintM(); return; }
         st.busy = true; st.err = ''; paintM();
         const making = make();
         (LOAD ? LOAD.wrap(making, card, tr('team.new.making'), { delay: 120 }) : making).then((made) => { close(); start(made); }, (e) => {

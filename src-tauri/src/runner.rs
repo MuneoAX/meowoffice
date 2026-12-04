@@ -1707,6 +1707,10 @@ impl Runner {
         };
         let cwd = match &resident {
             Some(r) if cwd.trim().is_empty() => resident_dir(&r.name)?,
+            // 폴더를 안 고르면 이 사용자 계정의 문서 폴더(Windows 는 OneDrive 로 옮긴 위치도 그대로)
+            _ if cwd.trim().is_empty() => directories::UserDirs::new()
+                .and_then(|u| u.document_dir().map(|d| d.to_string_lossy().into_owned()))
+                .ok_or_else(|| "bad_cwd".to_string())?,
             _ => cwd.to_string(),
         };
         let cwd = check_cwd_real(&cwd).map_err(str::to_string)?;

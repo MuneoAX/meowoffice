@@ -1128,6 +1128,7 @@ const OfficeChat = (() => {
       fl.appendChild(pick);
       card.appendChild(fl);
       if (full && !cwdNow) card.appendChild(el('div', 'chat-svc-n res-fold', folderNote()));
+      else if (!cwdNow) card.appendChild(el('div', 'chat-svc-n', tr('chat.new.folder_default')));
       // 꼭 알아야 하는 경고만 늘 보인다: 처음 쓰는 폴더의 신뢰 안내, 자동 수락 경고(상시근로자에겐 자동 수락이 적용되지 않음)
       if (st.svc === 'claude') trustNote(card, cwdNow, st, paint);
       if (!full && ((st.svc === 'claude' && cfg && cfg.auto_allow) || (st.svc === 'codex' && codexAuto) || (st.svc === 'antigravity' && cfg && cfg.agy_auto_allow)) && !warned) card.appendChild(el('div', 'chat-ban warn', tr('chat.new.auto_warn')));
@@ -1167,7 +1168,6 @@ const OfficeChat = (() => {
         const fail = (k) => { err.textContent = tr(k); err.hidden = false; };
         if (full && !st.name.trim()) return fail('resident.name_needed');
         if (full && st.skill === 'custom' && new TextEncoder().encode(st.custom.trim()).length > CUSTOM_MAX) return fail('resident.err.skill_long');
-        if (!full && !st.cwd) return fail('chat.new.no_folder');
         st.busy = true; go.disabled = true;
         try {
           const args = { service: st.svc, cwd: full ? st.cwdR : st.cwd, mode: st.mode, trustAck: true, trustDir: st.trustIt === (full ? st.cwdR : st.cwd) };
