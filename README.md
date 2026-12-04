@@ -77,6 +77,7 @@ The app has no account of its own. If a CLI is missing or not signed in, the **I
 macOS:
 
 ```sh
+launchctl bootout gui/$(id -u)/co.kr.muneo.usage-tray 2>/dev/null
 rm -rf /Applications/Meowffice.app \
   ~/Library/LaunchAgents/co.kr.muneo.usage-tray.plist \
   ~/Library/"Application Support"/co.kr.muneo.muneo-claude-usage-tray \

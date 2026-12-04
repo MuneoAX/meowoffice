@@ -77,6 +77,7 @@ Windows 10/11 · macOS (Rust + Tauri v2, 바닐라 HTML·CSS·JS, Babylon.js)
 macOS:
 
 ```sh
+launchctl bootout gui/$(id -u)/co.kr.muneo.usage-tray 2>/dev/null
 rm -rf /Applications/Meowffice.app \
   ~/Library/LaunchAgents/co.kr.muneo.usage-tray.plist \
   ~/Library/"Application Support"/co.kr.muneo.muneo-claude-usage-tray \
