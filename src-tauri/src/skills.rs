@@ -56,6 +56,19 @@ pub fn wrap(user: &str, skill: &str) -> String {
     )
 }
 
+/// 보낸 스킬의 표식(본문 + 지금 답 언어). 대화에 이미 보낸 것과 같으면 다시 붙이지 않는다.
+pub fn stamp(skill: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (skill, crate::i18n::t("skill.reply_lang")).hash(&mut h);
+    h.finish().max(1)
+}
+
+/// 제목용: 스킬 표식 앞까지만(미리보기처럼 잘려 닫는 표식이 없어도).
+pub fn title_part(text: &str) -> &str {
+    text.find(OPEN).map_or(text, |i| text[..i].trim_end())
+}
+
 /// 기록의 사용자 글에서 스킬 블록을 뗀다(블록이 없으면 그대로).
 pub fn strip(text: &str) -> &str {
     match text.find(&format!("\n\n{OPEN}")) {
@@ -104,6 +117,15 @@ mod tests {
         assert_eq!(strip(&w), "주간 보고 써 줘");
         assert_eq!(strip(&format!("{w}\n")), "주간 보고 써 줘");
         assert_eq!(strip("그냥 글\n\n<meowffice-skill> 만 있음"), "그냥 글\n\n<meowffice-skill> 만 있음");
+    }
+
+    #[test]
+    fn title_part_cuts_truncated_block_and_stamp_differs() {
+        let w = wrap("주간 보고 써 줘", "Do X.");
+        assert_eq!(title_part(&w), "주간 보고 써 줘");
+        assert_eq!(title_part(&w[..w.len() - 30]), "주간 보고 써 줘"); // 미리보기처럼 잘림
+        assert_eq!(title_part("그냥 제목"), "그냥 제목");
+        assert!(stamp("a") != stamp("b") && stamp("a") == stamp("a") && stamp("a") != 0);
     }
 
     #[test]

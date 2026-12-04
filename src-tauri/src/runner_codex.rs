@@ -68,7 +68,7 @@ pub fn thread_meta(rt: &Arc<Runner>, id: &str) -> Result<Meta, ErrCode> {
         return Err(ErrCode::Rpc);
     }
     let title = t.get("name").and_then(Value::as_str).filter(|n| !n.trim().is_empty()).or_else(|| t.get("preview").and_then(Value::as_str)).unwrap_or("");
-    Ok(Meta { cwd, title: crate::runner::truncate(title.lines().next().unwrap_or("").trim(), 80) })
+    Ok(Meta { cwd, title: crate::runner::truncate(crate::skills::title_part(title).lines().next().unwrap_or("").trim(), 80) })
 }
 
 /// 지난 대화 한 페이지.
@@ -111,8 +111,18 @@ pub fn unsubscribe(rt: &Arc<Runner>, id: &str) {
     }
 }
 
-/// 턴 시작(별도 스레드에서 호출): 필요하면 스레드를 올리고 `turn/start`. 실패는 `fail_start`.
-pub fn send(rt: &Arc<Runner>, key: &str, text: &str) {
+/// 상시근로자 대화의 턴별 sandbox(`turn/start` 의 `sandboxPolicy`, 다음 턴에도 이어지므로 턴마다 정해 보낸다).
+/// 무인 예약 턴은 결재할 사람이 없으니 결재 받기 = 읽기 전용, 파일 수정은 자동 = 작업 폴더 쓰기. 사람 턴은 결재 받기·파일 수정 모두 작업 폴더 쓰기(결재는 카드).
+pub fn turn_sandbox(mode: Mode, unattended: bool) -> Option<Value> {
+    match (mode, unattended) {
+        (Mode::ReadOnly, _) | (Mode::Ask, true) => Some(json!({ "type": "readOnly" })),
+        (Mode::Ask | Mode::AcceptEdits, _) => Some(json!({ "type": "workspaceWrite" })),
+        (Mode::UserDefault, _) => None,
+    }
+}
+
+/// 턴 시작(별도 스레드에서 호출): 필요하면 스레드를 올리고 `turn/start`(`sandbox` 가 있으면 `sandboxPolicy` 로). 실패는 `fail_start`.
+pub fn send(rt: &Arc<Runner>, key: &str, text: &str, sandbox: Option<Value>) {
     let (id, mode, loaded) = {
         let g = rt.sessions.lock().unwrap();
         let Some(s) = g.get(key) else { return };
@@ -126,7 +136,11 @@ pub fn send(rt: &Arc<Runner>, key: &str, text: &str) {
                 s.codex_loaded = true;
             }
         }
-        let r = call(&srv, "turn/start", json!({ "threadId": id, "input": [{ "type": "text", "text": text, "text_elements": [] }] }))?;
+        let mut p = json!({ "threadId": id, "input": [{ "type": "text", "text": text, "text_elements": [] }] });
+        if let Some(sb) = &sandbox {
+            p["sandboxPolicy"] = sb.clone();
+        }
+        let r = call(&srv, "turn/start", p)?;
         if let Some(t) = r.pointer("/turn/id").and_then(Value::as_str) {
             if let Some(s) = rt.sessions.lock().unwrap().get_mut(key) {
                 s.codex_turn = Some(t.to_string());
@@ -546,6 +560,16 @@ pub fn on_server_request(rt: &Arc<Runner>, srv: &Arc<AppServer>, id: &Value, met
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resident_turn_sandbox() {
+        let ty = |m: Mode, u: bool| turn_sandbox(m, u).map(|v| v["type"].as_str().unwrap_or("").to_string());
+        assert_eq!(ty(Mode::Ask, true).as_deref(), Some("readOnly"));
+        assert_eq!(ty(Mode::Ask, false).as_deref(), Some("workspaceWrite"));
+        assert_eq!(ty(Mode::AcceptEdits, true).as_deref(), Some("workspaceWrite"));
+        assert_eq!(ty(Mode::ReadOnly, false).as_deref(), Some("readOnly"));
+        assert_eq!(ty(Mode::UserDefault, true), None);
+    }
 
     #[test]
     fn mode_policy_follows_v_c2() {

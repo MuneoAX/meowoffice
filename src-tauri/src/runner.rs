@@ -746,6 +746,10 @@ pub struct Session {
     pub run: Option<resident::RunTag>,
     /// 이 턴에서 무인이라 바로 거절한 결재 수(`Run::denied`).
     pub denied: u32,
+    /// 사람이 마지막으로 말을 보낸 시각(예약 실행 턴 제외).
+    pub user_at: Option<Instant>,
+    /// 이 대화에 마지막으로 붙여 보낸 스킬의 표식(`skills::stamp`, 0 = 아직 안 보냄).
+    pub skill_sent: u64,
 }
 
 impl Session {
@@ -791,6 +795,8 @@ impl Session {
             unattended: false,
             run: None,
             denied: 0,
+            user_at: None,
+            skill_sent: 0,
         }
     }
 
@@ -929,7 +935,7 @@ fn saved_of(s: &Session) -> Option<SavedChat> {
 
 /// 화면이 보낸 새 상시근로자 프로필: 검사·정리한 뒤 작업·기록은 비우고 rid 를 새로 매긴다.
 fn new_resident(r: Resident) -> Result<Resident, String> {
-    Ok(Resident { rid: new_uuid(), keep: false, paused: false, jobs: Vec::new(), runs: Vec::new(), ..check_profile(r)? })
+    Ok(Resident { rid: new_uuid(), keep: false, paused: false, jobs: Vec::new(), runs: Vec::new(), day: String::new(), day_runs: 0, ..check_profile(r)? })
 }
 
 /// 상시근로자 프로필 검사·정리(이름 1~40자, 포지션 4종, 스킬 프리셋 또는 직접 입력 8KB). 이름·포지션·스킬만 바꿔 돌려준다.
@@ -1286,6 +1292,7 @@ impl Runner {
             let mut g = self.sessions.lock().unwrap();
             if let Some(s) = g.get_mut(key) {
                 s.ctl = None;
+                s.skill_sent = 0; // 에이전트에 닿지 못한 턴: 다음 턴에 스킬을 다시 붙인다
                 self.disown_later(&s.id);
             }
         }
@@ -1611,6 +1618,16 @@ impl Runner {
             .collect()
     }
 
+    /// 사무실에 고양이로 띄우지 않을 열쇠: 예약 실행 대화(보관함에 남은 것 전부) — 로컬·Codex 세션 조회가 같은 대화를 따로 고양이로 띄우지 않게.
+    pub fn hidden_keys(&self) -> Vec<String> {
+        let mut v: Vec<String> = self.saved.lock().unwrap().iter().filter(|(_, c)| c.job_of.is_some()).map(|(k, _)| k.clone()).collect();
+        let g = self.sessions.lock().unwrap();
+        v.extend(g.values().filter(|s| s.job_of.is_some()).map(|s| s.key.clone()));
+        v.sort();
+        v.dedup();
+        v
+    }
+
     /// `chat_history`: 지난 대화 한 페이지.
     pub fn chat_history(self: &Arc<Self>, key: &str, cursor: Option<String>, limit: Option<usize>) -> Result<Value, String> {
         if key.starts_with("C:") {
@@ -1749,11 +1766,7 @@ impl Runner {
             let owner = s.resident.as_ref().or_else(|| s.job_of.as_deref().and_then(|rid| g.values().find_map(|o| o.resident.as_ref().filter(|r| r.rid == rid))));
             owner.and_then(|r| skills::text(&r.skill))
         };
-        let agent_text = match &skill {
-            Some(b) => skills::wrap(&text, b),
-            None => text.clone(),
-        };
-        log::debug!("채팅 {} 보내기: 스킬 {}", key8(key), skill.as_ref().map_or(0, String::len));
+
         // init 만 보고 started 가 켜져도 첫 메시지 기록 전에 끊기면 기록 파일이 없다 — 파일이 있을 때만 `--resume`.
         let has_transcript = match sn.service {
             Service::Claude => local::find_transcript(&config::claude_dir(&config::load().config), &sn.id).is_some(),
@@ -1763,7 +1776,7 @@ impl Runner {
         enum Start {
             Claude(runner_claude::Plan),
             Agy(runner_agy::Plan),
-            Codex,
+            Codex(String, Option<Value>),
         }
         let mut run = run;
         let (acts, start) = {
@@ -1784,7 +1797,18 @@ impl Runner {
                 s.denied = 0;
                 if run.is_some() {
                     s.run = run.take();
+                } else {
+                    s.user_at = Some(Instant::now()); // 이어가기 예약의 '대화 중' 판정은 사람이 보낸 시각만 본다
                 }
+                // 스킬은 이 대화의 첫 턴과 스킬(또는 답 언어)이 바뀐 턴에만 붙인다 — 매 턴 붙이면 기록·토큰이 불어난다
+                let agent_text = match &skill {
+                    Some(b) if s.skill_sent != skills::stamp(b) => {
+                        s.skill_sent = skills::stamp(b);
+                        skills::wrap(&text, b)
+                    }
+                    _ => text.clone(),
+                };
+                log::debug!("채팅 {} 보내기: 스킬 붙임 {}", key8(key), agent_text.len() != text.len());
                 let ctl = if s.service == Service::Antigravity { TurnCtl::with_gate(config::new_token()) } else { TurnCtl::new() };
                 s.ctl = Some(ctl.clone());
                 self.own(&s.id);
@@ -1813,7 +1837,8 @@ impl Runner {
                         text: agent_text.clone(),
                         ctl,
                     }),
-                    Service::Codex => Start::Codex,
+                    // 상시근로자 대화는 턴마다 sandbox 를 정해 보낸다(무인 턴의 읽기 전용이 다음 사람 턴에 남지 않게)
+                    Service::Codex => Start::Codex(agent_text, (s.resident.is_some() || s.job_of.is_some()).then(|| runner_codex::turn_sandbox(s.mode, s.unattended)).flatten()),
                 });
             }
             (acts, start)
@@ -1840,10 +1865,10 @@ impl Runner {
                 let rt = self.clone();
                 std::thread::spawn(move || runner_agy::run_turn(rt, plan));
             }
-            Some(Start::Codex) => {
+            Some(Start::Codex(agent_text, sandbox)) => {
                 let rt = self.clone();
                 let key = key.to_string();
-                std::thread::spawn(move || runner_codex::send(&rt, &key, &agent_text));
+                std::thread::spawn(move || runner_codex::send(&rt, &key, &agent_text, sandbox));
             }
             None => return Err("not_allowed".into()),
         }
@@ -2181,10 +2206,11 @@ pub fn chat_services() -> Vec<ServiceInfo> {
     ]
 }
 
-/// 실행기가 아는 세션 목록.
+/// 실행기가 아는 세션 목록과 사무실에 띄우지 않을 열쇠(`{sessions, hidden}`).
 #[tauri::command(async)]
-pub fn chat_sessions(app: AppHandle) -> Vec<Value> {
-    rt(&app).chat_sessions()
+pub fn chat_sessions(app: AppHandle) -> Value {
+    let rt = rt(&app);
+    json!({ "sessions": rt.chat_sessions(), "hidden": rt.hidden_keys() })
 }
 
 /// 세션을 열어 충돌 판정 결과와 진행 중 턴 이벤트를 받는다.
@@ -2522,6 +2548,7 @@ mod tests {
         let list = rt.chat_sessions();
         assert_eq!(list.len(), 1);
         assert_eq!((list[0]["key"].as_str(), list[0]["busy"].as_bool(), list[0]["resident"]["name"].as_str()), (Some("L:own"), Some(true), Some("나비")));
+        assert_eq!(rt.hidden_keys(), vec!["L:run".to_string()]);
         rt.prune();
         let g = rt.sessions.lock().unwrap();
         assert!(g.contains_key("L:own") && g.contains_key("L:run") && !g.contains_key("L:quiet"));

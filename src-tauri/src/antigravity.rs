@@ -979,7 +979,7 @@ fn sessions_from_rows(rows: Vec<Row>, now: DateTime<Utc>, running: bool, dir: &P
 /// # 반환
 /// 첫 줄 (없으면 빈 문자열).
 fn first_line(s: &str) -> String {
-    s.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").chars().take(80).collect()
+    crate::skills::title_part(s).lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").chars().take(80).collect()
 }
 
 /// 앱 창을 앞으로 가져오는 링크 (대화별 직접 링크는 없음).

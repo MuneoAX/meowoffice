@@ -475,7 +475,7 @@ fn is_boilerplate(t: &str) -> bool {
 /// # 반환
 /// 한 줄로 정리된 문자열.
 fn shorten(t: &str, max: usize) -> String {
-    let one: String = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    let one: String = crate::skills::title_part(t).split_whitespace().collect::<Vec<_>>().join(" ");
     if one.chars().count() > max {
         one.chars().take(max).collect::<String>() + "…"
     } else {

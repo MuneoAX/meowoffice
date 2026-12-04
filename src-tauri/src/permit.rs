@@ -559,7 +559,10 @@ fn handle_agy_chat<H: Host>(stream: &mut TcpStream, host: &H, e: Event, token: O
         AgyVerdict::Card => match wait_outcome(host, permit, CHAT_WAIT, || peer_closed(stream)) {
             (Some(Decision::Allow(_)), _) => provider_hook::allow_body(Provider::Agy, e),
             (Some(Decision::Deny), why) => {
-                host.agy_gate_denied(gate, false);
+                // 사람이 거절한 것만 턴 끝냄 표시 — 무인 즉시 거절은 턴을 이어 가며 막힌 것을 답에 쓰게 둔다
+                if why != Waited::Unattended {
+                    host.agy_gate_denied(gate, false);
+                }
                 deny(i18n::t(if why == Waited::Unattended { "permit.deny.sched" } else { "permit.deny.app" }))
             }
             (None, Waited::TimedOut) => {

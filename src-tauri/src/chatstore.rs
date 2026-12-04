@@ -2,6 +2,8 @@
 //!
 //! - `chats.json`: 앱에서 만들었거나 이어 쓴 1:1 대화 세션의 정보(서비스·세션 id·작업 폴더·승인 방식·제목·시각·턴 수).
 //!   본문은 넣지 않는다(원본은 각 서비스가 보관하고 `chatlog` 가 읽는다). `runner` 가 만들기·보내기·턴 끝·열쇠 바뀜·닫기 때 갱신한다.
+//! - `residents.json`: 상시근로자 고양이의 본 대화(프로필·예약 작업·실행 기록 포함)와 예약 실행 대화. 형식은 `chats.json` 과 같고,
+//!   옛 버전이 모르는 파일이라 그 버전이 `chats.json` 을 다시 써도 프로필이 지워지지 않는다(예전에 `chats.json` 안에 둔 것은 읽어서 옮긴다).
 //! - `teams.json`: 팀 채팅방(회의실). 화면 쪽 `ui/office/team.js` 가 만든 JSON 을 그대로 보관한다(본문 포함 — 이 PC 에만).
 //! - `meetings/*.md`: 회의록. 팀 채팅방의 '회의록' 이 쓴다. 사용자 문서라 개발 빌드와 같이 쓴다.
 //!
@@ -92,6 +94,11 @@ pub struct Resident {
     /// 최근 실행 기록(최신이 뒤).
     #[serde(default)]
     pub runs: Vec<Run>,
+    /// 하루 실행 상한용: 날짜(`%Y-%m-%d`)와 그날 시작한 실행 수.
+    #[serde(default)]
+    pub day: String,
+    #[serde(default)]
+    pub day_runs: u32,
 }
 
 /// 고른 스킬: 프리셋 id 하나 또는 직접 입력(둘 다 없으면 스킬 없음).
@@ -229,24 +236,44 @@ fn prune_with(v: &mut Vec<SavedChat>, age: impl Fn(&str) -> Duration) {
     });
 }
 
-/// 저장된 1:1 대화 정보(없거나 못 읽으면 빈 목록).
+/// 상태 파일 하나의 대화 목록(없거나 못 읽으면 빈 목록).
+fn read_chats(stem: &str) -> Vec<SavedChat> {
+    std::fs::read_to_string(state_file(stem)).ok().and_then(|s| serde_json::from_str::<ChatsFile>(&s).ok()).map(|f| f.chats).unwrap_or_default()
+}
+
+/// 상시근로자 몫(본 대화·예약 실행 대화)인지 — `residents.json` 에 따로 둔다(옛 버전이 `chats.json` 을 다시 쓰며 모르는 칸을 지우거나 30일 정리로 없애지 않게).
+fn resident_side(c: &SavedChat) -> bool {
+    c.resident.is_some() || c.job_of.is_some()
+}
+
+/// 두 파일을 합친다: `residents.json` 이 먼저이고, `chats.json` 에 같은 대화가 또 있으면(이번 빌드가 예전에 그 안에 쓴 것·옛 버전이 칸을 지운 사본) 버린다.
+fn merge_chats(residents: Vec<SavedChat>, chats: Vec<SavedChat>) -> Vec<SavedChat> {
+    let mut v = residents;
+    for c in chats {
+        if !v.iter().any(|x| x.service == c.service && x.id == c.id) {
+            v.push(c);
+        }
+    }
+    v
+}
+
+/// 저장된 1:1 대화 정보(두 파일을 합친 것).
 pub fn load_chats() -> Vec<SavedChat> {
-    let mut v = std::fs::read_to_string(state_file("chats"))
-        .ok()
-        .and_then(|s| serde_json::from_str::<ChatsFile>(&s).ok())
-        .map(|f| f.chats)
-        .unwrap_or_default();
+    let mut v = merge_chats(read_chats("residents"), read_chats("chats"));
     prune_with(&mut v, since);
     v
 }
 
-/// 1:1 대화 정보를 저장한다(보관 기간·개수 상한 적용). 실패는 경고 로그만.
+/// 1:1 대화 정보를 저장한다(보관 기간·개수 상한 적용): 상시근로자 몫은 `residents.json`, 나머지는 `chats.json`. 실패는 경고 로그만.
 pub fn save_chats(mut v: Vec<SavedChat>) {
     prune_with(&mut v, since);
-    let n = v.len();
-    let res = serde_json::to_vec(&ChatsFile { v: 1, chats: v }).map_err(std::io::Error::other).and_then(|b| write_atomic(&state_file("chats"), &b));
-    if let Err(e) = res {
-        log::warn!("대화 정보 저장 실패({n}개): {}", e.kind());
+    let (res, chats): (Vec<SavedChat>, Vec<SavedChat>) = v.into_iter().partition(resident_side);
+    for (stem, list) in [("residents", res), ("chats", chats)] {
+        let n = list.len();
+        let r = serde_json::to_vec(&ChatsFile { v: 1, chats: list }).map_err(std::io::Error::other).and_then(|b| write_atomic(&state_file(stem), &b));
+        if let Err(e) = r {
+            log::warn!("대화 정보 저장 실패({stem}, {n}개): {}", e.kind());
+        }
     }
 }
 
@@ -412,6 +439,21 @@ mod tests {
         assert_eq!(back, r);
         let w: When = serde_json::from_str(r#"{"kind":"every","min":30}"#).unwrap();
         assert_eq!(w, When::Every { min: 30 });
+    }
+
+    /// 상시근로자 몫은 따로 쓰고, 합칠 때는 residents 쪽이 이기며 chats 의 같은 대화(칸이 지워진 사본)는 버린다.
+    #[test]
+    fn residents_split_and_merge() {
+        let mut res = chat("res", "2026-01-01T00:00:00Z");
+        res.resident = Some(Resident { rid: "r1".into(), name: "n".into(), position: "office".into(), ..Default::default() });
+        let mut run = chat("run", "2026-01-01T00:00:00Z");
+        run.job_of = Some("r1".into());
+        let (side, rest): (Vec<SavedChat>, Vec<SavedChat>) = vec![res.clone(), run.clone(), chat("u", "x")].into_iter().partition(resident_side);
+        assert_eq!((side.len(), rest[0].id.as_str()), (2, "u"));
+        let stripped = chat("res", "2026-01-02T00:00:00Z"); // 옛 버전이 resident 칸을 지우고 다시 쓴 사본
+        let v = merge_chats(vec![res, run], vec![stripped, chat("u", "x")]);
+        assert_eq!(v.len(), 3);
+        assert!(v.iter().find(|c| c.id == "res").unwrap().resident.is_some());
     }
 
     #[test]

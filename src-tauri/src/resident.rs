@@ -22,15 +22,15 @@ const FMT: &str = "%Y-%m-%dT%H:%M";
 const MIN_EVERY: u32 = 15;
 /// 고양이당 작업 수 상한.
 const MAX_JOBS: usize = 10;
-/// 남겨 두는 실행 기록 수(하루 상한을 기록으로 세므로 상한보다 넉넉히).
-const MAX_RUNS: usize = 30;
+/// 남겨 두는 실행 기록 수.
+const MAX_RUNS: usize = 20;
 /// 고양이당 하루 실행 상한.
-const DAY_CAP: usize = 24;
+const DAY_CAP: u32 = 24;
 /// 실행 한 번 상한.
 const RUN_LIMIT: Duration = Duration::from_secs(30 * 60);
 /// 놓친 예정을 따라잡는 한도.
 const CATCH_UP: CDur = CDur::hours(12);
-/// 미루는 한도(이어가기 대화 중·동시 실행 꽉 참). 넘으면 건너뜀.
+/// 이어가기 대화 중일 때 미루는 한도(넘으면 건너뜀). 사용자가 마지막으로 보낸 뒤 이 시간 안이면 '대화 중'.
 const DEFER: CDur = CDur::minutes(10);
 /// 연속 실패가 이만큼이면 작업을 끈다.
 const FAIL_OFF: u8 = 3;
@@ -142,11 +142,20 @@ fn push_run(r: &mut Resident, run: Run) {
     }
 }
 
-/// 오늘 시작한 실행 수(건너뜀 제외).
-/// shortcut: 기록을 30줄만 남겨 세므로 건너뜀이 아주 많이 끼면 덜 셀 수 있다 — 정확히 세야 하면 날짜별 카운터를 따로 둔다.
-fn started_today(r: &Resident, now: NaiveDateTime) -> usize {
-    let today = now.format("%Y-%m-%d").to_string();
-    r.runs.iter().filter(|x| x.started.starts_with(&today)).count()
+/// 오늘 시작한 실행 수(`Resident::day`·`day_runs` 카운터, 날짜가 바뀌면 0).
+fn started_today(r: &Resident, now: NaiveDateTime) -> u32 {
+    if r.day == now.format("%Y-%m-%d").to_string() { r.day_runs } else { 0 }
+}
+
+/// 오늘 시작한 실행 수를 적는다(실행을 시작할 때만).
+fn set_today(r: &mut Resident, now: NaiveDateTime, n: u32) {
+    r.day = now.format("%Y-%m-%d").to_string();
+    r.day_runs = n;
+}
+
+/// 이 작업의 실행 기록이 아직 열려 있는지(스케줄러·'지금 실행'이 같은 작업을 두 번 집지 않게).
+fn job_running(r: &Resident, job: &str) -> bool {
+    r.runs.iter().any(|x| x.job == job && x.result == "running")
 }
 
 /// 20초마다: 켜진 작업의 예정을 판정하고 관문을 거쳐 실행한다(잠금 안에서는 기록만, 실행은 잠금 밖).
@@ -156,15 +165,16 @@ pub fn sched_tick(rt: &Arc<Runner>) {
     let mut changed: Vec<String> = Vec::new();
     {
         let mut g = rt.sessions.lock().unwrap();
-        let busy_jobs: HashSet<String> = g.values().filter_map(|s| s.run.as_ref().map(|r| r.job.clone())).collect();
         let owners: Vec<String> = g.iter().filter(|(_, s)| s.resident.as_ref().is_some_and(|r| !r.paused)).map(|(k, _)| k.clone()).collect();
         let active = rt.active_count();
         for key in owners {
             let Some(s) = g.get_mut(&key) else { continue };
-            let talking = s.state.is_active() || s.last_touch.elapsed() < Duration::from_secs(600);
+            let talking = s.state.is_active() || s.user_at.is_some_and(|t| t.elapsed() < Duration::from_secs(600));
             let (service, cwd, mode) = (s.service, s.cwd.to_string_lossy().into_owned(), s.mode);
             let Some(r) = s.resident.as_mut() else { continue };
             let mut today = started_today(r, now);
+            let today0 = today;
+            let running: HashSet<String> = r.jobs.iter().filter(|j| job_running(r, &j.id)).map(|j| j.id.clone()).collect();
             let mut keep_started = false;
             let mut runs: Vec<Run> = Vec::new();
             for j in r.jobs.iter_mut().filter(|j| j.on) {
@@ -178,18 +188,15 @@ pub fn sched_tick(rt: &Arc<Runner>) {
                     Some("skipped_missed")
                 } else if today >= DAY_CAP {
                     Some("skipped_cap")
-                } else if busy_jobs.contains(&j.id) {
+                } else if running.contains(&j.id) {
                     Some("skipped_busy")
                 } else if r.keep && (talking || keep_started) {
                     if late <= DEFER {
                         continue; // 대화가 끝나길 기다린다(다음 판정에서 다시)
                     }
                     Some("skipped_talking")
-                } else if active + starts.len() >= MAX_ACTIVE_TURNS {
-                    if late <= DEFER {
-                        continue;
-                    }
-                    Some("skipped_busy")
+                } else if active + starts.len() >= MAX_ACTIVE_TURNS - 1 {
+                    continue; // 사용자 몫 한 칸은 남긴다. 칸이 날 때까지 미루고, 끝은 12시간 따라잡기 한도(due 의 Missed)가 정한다
                 } else {
                     None
                 };
@@ -207,6 +214,9 @@ pub fn sched_tick(rt: &Arc<Runner>) {
                         starts.push(Start { owner: key.clone(), rid: r.rid.clone(), job: j.id.clone(), prompt: j.prompt.clone(), keep: r.keep, service, cwd: cwd.clone(), mode });
                     }
                 }
+            }
+            if today != today0 {
+                set_today(r, now, today);
             }
             if !runs.is_empty() {
                 for x in runs {
@@ -462,9 +472,6 @@ pub fn resident_run(app: AppHandle, key: String, job: String) -> Result<(), Stri
     let rt = rt(&app);
     let st = {
         let mut g = rt.sessions.lock().unwrap();
-        if g.values().any(|s| s.run.as_ref().is_some_and(|r| r.job == job)) {
-            return Err("job_busy".into());
-        }
         if rt.active_count() >= MAX_ACTIVE_TURNS {
             return Err("busy_limit".into());
         }
@@ -474,10 +481,15 @@ pub fn resident_run(app: AppHandle, key: String, job: String) -> Result<(), Stri
         if r.keep && active {
             return Err("busy".into());
         }
+        if job_running(r, &job) {
+            return Err("job_busy".into());
+        }
         let n = now();
-        if started_today(r, n) >= DAY_CAP {
+        let today = started_today(r, n);
+        if today >= DAY_CAP {
             return Err("day_cap".into());
         }
+        set_today(r, n, today + 1);
         let j = r.jobs.iter().find(|j| j.id == job).ok_or("not_found")?;
         let st = Start { owner: key.clone(), rid: r.rid.clone(), job: j.id.clone(), prompt: j.prompt.clone(), keep: r.keep, service, cwd, mode };
         push_run(r, Run { job: job.clone(), due: fmt(n), started: fmt(n), result: "running".into(), ..Default::default() });
@@ -594,6 +606,7 @@ mod tests {
         let mut owner = Session::new(Service::Claude, "own", "relative-missing".into(), true, Mode::Ask, String::new(), true);
         let hm2 = fmt(n - CDur::hours(13))[11..].to_string(); // 13시간 전 시각 → 어제 것도 오늘 것도 12시간 밖이면 놓침
         owner.resident = Some(Resident { rid: "r1".into(), name: "n".into(), position: "office".into(), keep: true, jobs: vec![job("every", When::Every { min: 60 }), job("at", When::At { hm: hm2, days: vec![] })], ..Default::default() });
+        owner.user_at = Some(Instant::now());
         rt.sessions.lock().unwrap().insert(owner.key.clone(), owner);
         // 방금 활동(대화 중) + 이어가기 → 간격 작업은 미룸, 놓친 시각 작업은 건너뜀
         sched_tick(&rt);
@@ -602,12 +615,34 @@ mod tests {
         assert_eq!(r.jobs[0].last, fmt(n - CDur::days(2)));
         // 조용해지면 실행 → 폴더가 없어 실패로 닫힘
         if let Some(s) = rt.sessions.lock().unwrap().get_mut("L:own") {
-            s.last_touch = Instant::now() - Duration::from_secs(700);
+            s.user_at = Some(Instant::now() - Duration::from_secs(700));
         }
         sched_tick(&rt);
         let r = rt.sessions.lock().unwrap()["L:own"].resident.clone().unwrap();
         let last = r.runs.last().unwrap();
         assert_eq!((last.job.as_str(), last.result.as_str(), last.error.as_deref(), r.jobs[0].fails), ("every", "failed", Some("bad_cwd"), 1));
+    }
+
+    /// 하루 상한은 날짜별 카운터로(기록 줄 수와 무관), 기록이 열린 작업은 다시 집지 않는다.
+    #[test]
+    fn daily_cap_counter_and_running_guard() {
+        use runner::{Mode, Session};
+        let rt = Runner::new();
+        let n = now();
+        let job = |id: &str| Job { id: id.into(), title: "t".into(), prompt: "p".into(), when: When::Every { min: 60 }, on: true, last: fmt(n - CDur::days(1)), fails: 0 };
+        let mut owner = Session::new(Service::Claude, "own", "relative-missing".into(), true, Mode::Ask, String::new(), true);
+        let mut r = Resident { rid: "r1".into(), name: "n".into(), position: "office".into(), jobs: vec![job("a"), job("b")], ..Default::default() };
+        push_run(&mut r, Run { job: "b".into(), due: "d".into(), result: "running".into(), ..Default::default() });
+        set_today(&mut r, n, DAY_CAP - 2);
+        owner.resident = Some(r);
+        rt.sessions.lock().unwrap().insert(owner.key.clone(), owner);
+        sched_tick(&rt);
+        let r = rt.sessions.lock().unwrap()["L:own"].resident.clone().unwrap();
+        let res: Vec<(&str, &str)> = r.runs.iter().map(|x| (x.job.as_str(), x.result.as_str())).collect();
+        // a 는 시작해 하루 수가 1 늘고(폴더 없어 실패로 닫힘), b 는 열린 기록 때문에 건너뜀
+        assert_eq!(res, [("b", "running"), ("a", "failed"), ("b", "skipped_busy")]);
+        assert_eq!((r.day.as_str(), r.day_runs), (n.format("%Y-%m-%d").to_string().as_str(), DAY_CAP - 1));
+        assert_eq!(started_today(&r, n + CDur::days(1)), 0);
     }
 
     #[test]

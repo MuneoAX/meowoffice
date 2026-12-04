@@ -369,7 +369,8 @@ pub fn session_title(transcript: &Path) -> Option<String> {
             _ => {}
         }
     }
-    custom.or(ai).or(last).map(|t| one_line(&t, 120))
+    // 상시근로자 턴의 스킬 블록은 제목에 넣지 않는다
+    custom.or(ai).or(last).map(|t| one_line(crate::skills::title_part(&t), 120))
 }
 
 /// 세션 기록 옆 서브에이전트 메타(<세션>/subagents/agent-<id>.meta.json) 를 (id, JSON) 로 순회한다.
