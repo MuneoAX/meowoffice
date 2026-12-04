@@ -830,7 +830,7 @@ const OfficeChat = (() => {
       no.addEventListener('click', () => done(false)); yes.addEventListener('click', () => done(true));
       ov.addEventListener('click', (e) => { if (e.target === ov) done(false); });
       document.addEventListener('keydown', onKey, true);
-      document.body.appendChild(ov); no.focus();
+      (document.getElementById('widgets') || document.body).appendChild(ov); no.focus(); // #widgets 안이라야 색·글꼴 변수(--pri·--ink·--font)가 먹는다
     });
   }
   window.meowAsk = ask; // resident.js 의 업무 삭제 확인도 같은 창을 쓴다
