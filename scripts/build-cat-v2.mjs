@@ -93,15 +93,15 @@ const CELL = {
  * whisker: [뿌리 x, y, z, 끝 x, y, z] 세 개
  */
 const G = {
-  head: { cy: 0.622, cz: 0.002, rx: 0.316, ryU: 0.254, ryD: 0.249, rzF: 0.263, rzB: 0.287, eN: 0.9938, eND: 0.8188, eE: 0.75, eEB: 1, cheek: 0.0162, tilt: 0.0888, plan: 0.35 },
-  ear: { bx: 0.153, by: 0.745, bz: -0.008, tx: 0.26, ty: 0.99, tz: 0.039, w: 0.185, t: 0.205, pow: 0.5125, flat: 0.4125, powT: 0.4375, bend: [-0.012, 0, -0.011], yaw: 0.3 },
+  head: { cy: 0.622, cz: 0.003, rx: 0.317, ryU: 0.254, ryD: 0.25, rzF: 0.263, rzB: 0.288, eN: 0.9875, eND: 0.8188, eE: 0.75, eEB: 1, cheek: -0.0025, tilt: 0.1013, plan: 0.35 },
+  ear: { bx: 0.154, by: 0.745, bz: -0.008, tx: 0.26, ty: 0.99, tz: 0.036, w: 0.186, t: 0.205, pow: 0.5125, flat: 0.4625, powT: 0.4437, bend: [-0.012, 0, -0.012], yaw: 0.3 },
   eye: { x: 0.155, y: -0.044, rx: 0.089, ry: 0.0955 },
   face: { noseY: -0.11, noseOut: 0.001, noseR: [0.03, 0.015, 0.02], muzX: 0.016, muzY: -0.137, muzOut: 0.004, muzR: [0.019, 0.018, 0.02] },
   whisker: [[0.2375, 0.514, 0.13, 0.346, 0.518, 0.037], [0.22, 0.492, 0.137, 0.32, 0.46, 0.05], [0.201, 0.473, 0.141, 0.275, 0.4255, 0.073]], whiskerR: 0.011,
-  body: { cy: 0.221, cz: 0.008, rx: 0.136, ryU: 0.197, bottom: 0.105, rzF: 0.128, rzB: 0.115, eN: 1.1188, eE: 0.9938, taper: 0.0375 },
-  arm: { a: [0.046, 0.387, 0.003], b: [0.166, 0.23, 0], rA: 0.045, rB: 0.056, kA: 1.3063, kB: 1.2 },
-  leg: { x: 0.075, top: 0.013, az: 0.005, bz: 0.002, rA: 0.075, rB: 0.068, c: 0.069, rzK: 1.2437 },
-  tail: { y: 0.054, z: -0.118, r: 0.059 },
+  body: { cy: 0.227, cz: 0.008, rx: 0.15, ryU: 0.188, bottom: 0.105, rzF: 0.129, rzB: 0.111, eN: 1.1375, eE: 1.2625, taper: 0.0125, eND: 0.45, eEL: 0.742 },
+  arm: { a: [0.056, 0.383, 0.006], b: [0.165, 0.23, 0.001], rA: 0.044, rB: 0.056, kA: 1.4125, kB: 1.2 },
+  leg: { x: 0.077, top: 0.017, az: 0.007, bz: 0.002, rA: 0.071, rB: 0.068, c: 0.064, rzK: 1.15, sq: 0.75, flare: 0.144 },
+  tail: { y: 0.052, z: -0.118, r: 0.059 },
 };
 
 /** 체형: fold 접힌 귀, fluff 장모(볼 털·가슴 털·큰 꼬리), leg 다리 길이 배율. old = 동작을 가져올 옛 체형 */
@@ -185,28 +185,31 @@ function build(v) {
   // 몸: 아래가 조금 넓은 콩(taper). 윗부분은 머리 속에 묻힌다
   const SPINE = ["mixamorig:Hips", "mixamorig:Spine", "mixamorig:Spine1", "mixamorig:Spine2", "mixamorig:Neck"], spineY = [0.2, 0.265, 0.325, 0.385].map((y) => y + dy);
   const B = g.body, bc = up([0, B.cy, B.cz]);
-  const bodyP = (a, b) => { const d = sdir(a, b, B.eN, B.eE), k = 1 - B.taper * d[1]; return add(bc, [d[0] * B.rx * fat * k, d[1] * (d[1] > 0 ? B.ryU : B.cy - B.bottom), d[2] * (d[2] > 0 ? B.rzF : B.rzB) * fat * k]); };
+  // 아래쪽은 좌우로만 모나게(eND): 옆 벽이 곧게 내려가 몸통이 다리 바깥선으로 이어진다(앞뒤는 둥글게 다리 쪽으로 말려 들어간다). 아래쪽 가로 단면도 모나게(eEL) 해서 다리 윗동이 몸 앞으로 튀어나오지 않게
+  const bodyP = (a, b) => { const eP = B.eE + (B.eEL - B.eE) * smooth(0.5, 0.2, b), d = sdir(a, b, B.eN, eP), dx = b > 0.5 ? d : sdir(a, b, B.eND, eP), // 가로 단면 모남은 가운데 높이에서 아래로 서서히 바뀐다(갑자기 바뀌면 턱이 생긴다)
+      k = 1 - B.taper * d[1]; return add(bc, [dx[0] * B.rx * fat * k, d[1] * (d[1] > 0 ? B.ryU : B.cy - B.bottom), d[2] * (d[2] > 0 ? B.rzF : B.rzB) * fat * k]); };
   part("body", "fur", 40, 24, bodyP, (p) => chain(SPINE, spineY, p[1], 0.025), bc);
 
   // 팔: 어깨에서 몸 옆으로 늘어뜨린 캡슐. 어깨에 핀으로 꽂은 인형 팔처럼 위팔 뼈에만 묶는다
   const aA = up(g.arm.a), aB = up(g.arm.b), aAx = norm(sub(aB, aA)), aLen = Math.hypot(...sub(aB, aA));
   const ARM = ["mixamorig:LeftArm", "mixamorig:LeftForeArm"]; // 짧은 인형 팔: 팔꿈치 하나만 넓게 섞어 굽힌다(손목 뼈는 소품·IK 자리로만 쓴다)
-  pair("arm", "limb", 24, 16, capsule(aA, aB, g.arm.rA, g.arm.rB, g.arm.kA, g.arm.kB), (p) => chain(ARM, [0.5], dot(sub(p, aA), aAx) / aLen, 0.3), lerp(aA, aB, 0.5));
+  pair("arm", "limb", 24, 24, capsule(aA, aB, g.arm.rA, g.arm.rB, g.arm.kA, g.arm.kB), (p) => chain(ARM, [0.5], dot(sub(p, aA), aAx) / aLen, 0.3), lerp(aA, aB, 0.5));
 
   // 다리: 짧은 기둥
   const L = g.leg, lx = L.x, lA = [lx, legH + L.top, L.az], lB = [lx, 0, L.bz];
   // 위는 반구, 옆은 곧게, 바닥은 모서리만 둥글린(c) 평평한 발바닥. 단면은 앞뒤로 rzK 배
   const legP = (a, b) => {
     let r, y;
-    if (b < 0.25) { const th = b / 0.25 * Math.PI / 2; r = L.rA * Math.sin(th); y = lA[1] + L.rA * Math.cos(th); }
-    else if (b < 0.7) { const t = (b - 0.25) / 0.45; r = L.rA + (L.rB - L.rA) * t; y = lA[1] + (L.c - lA[1]) * t; }
-    else if (b < 0.9) { const th = (b - 0.7) / 0.2 * Math.PI / 2; r = L.rB - L.c + L.c * Math.cos(th); y = L.c - L.c * Math.sin(th); }
+    // 고리는 둥근 곳에 몰아 준다(곧은 옆면은 적게): 위 반구 0~0.25, 옆 0.25~0.4, 바닥 모서리 0.4~0.9, 발바닥 0.9~1
+    if (b < 0.25) { const th = b / 0.25 * Math.PI / 2; r = L.rA * Math.sin(th); y = lA[1] + L.rA * 0.5 * Math.cos(th); } // 윗동은 납작하게(몸 속에 묻힘)
+    else if (b < 0.4) { const t = (b - 0.25) / 0.15; r = L.rA + (L.rB - L.rA) * t; y = lA[1] + (L.c - lA[1]) * t; }
+    else if (b < 0.9) { const th = (b - 0.4) / 0.5 * Math.PI / 2; r = L.rB - L.c + L.c * Math.cos(th); y = L.c - L.c * Math.sin(th); }
     else { r = (L.rB - L.c) * (1 - b) / 0.1; y = 0; }
     const t = clamp01(1 - y / lA[1]);
-    return [lx + r * Math.cos(a * TAU), y, L.az + (L.bz - L.az) * t + r * L.rzK * Math.sin(a * TAU)];
+    return [lx + r * spow(Math.cos(a * TAU), L.sq), y, L.az + (L.bz - L.az) * t + r * L.rzK * (1 + L.flare * (1 - t)) * spow(Math.sin(a * TAU), L.sq)]; // 단면을 모나게(sq): 두 다리 앞면이 평평하게 맞닿아 가운데로 몸 밑이 들여다보이지 않는다. 위로 갈수록 앞뒤로 두꺼워(flare) 배 앞면과 턱 없이 이어진다
   };
   const LEG = ["mixamorig:LeftLeg", "mixamorig:LeftUpLeg"], legY = [legH * 0.22, legH * 0.55]; // 짧은 다리: 무릎 하나만 넓게 섞는다(발목 뼈엔 살을 묶지 않음 — 좁게 섞으면 앉을 때 사탕 포장지처럼 꼬인다)
-  pair("leg", "limb", 24, 18, legP, (p) => chain(LEG, [legY[1]], p[1], legH * 0.4), lerp(lA, lB, 0.5));
+  pair("leg", "limb", 28, 22, legP, (p) => chain(LEG, [legY[1]], p[1], legH * 0.4), lerp(lA, lB, 0.5));
 
   // 꼬리: 방울(장모는 크고 길쭉). 마디 네 개에 뒤로 가며 나눠 묶어 흔들면 살짝 휜다
   const T = g.tail, ty = legH + (v.fluff ? 0.06 : T.y), tz = v.fluff ? -0.185 : T.z, tr = v.fluff ? [0.075, 0.085, 0.1] : [T.r, T.r, T.r];
@@ -373,7 +376,8 @@ function mesh(parts, boneIndex) {
       // 네모를 가르는 대각선을 가운데(a 0.5) 좌우에서 거울로 — 가운데 조각(머리·코·몸)의 삼각형이 좌우 대칭이 된다
       for (const t of i < nu / 2 ? [[at(i, j), at(i + 1, j), at(i + 1, j + 1)], [at(i, j), at(i + 1, j + 1), at(i, j + 1)]] : [[at(i, j), at(i + 1, j), at(i, j + 1)], [at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)]]) {
         const fn = cross(sub(V(t[1]), V(t[0])), sub(V(t[2]), V(t[0])));
-        if (Math.hypot(...fn) < 1e-12) continue; // 극점의 넓이 0 삼각형
+        const near = (i, j) => Math.hypot(...sub(V(i), V(j))) < 2e-5;
+        if (Math.hypot(...fn) < 1e-12 || near(t[0], t[1]) || near(t[1], t[2]) || near(t[0], t[2])) continue; // 극점·모서리의 넓이 0 삼각형
         if (headTris && t.every(buried)) { cut = true; continue; } // 머리 속에 묻혀 밖에서 안 보이는 면
         const vn = add(add(nor.slice(t[0] * 3, t[0] * 3 + 3), nor.slice(t[1] * 3, t[1] * 3 + 3)), nor.slice(t[2] * 3, t[2] * 3 + 3));
         idx.push(...(dot(fn, vn) < 0 ? [t[0], t[2], t[1]] : t)); // 앞면이 바깥을 보게
@@ -440,15 +444,71 @@ function anims(file, old) {
   run("tune-ai-anims.mjs", file, file, "0.3", "idle,walk,carry,hold,raise_hand");
   run("calm-ai-stand.mjs", file, file, "idle,hold,raise_hand,walk");
 }
-/** 앞발 들고 앉기(sit_up)의 팔은 큰 머리 속으로 파고든다 → 팔 네 마디만 앉기(sit) 첫 자세로 바꾼다 */
-async function calmSitUp(file) {
-  const doc = await io.read(file), find = (n) => doc.getRoot().listAnimations().find((a) => a.getName() === n), sit = find("sit"), up = find("sit_up");
-  for (const ch of up.listChannels()) {
-    const node = ch.getTargetNode(), src = /(Arm|ForeArm)$/.test(node.getName()) && sit.listChannels().find((c) => c.getTargetNode() === node && c.getTargetPath() === ch.getTargetPath());
+/**
+ * 옮긴 동작의 팔을 큰 머리·짧은 팔에 맞게 손본다(동작 파일의 키를 고쳐 쓴다).
+ * - 앞발 들고 앉기(sit_up): 팔이 머리 속으로 파고든다 → 팔만 앉기(sit) 첫 자세로.
+ * - 마시기·그루밍: 손이 입에 닿게, 손들기: 손이 머리 옆 바깥에 오게 — 손이 올라간 만큼(w) 팔을 곧게 펴 그쪽을 가리키고 모자라면 만화처럼 늘인다(최대 1.6배).
+ * - 손들기·네 발 걷기: 손목·아래팔이 머리 속(머리 덩이 + 손 두께)에 들어가는 키는 머리 밖으로 밀어낸다.
+ * 늘이기는 아래팔·손목 뼈의 자리(이동)를 길이 방향으로 옮기는 것이라 굵기는 그대로다. 동작을 바꿀 때 길이가 남지 않게 모든 동작에 두 뼈의 이동 채널을 둔다.
+ */
+async function fitArms(file) {
+  const doc = await io.read(file), R = doc.getRoot(), buf = R.listBuffers()[0], node = (n) => R.listNodes().find((x) => x.getName() === n);
+  const find = (n) => R.listAnimations().find((a) => a.getName() === n), sit = find("sit");
+  for (const ch of find("sit_up").listChannels()) {
+    const nd = ch.getTargetNode(), src = /(Arm|ForeArm)$/.test(nd.getName()) && sit.listChannels().find((c) => c.getTargetNode() === nd && c.getTargetPath() === ch.getTargetPath());
     if (!src) continue;
     const out = ch.getSampler().getOutput(), arr = out.getArray(), first = src.getSampler().getOutput().getArray().slice(0, 4);
     for (let i = 0; i < arr.length; i++) arr[i] = first[i % 4];
     out.setArray(arr);
+  }
+  const qmul = (a, b) => [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
+  const qinv = (q) => [-q[0], -q[1], -q[2], q[3]], qrot = (q, v) => qmul(qmul(q, [...v, 0]), qinv(q)).slice(0, 3);
+  const fromTo = (a, b) => { const c = cross(a, b), q = [c[0], c[1], c[2], 1 + dot(a, b)], l = Math.hypot(...q) || 1; return q.map((x) => x / l); };
+  const slerp = (a, b, t) => { let d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]; const bb = d < 0 ? b.map((x) => -x) : b; d = Math.abs(d); if (d > 0.9995) return a.map((x, i) => x + (bb[i] - x) * t); const th = Math.acos(d), sn = Math.sin(th); return a.map((x, i) => (x * Math.sin((1 - t) * th) + bb[i] * Math.sin(t * th)) / sn); };
+  const head = node("mixamorig:Head"), body = R.listNodes().find((n) => n.getMesh()), mouth = body.getExtras().meowFace.mouth.c;
+  const restPos = (n) => { let p = [0, 0, 0]; for (let x = n; x; x = x.getParentNode()) p = add(p, x.getTranslation()); return p; }; // 쉬는 자세는 팔·머리 뼈 축이 월드와 같다
+  const headRest = restPos(head), h = G.head, hc = [0, h.cy - 0.44, h.cz], M = 0.06; // 머리 덩이 가운데(머리 뼈 기준), M = 손 두께
+  const outOfHead = (p) => { const q = sub(p, hc), r = [h.rx + M, (q[1] > 0 ? h.ryU : h.ryD) + M, (q[2] > 0 ? h.rzF : h.rzB) + M], d = Math.hypot(q[0] / r[0], q[1] / r[1], q[2] / r[2]); return d >= 1 ? p : add(hc, mul(q, 1 / d)); };
+  for (const anim of R.listAnimations()) {
+    const name = anim.getName(), chans = anim.listChannels(), input = chans[0].getSampler().getInput(), n = input.getCount(); // 옮긴 동작은 채널이 모두 같은 시각 배열을 쓴다
+    const rot = new Map(), tra = new Map();
+    for (const c of chans) (c.getTargetPath() === "rotation" ? rot : tra).set(c.getTargetNode(), c.getSampler().getOutput());
+    const world = (nd, k) => { const p = nd.getParentNode(), t = tra.has(nd) ? Array.from(tra.get(nd).getArray().slice(k * 3, k * 3 + 3)) : nd.getTranslation(), q = rot.has(nd) ? Array.from(rot.get(nd).getArray().slice(k * 4, k * 4 + 4)) : nd.getRotation(); if (!p) return { p: t, q }; const w = world(p, k); return { p: add(w.p, qrot(w.q, t)), q: qmul(w.q, q) }; };
+    for (const [side, sx] of [["Left", 1], ["Right", -1]]) {
+      const arm = node(`mixamorig:${side}Arm`), fore = node(`mixamorig:${side}ForeArm`), hand = node(`mixamorig:${side}Hand`);
+      const tF = fore.getTranslation(), tH = hand.getTranslation(), len = Math.hypot(...tF) + Math.hypot(...tH), restDir = norm(tF);
+      const aR = rot.get(arm).getArray(), fR = rot.get(fore).getArray(), outF = new Float32Array(n * 3), outH = new Float32Array(n * 3);
+      const frames = []; for (let k = 0; k < n; k++) frames.push({ S: world(arm, k), Wp: world(hand, k).p, H: world(head, k), P: world(arm.getParentNode(), k) });
+      const up = frames.map((f) => f.Wp[1] - f.S.p[1]), lo = Math.min(...up), hi = Math.max(...up);
+      const target = name === "drink" || name === "groom" ? add(sub(mouth, headRest), [sx * 0.035, -0.035, 0.035]) : name === "raise_hand" ? [sx * 0.35, -0.03, 0.03] : null; // 머리 뼈 기준
+      // w = 손을 목표로 보내는 정도. 그루밍은 손이 거의 안 움직인다(고개를 숙여 핥음) → 왼손을 입에 대고 있게
+      frames.forEach((f, k) => {
+        let D = f.Wp;
+        if (target) { const w = name === "groom" ? +(sx > 0) : hi - lo < 0.02 ? 0 : smooth(lo + 0.25 * (hi - lo), lo + 0.8 * (hi - lo), up[k]); D = lerp(f.Wp, add(f.H.p, qrot(f.H.q, target)), w); }
+        if (name === "raise_hand" || name === "walk4") { // 머리 관통이 있던 동작만(누운 동작은 머리에 닿는 것이 자연스럽다)
+          const out = (p) => add(f.H.p, qrot(f.H.q, outOfHead(qrot(qinv(f.H.q), sub(p, f.H.p)))));
+          D = out(D);
+          const mid = lerp(f.S.p, D, 0.6); D = add(D, mul(sub(out(mid), mid), 1.7)); // 아래팔 가운데가 머리에 묻히면 그만큼 손목을 더 민다
+        }
+        const move = Math.hypot(...sub(D, f.Wp)), b = clamp01(move / 0.03), to = sub(D, f.S.p), dist = Math.hypot(...to), bend = name === "drink" || name === "groom", s = 1 + (Math.max(0.6, Math.min(1.6, dist * (bend ? 1.2 : 1) / len)) - 1) * b;
+        if (b > 0) {
+          let qa = fromTo(restDir, norm(to)), qf = [0, 0, 0, 1];
+          if (bend) { // 입으로 가는 팔은 팔꿈치를 아래·앞으로 굽혀 턱 밑을 돌아간다(곧게 뻗으면 턱 속을 지난다)
+            const L1 = Math.hypot(...tF) * s, L2 = Math.hypot(...tH) * s, d = Math.min(dist, L1 + L2 - 1e-4), dir = norm(to), a = (L1 * L1 - L2 * L2 + d * d) / (2 * d);
+            const pole = norm(sub([0, -0.6, 0.8], mul(dir, dot([0, -0.6, 0.8], dir)))), E = add(add(f.S.p, mul(dir, a)), mul(pole, Math.sqrt(Math.max(0, L1 * L1 - a * a))));
+            qa = fromTo(restDir, norm(sub(E, f.S.p))); qf = qmul(qinv(qa), fromTo(norm(tH), norm(sub(D, E))));
+          }
+          aR.set(slerp(Array.from(aR.slice(k * 4, k * 4 + 4)), qmul(qinv(f.P.q), qa), b), k * 4);
+          fR.set(slerp(Array.from(fR.slice(k * 4, k * 4 + 4)), qf, b), k * 4);
+        }
+        outF.set(mul(tF, s), k * 3); outH.set(mul(tH, s), k * 3);
+      });
+      rot.get(arm).setArray(aR); rot.get(fore).setArray(fR);
+      for (const [nd, arr] of [[fore, outF], [hand, outH]]) {
+        const smp = doc.createAnimationSampler().setInput(input).setOutput(doc.createAccessor().setType("VEC3").setArray(arr).setBuffer(buf)).setInterpolation("LINEAR");
+        anim.addSampler(smp).addChannel(doc.createAnimationChannel().setTargetNode(nd).setTargetPath("translation").setSampler(smp));
+      }
+    }
   }
   await io.write(file, doc);
 }
@@ -461,14 +521,14 @@ if (path.resolve(process.argv[1] || "") !== fileURLToPath(import.meta.url)) ; //
 else if (args[0] === "--ref") {
   const v = VARIANTS.korean_cheese, { parts } = build(v), { doc } = document(v, await paint(REF, parts));
   await io.write(args[1], doc);
-  anims(args[1], v.old); await calmSitUp(args[1]);
+  anims(args[1], v.old); await fitArms(args[1]);
 } else {
   for (const [name, v] of Object.entries(VARIANTS)) {
     if (args.length && !args.includes(name)) continue;
     const file = path.join(OUT, name + ".glb");
     const { doc, parts, verts, tris } = document(v, await paint(COATS[name], build(v).parts));
     await io.write(file, doc);
-    anims(file, v.old); await calmSitUp(file);
+    anims(file, v.old); await fitArms(file);
     console.log(`${name}: 정점 ${verts}, 삼각형 ${tris}, ${(fs.statSync(file).size / 1024).toFixed(0)}KB`);
     for (const [breed, C] of Object.entries(COATS)) if (C.v === name && breed !== name) fs.writeFileSync(path.join(OUT, "skins", breed + ".webp"), await paint(C, parts));
   }

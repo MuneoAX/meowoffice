@@ -1495,8 +1495,11 @@ positionUpdated += normalUpdated * ${OUTLINE_W.toFixed(4)};
           for (const n of chain) n.computeWorldMatrix(true);
           const MA = msp(ua), MB = msp(fa), MC = msp(hd), MP = msp(ua.parent);
           const A = [MA[12], MA[13], MA[14]], B = [MB[12], MB[13], MB[14]], C = [MC[12], MC[13], MC[14]];
-          const L1 = vlen(vsub(B, A)), L2 = vlen(vsub(C, B));
           const T = tgt(s);
+          // v2 의 짧은 팔: 목표에 못 닿으면 만화처럼 늘인다(최대 1.6배, 아래팔·손목 뼈 자리를 길이 방향으로 — 굵기는 그대로). 동작마다 두 뼈의 이동 채널이 있어 매 프레임 원래 길이로 돌아온다
+          const reach = vlen(vsub(B, A)) + vlen(vsub(C, B)), grow = 1 + (Math.min(1.6, Math.max(1, vlen(vsub(T, A)) / reach)) - 1) * w;
+          const L1 = vlen(vsub(B, A)) * grow, L2 = vlen(vsub(C, B)) * grow;
+          if (grow > 1) { fa.position.scaleInPlace(grow); hd.position.scaleInPlace(grow); }
           let d = vlen(vsub(T, A));
           const dir = vnorm(vsub(T, A));
           d = Math.min(L1 + L2 - 1e-4, Math.max(Math.abs(L1 - L2) + 1e-4, d));
