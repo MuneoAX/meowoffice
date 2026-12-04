@@ -93,8 +93,8 @@ const CELL = {
  * whisker: [뿌리 x, y, z, 끝 x, y, z] 세 개
  */
 const G = {
-  head: { cy: 0.622, cz: 0.004, rx: 0.317, ryU: 0.254, ryD: 0.25, rzF: 0.262, rzB: 0.29, eN: 0.9875, eND: 0.8188, eE: 0.75, eEB: 1, cheek: -0.0025, tilt: 0.1013, plan: 0.35 },
-  ear: { bx: 0.154, by: 0.745, bz: -0.008, tx: 0.261, ty: 0.99, tz: 0.035, w: 0.186, t: 0.205, pow: 0.5125, flat: 0.475, powT: 0.4437, bend: [-0.013, 0, -0.013], yaw: 0.3 },
+  head: { cy: 0.622, cz: 0.004, rx: 0.317, ryU: 0.246, ryD: 0.25, rzF: 0.262, rzB: 0.29, eN: 0.9375, eND: 0.8188, eE: 0.75, eEB: 1, cheek: -0.0025, tilt: 0.1013, plan: 0.35 },
+  ear: { bx: 0.154, by: 0.745, bz: -0.008, tx: 0.261, ty: 0.99, tz: 0.033, w: 0.186, t: 0.205, pow: 0.5125, flat: 0.4438, powT: 0.4437, bend: [-0.013, 0, -0.008], yaw: 0.3 },
   eye: { x: 0.155, y: -0.044, rx: 0.089, ry: 0.0955 },
   face: { noseY: -0.11, noseOut: 0.001, noseR: [0.03, 0.015, 0.02], muzX: 0.016, muzY: -0.137, muzOut: 0.004, muzR: [0.019, 0.018, 0.02] },
   whisker: [[0.2375, 0.514, 0.13, 0.346, 0.518, 0.037], [0.22, 0.492, 0.137, 0.32, 0.46, 0.05], [0.201, 0.473, 0.141, 0.275, 0.4255, 0.073]], whiskerR: 0.014,
@@ -152,8 +152,16 @@ function build(v) {
   // 귀: 접힌 귀는 짧고 끝이 앞·아래로 휜다
   const e = g.ear;
   const [eb, et, bend, ew, eth] = v.fold ? [up([0.165, 0.75, 0]), up([0.275, 0.905, 0.05]), [0, -0.075, 0.14], 0.15, 0.13] : [up([e.bx, e.by, e.bz]), up([e.tx, e.ty, e.tz]), e.bend, e.w, e.t];
-  const earP = ear(eb, et, ew, eth, bend, e.pow, e.flat, e.powT, v.fold ? 0 : e.yaw), eAxis = earAxis(eb, et, bend);
-  pair("ear", "ear", 24, 16, earP, onHead, (a, b) => eAxis(Math.min(b * (2 - b), 0.9)));
+  const earRaw = ear(eb, et, ew, eth, bend, e.pow, e.flat, e.powT, v.fold ? 0 : e.yaw), eAxis = earAxis(eb, et, bend);
+  // 머리 겉면 찾기: 방향마다 겉면까지 거리와 법선(성긴 격자에서 가장 가까운 방향) — 귀 밑단을 겉면에 녹여 붙일 때 쓴다
+  const shell = [];
+  for (let i = 0; i < 64; i++) for (let j = 1; j < 48; j++) { const a = i / 64, b = j / 48, q = sub(headP(a, b), hc), l = Math.hypot(...q); let n = norm(cross(sub(headP(a + 1e-3, b), headP(a - 1e-3, b)), sub(headP(a, b + 1e-3), headP(a, b - 1e-3)))); if (dot(n, q) < 0) n = mul(n, -1); shell.push([q[0] / l, q[1] / l, q[2] / l, l, n]); }
+  /** 점 p 가 머리 겉면에서 떨어진 높이(안쪽이면 음수)와 그 자리 머리 법선 */
+  const headAt = (p) => { const q = sub(p, hc), l = Math.hypot(...q) || 1e-9; let best = -2, hit = shell[0]; for (const sh of shell) { const d = (q[0] * sh[0] + q[1] * sh[1] + q[2] * sh[2]) / l; if (d > best) { best = d; hit = sh; } } return { up: l - hit[3], n: hit[4] }; };
+  // 귀 밑단 플레어: 겉면에서 FL 안쪽 높이는 귀 살을 머리 겉면을 따라 바깥으로 벌려(4분원 필렛) 겉면에 접하게 붙인다 — 이음선에 꺾인 그늘이 생기지 않는다
+  const FL = 0.04;
+  const earP = (a, b) => { const p = earRaw(a, b), { up: hh, n } = headAt(p); if (hh >= FL) return p; let dir = sub(p, eAxis(b * (2 - b))); dir = sub(dir, mul(n, dot(dir, n))); const t = FL - Math.max(0, hh); return add(p, mul(norm(dir), FL - Math.sqrt(Math.max(0, FL * FL - t * t)))); };
+  pair("ear", "ear", 24, 20, earP, onHead, (a, b) => eAxis(Math.min(b * (2 - b), 0.9)));
 
   // 눈: 정면에서 본 타원을 머리 겉면에 그대로 얹어(얼굴 곡면을 따라 감김) 가운데만 살짝 볼록하게. 파묻힌 느낌은 눈구멍 둘레 그늘(color)로 낸다
   const { x: ex, y: ey, rx: erx, ry: ery } = g.eye;
@@ -231,8 +239,8 @@ function build(v) {
   }
   bones.push(["tail_root", "mixamorig:Hips", [0, ty, -0.08]]);
   TAIL.forEach((n, i) => bones.push([n, i ? TAIL[i - 1] : "tail_root", [0, ty, TAILZ[i]]]));
-  // 귀 뿌리: 머리 겉면 가까운 정점의 법선을 머리 법선 쪽으로 돌려 이음선의 명암이 끊기지 않게 한다(조각은 그대로)
-  const earN = (p) => { const q = sub(p, hc), r = [h.rx, q[1] > 0 ? h.ryU : h.ryD, q[2] > 0 ? h.rzF : h.rzB], f = Math.hypot(q[0] / r[0], q[1] / r[1], q[2] / r[2]); return [norm([q[0] / r[0] ** 2, q[1] / r[1] ** 2, q[2] / r[2] ** 2]), smooth(0.05, 0, (f - 1) * 0.28)]; };
+  // 귀 뿌리: 플레어 구간의 법선을 머리 법선으로 맞춰 이음선의 명암이 끊기지 않게 한다(조각은 그대로)
+  const earN = (p) => { const { up: hh, n } = headAt(p); return [n, smooth(FL, 0, hh)]; };
   for (const p of parts) if (/^ear/.test(p.name)) p.blendN = earN;
   for (const p of parts) if (/^(ear|nose|muzzle|whisker|cheek)/.test(p.name)) p.inHead = true; // 머리 뼈에 같이 묶인 조각: 머리 속에 묻힌 면은 뺀다(mesh)
   return { parts, bones, face, headZ };
@@ -271,7 +279,7 @@ const COATS = {
   norwegian_forest: { v: "persian", base: "#9c7d5a", stripe: "#54402c", belly: "#f5eee2", socks: "#f5eee2", eye: "#5fa648" },
   turkish_angora: { v: "persian", base: "#fbf8f2", eye: "#5aa6d6" },
 };
-const REF = { base: "#35303c", eye: "#7e4ccf" }; // 참고 그림 색(--ref)
+const REF = { base: "#35303c", eye: "#9a6fd0" }; // 참고 그림 색(--ref)
 const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
 const MUZZLE_DIR = norm([0, -0.45, 0.89]), FACE_DIR = norm([0, -0.2, 1]);
 
@@ -295,14 +303,15 @@ function fur(C, name, d, a, s) {
   return c;
 }
 /** 눈 칸의 한 점 색: ex·ey = 눈 가운데 기준 자리(-1~1, +ex 바깥쪽, +ey 위). 흰자 초승달(아래·바깥) → 홍채 → 큰 동공 → 반짝임 둘(안쪽 위 큰 것, 바깥 아래 작은 것) */
+const pupilAt = (ex, ey) => Math.hypot(ex + 0.12, ey - 0.12), glintAt = (ex, ey) => Math.hypot(ex + 0.44, ey - 0.41);
 function eyeColor(C, ex, ey) {
-  const r = Math.hypot(ex, ey), iris = hex(C.eye), ix = ex + 0.03, iy = ey - 0.02, ir = Math.hypot(ix, iy);
+  const r = Math.hypot(ex, ey), iris = hex(C.eye), ix = ex + 0.07, iy = ey - 0.07, ir = Math.hypot(ix, iy); // 홍채는 눈의 대부분, 안쪽 위로 치우쳐 흰자는 바깥·아래에만 테로 보인다
   let c = [252, 250, 252];
-  c = mix(c, mix(mix(iris, [255, 255, 255], 0.12), mul(iris, 0.5), smooth(-0.7, 0.7, iy)), smooth(0.97, 0.93, ir)); // 홍채: 아래는 밝고 위는 어둡게
-  c = mix(c, [255, 255, 255], 0.3 * smooth(0.68, 0.84, ir) * smooth(0.94, 0.88, ir) * smooth(-0.15, -0.6, iy)); // 홍채 아래쪽 밝은 띠(유리알에 비친 빛)
-  c = mix(c, [24, 19, 32], smooth(0.87, 0.81, Math.hypot(ex + 0.16, ey - 0.1))); // 동공: 홍채보다 안쪽 위로 치우쳐 바깥 아래 홍채가 넓게 보인다
-  c = mix(c, [255, 255, 255], smooth(0.24, 0.2, Math.hypot(ex + 0.44, ey - 0.41)));
-  c = mix(c, [255, 255, 255], smooth(0.08, 0.05, Math.hypot(ex - 0.2, ey + 0.5)) * 0.8);
+  c = mix(c, mix(mix(iris, [255, 255, 255], 0.05), mul(iris, 0.85), smooth(-0.7, 0.7, iy)), smooth(0.92, 0.88, ir)); // 홍채: 눈 넓이의 약 80%(참고 그림의 흰자 넓이 19%), 위아래 밝기 차이는 작게
+  c = mix(c, [255, 255, 255], 0.2 * smooth(0.66, 0.8, ir) * smooth(0.9, 0.84, ir) * smooth(-0.15, -0.6, iy)); // 홍채 아래쪽 밝은 띠(유리알에 비친 빛)
+  c = mix(c, [30, 24, 36], smooth(0.84, 0.8, pupilAt(ex, ey))); // 동공: 홍채보다 더 안쪽 위로 치우쳐 바깥 아래에 홍채 띠가 보인다
+  c = mix(c, [255, 255, 255], smooth(0.24, 0.2, glintAt(ex, ey)));
+  c = mix(c, [255, 255, 255], smooth(0.07, 0.045, Math.hypot(ex - 0.2, ey + 0.5)) * 0.8);
   c = mul(c, 1 - 0.3 * smooth(0.25, 1, ey) * smooth(0.45, 1, r)); // 윗눈두덩이 덮는 그늘(움푹한 깊이감)
   return mix(c, [28, 22, 34], smooth(0.9, 0.97, r) * smooth(-0.35, 0.2, ey)); // 눈 테두리는 위쪽만 — 아래는 흰자가 곡면을 따라 보인다
 }
@@ -403,9 +412,16 @@ function mesh(parts, boneIndex) {
 }
 
 // 거칠기 그림(G 채널, UV 는 털 텍스처와 같음): 눈 칸만 조금 매끈하게 → 재질 하나로 눈에만 옅은 빛 반사가 생긴다(더 매끈하면 주변이 비쳐 동공이 뿌옇게 뜬다)(재질·셰이더 추가 없음)
-const RW = TEX / 4, rough = Buffer.alloc(RW * RW * 3, 255);
-for (const k of ["eyeL", "eyeR"]) { const [x0, y0, w, h] = CELL[k].map((n) => n / 4); for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) rough.set([0, 215, 0], (y * RW + x) * 3); }
-for (let i = 2; i < rough.length; i += 3) rough[i] = 0; // B = 금속성 0
+const RW = TEX / 2, rough = Buffer.alloc(RW * RW * 3, 255);
+for (let i = 0; i < rough.length; i += 3) { rough[i] = 0; rough[i + 2] = 0; } // G = 거칠기 1, B = 금속성 0
+// 눈 칸: 조금 매끈하게. 동공(반짝임 뺀 곳)은 금속성 1 — 바탕색이 거의 검정인 금속은 확산도 반사도 없어 깊은 검정으로 남는다(비금속이면 조명 반사가 얹혀 회색으로 뜬다)
+for (const k of ["eyeL", "eyeR"]) {
+  const [x0, y0, w, h] = CELL[k];
+  for (let y = y0 / 2; y < (y0 + h) / 2; y++) for (let x = x0 / 2; x < (x0 + w) / 2; x++) {
+    const a = clamp01((x * 2 + 1 - x0 - PAD) / (w - 2 * PAD)), b = 1 - clamp01((y * 2 + 1 - y0 - PAD) / (h - 2 * PAD)), ex = b * Math.cos(a * TAU), ey = b * Math.sin(a * TAU);
+    rough.set([0, 215, pupilAt(ex, ey) < 0.8 && glintAt(ex, ey) > 0.26 && Math.hypot(ex - 0.2, ey + 0.5) > 0.09 && b < 0.9 ? 200 : 0], (y * RW + x) * 3);
+  }
+}
 const ROUGH = await sharp(rough, { raw: { width: RW, height: RW, channels: 3 } }).webp({ lossless: true }).toBuffer();
 
 const TAIL_Q = [-Math.SQRT1_2, 0, 0, Math.SQRT1_2]; // X 축 -90°: 마디의 +Y 가 뒤(-Z), +Z 가 위
@@ -429,7 +445,7 @@ function document(v, tex) {
   skin.setSkeleton(nodes.get("Root"));
   const m = mesh(parts, new Map(bones.map(([n], i) => [n, i])));
   const acc = (type, arr) => doc.createAccessor().setType(type).setArray(arr).setBuffer(buf);
-  const mat = doc.createMaterial("cat_v2").setRoughnessFactor(1).setMetallicFactor(0).setMetallicRoughnessTexture(doc.createTexture("rough").setImage(ROUGH).setMimeType("image/webp")).setBaseColorTexture(doc.createTexture("coat").setImage(tex).setMimeType("image/webp"));
+  const mat = doc.createMaterial("cat_v2").setRoughnessFactor(1).setMetallicFactor(1).setMetallicRoughnessTexture(doc.createTexture("rough").setImage(ROUGH).setMimeType("image/webp")).setBaseColorTexture(doc.createTexture("coat").setImage(tex).setMimeType("image/webp"));
   const prim = doc.createPrimitive().setMaterial(mat).setIndices(acc("SCALAR", new Uint16Array(m.idx)))
     .setAttribute("POSITION", acc("VEC3", new Float32Array(m.pos))).setAttribute("NORMAL", acc("VEC3", new Float32Array(m.nor))).setAttribute("TEXCOORD_0", acc("VEC2", new Float32Array(m.uv)))
     .setAttribute("JOINTS_0", acc("VEC4", new Uint8Array(m.jnt))).setAttribute("WEIGHTS_0", acc("VEC4", new Float32Array(m.wgt)));
