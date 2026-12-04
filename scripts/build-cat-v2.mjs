@@ -155,12 +155,26 @@ function build(v) {
   const earRaw = ear(eb, et, ew, eth, bend, e.pow, e.flat, e.powT, v.fold ? 0 : e.yaw), eAxis = earAxis(eb, et, bend);
   // 머리 겉면 찾기: 방향마다 겉면까지 거리와 법선(성긴 격자에서 가장 가까운 방향) — 귀 밑단을 겉면에 녹여 붙일 때 쓴다
   const shell = [];
-  for (let i = 0; i < 64; i++) for (let j = 1; j < 48; j++) { const a = i / 64, b = j / 48, q = sub(headP(a, b), hc), l = Math.hypot(...q); let n = norm(cross(sub(headP(a + 1e-3, b), headP(a - 1e-3, b)), sub(headP(a, b + 1e-3), headP(a, b - 1e-3)))); if (dot(n, q) < 0) n = mul(n, -1); shell.push([q[0] / l, q[1] / l, q[2] / l, l, n]); }
+  for (let i = 0; i < 64; i++) for (let j = 1; j < 48; j++) { const a = i / 64, b = j / 48, q = sub(headP(a, b), hc), l = Math.hypot(...q); let n = norm(cross(sub(headP(a + 1e-3, b), headP(a - 1e-3, b)), sub(headP(a, b + 1e-3), headP(a, b - 1e-3)))); if (dot(n, q) < 0) n = mul(n, -1); shell.push([q[0] / l, q[1] / l, q[2] / l, l, n, [a, b]]); }
   /** 점 p 가 머리 겉면에서 떨어진 높이(안쪽이면 음수)와 그 자리 머리 법선 */
-  const headAt = (p) => { const q = sub(p, hc), l = Math.hypot(...q) || 1e-9; let best = -2, hit = shell[0]; for (const sh of shell) { const d = (q[0] * sh[0] + q[1] * sh[1] + q[2] * sh[2]) / l; if (d > best) { best = d; hit = sh; } } return { up: l - hit[3], n: hit[4] }; };
+  const headAt = (p) => {
+    const q = sub(p, hc), l = Math.hypot(...q) || 1e-9, u = mul(q, 1 / l); let best = -2, hit = shell[0];
+    for (const sh of shell) { const d = u[0] * sh[0] + u[1] * sh[1] + u[2] * sh[2]; if (d > best) { best = d; hit = sh; } }
+    // 격자 간격만큼의 방향 오차를 없앤다: 겉면 점 S(a, b) 가 방향 u 위에 오도록 (a, b) 를 세 번 다듬는다
+    let [a, b] = hit[5], S = sub(headP(a, b), hc);
+    for (let it = 0; it < 3; it++) {
+      const Sa = mul(sub(sub(headP(a + 1e-3, b), hc), S), 1e3), Sb = mul(sub(sub(headP(a, b + 1e-3), hc), S), 1e3), e = sub(mul(u, Math.hypot(...S)), S);
+      const aa = dot(Sa, Sa), ab = dot(Sa, Sb), bb = dot(Sb, Sb), det = aa * bb - ab * ab || 1e-12, ea = dot(Sa, e), eb = dot(Sb, e);
+      a += (ea * bb - eb * ab) / det; b = Math.min(0.98, Math.max(0.02, b + (eb * aa - ea * ab) / det)); S = sub(headP(a, b), hc);
+    }
+    let n = norm(cross(sub(headP(a + 1e-3, b), headP(a - 1e-3, b)), sub(headP(a, b + 1e-3), headP(a, b - 1e-3)))); if (dot(n, S) < 0) n = mul(n, -1);
+    return { up: (l - Math.hypot(...S)) * dot(n, u), n }; // 반지름 방향 차이를 법선 방향 높이로
+  };
   // 귀 밑단 플레어: 겉면에서 FL 안쪽 높이는 귀 살을 머리 겉면을 따라 바깥으로 벌려(4분원 필렛) 겉면에 접하게 붙인다 — 이음선에 꺾인 그늘이 생기지 않는다
   const FL = 0.04;
-  const earP = (a, b) => { const p = earRaw(a, b), { up: hh, n } = headAt(p); if (hh >= FL) return p; let dir = sub(p, eAxis(b * (2 - b))); dir = sub(dir, mul(n, dot(dir, n))); const t = FL - Math.max(0, hh); return add(p, mul(norm(dir), FL - Math.sqrt(Math.max(0, FL * FL - t * t)))); };
+  // 밑단 내리기: 귀 뿌리 둘레(b = 0)가 머리 옆·뒤에서는 겉면 위에 뜬다(머리가 둥글게 내려가서). 뜬 만큼 + 3mm 를 머리 법선 반대로 내리고, 위로 갈수록(b 0.25 까지) 덜 내린다
+  const drops = new Map(), drop = (a) => { if (!drops.has(a)) { const at = headAt(earRaw(a, 0)); drops.set(a, mul(at.n, -Math.max(0, at.up + 0.003))); } return drops.get(a); };
+  const earP = (a, b) => { const p = add(earRaw(a, b), mul(drop(a), smooth(0.25, 0, b))), { up: hh, n } = headAt(p); if (hh >= FL) return p; let dir = sub(p, eAxis(b * (2 - b))); dir = sub(dir, mul(n, dot(dir, n))); const t = FL - Math.max(0, hh); return add(p, mul(norm(dir), FL - Math.sqrt(Math.max(0, FL * FL - t * t)))); };
   pair("ear", "ear", 24, 20, earP, onHead, (a, b) => eAxis(Math.min(b * (2 - b), 0.9)));
 
   // 눈: 정면에서 본 타원을 머리 겉면에 그대로 얹어(얼굴 곡면을 따라 감김) 가운데만 살짝 볼록하게. 파묻힌 느낌은 눈구멍 둘레 그늘(color)로 낸다
@@ -302,18 +316,17 @@ function fur(C, name, d, a, s) {
   if (C.socks && limb) c = mix(c, hex(C.socks), smooth(0.62, 0.7, s));
   return c;
 }
-/** 눈 칸의 한 점 색: ex·ey = 눈 가운데 기준 자리(-1~1, +ex 바깥쪽, +ey 위). 흰자 초승달(아래·바깥) → 홍채 → 큰 동공 → 반짝임 둘(안쪽 위 큰 것, 바깥 아래 작은 것) */
-const pupilAt = (ex, ey) => Math.hypot(ex + 0.12, ey - 0.12), glintAt = (ex, ey) => Math.hypot(ex + 0.44, ey - 0.41);
+/** 눈 칸의 한 점 색: ex·ey = 눈 가운데 기준 자리(-1~1, +ex 바깥쪽, +ey 위). 흰자 초승달(바깥·아래) → 홍채 → 큰 동공 → 반짝임(안쪽 위). 눈꺼풀 선은 눈알 밖이라 머리 쪽(color)에서 그린다 */
+// 자리·크기는 참고 앞모습에서 경계에 원을 맞춰 잰 값(눈 반지름 = 1): 홍채 1.03 @ 안쪽 0.22·위 0.09, 동공 0.89 @ 0.24·0.14, 반짝임 0.25 @ 0.42·0.53
+const pupilAt = (ex, ey) => Math.hypot(ex + 0.27, ey - 0.14) / 0.89, glintAt = (ex, ey) => Math.hypot(ex + 0.47, ey - 0.5);
 function eyeColor(C, ex, ey) {
-  const r = Math.hypot(ex, ey), iris = hex(C.eye), ix = ex + 0.07, iy = ey - 0.07, ir = Math.hypot(ix, iy); // 홍채는 눈의 대부분, 안쪽 위로 치우쳐 흰자는 바깥·아래에만 테로 보인다
+  const r = Math.hypot(ex, ey), iris = hex(C.eye), iy = ey - 0.09, ir = Math.hypot(ex + 0.22, iy);
   let c = [252, 250, 252];
-  c = mix(c, mix(mix(iris, [255, 255, 255], 0.05), mul(iris, 0.85), smooth(-0.7, 0.7, iy)), smooth(0.92, 0.88, ir)); // 홍채: 눈 넓이의 약 80%(참고 그림의 흰자 넓이 19%), 위아래 밝기 차이는 작게
-  c = mix(c, [255, 255, 255], 0.2 * smooth(0.66, 0.8, ir) * smooth(0.9, 0.84, ir) * smooth(-0.15, -0.6, iy)); // 홍채 아래쪽 밝은 띠(유리알에 비친 빛)
-  c = mix(c, [30, 24, 36], smooth(0.84, 0.8, pupilAt(ex, ey))); // 동공: 홍채보다 더 안쪽 위로 치우쳐 바깥 아래에 홍채 띠가 보인다
-  c = mix(c, [255, 255, 255], smooth(0.24, 0.2, glintAt(ex, ey)));
-  c = mix(c, [255, 255, 255], smooth(0.07, 0.045, Math.hypot(ex - 0.2, ey + 0.5)) * 0.8);
+  c = mix(c, mix(mul(iris, 0.87), mul(iris, 0.98), smooth(-0.7, 0.7, iy)), smooth(1.05, 1.01, ir)); // 홍채: 조명 아래에서 참고 값(아래 152,113,195 / 위 159,126,203)이 나오게 아래를 더 낮춘다
+  c = mix(c, [255, 255, 255], 0.06 * smooth(0.9, 0.96, ir) * smooth(1.03, 0.98, ir) * smooth(-0.3, -0.7, iy)); // 홍채 아래쪽 밝은 띠: 좁고 은은하게
+  c = mix(c, mix([38, 26, 52], [18, 13, 22], smooth(-0.7, 0.1, ey)), smooth(1, 0.96, pupilAt(ex, ey))); // 동공: 아래로 갈수록 보랏빛이 돈다
   c = mul(c, 1 - 0.3 * smooth(0.25, 1, ey) * smooth(0.45, 1, r)); // 윗눈두덩이 덮는 그늘(움푹한 깊이감)
-  return mix(c, [28, 22, 34], smooth(0.9, 0.97, r) * smooth(-0.35, 0.2, ey)); // 눈 테두리는 위쪽만 — 아래는 흰자가 곡면을 따라 보인다
+  return mix(c, [255, 255, 255], smooth(0.27, 0.23, glintAt(ex, ey)));
 }
 /** 조각의 (a, b) 자리 색 0~255 */
 function color(C, part, a, b) {
@@ -334,8 +347,11 @@ function color(C, part, a, b) {
   if (part.kind === "limb") { const p = part.P(a, b), x = Math.abs(p[0]); c = mul(c, name === "arm" ? 1 - 0.3 * smooth(0.16, 0.09, x) : (1 - 0.3 * smooth(0.035, 0.005, x)) * (1 - 0.2 * smooth(0.09, 0.14, p[1]))); }
   if (name !== "head" || d[2] <= 0) return c;
   // 눈구멍 둘레 그늘: 눈 가장자리 바로 밖을 어둡게(위쪽일수록 진하게) — 눈이 얼굴에 파묻혀 보인다
-  const p = sub(part.P(a, b), part.origin), v = (p[1] - G.eye.y) / G.eye.ry, q = Math.hypot((Math.abs(p[0]) - G.eye.x) / G.eye.rx, v);
-  return mul(c, 1 - 0.3 * smooth(1.3, 1, q) * (0.4 + 0.6 * smooth(-0.6, 0.6, v)));
+  const p = sub(part.P(a, b), part.origin), u = (Math.abs(p[0]) - G.eye.x) / G.eye.rx, v = (p[1] - G.eye.y) / G.eye.ry, q = Math.hypot(u, v);
+  c = mul(c, 1 - 0.3 * smooth(1.3, 1, q) * (0.4 + 0.6 * smooth(-0.6, 0.6, v)));
+  // 눈꺼풀 선: 눈알 바로 밖의 어두운 띠. 굵기는 참고 앞모습에서 각도별로 잰 값(눈 반지름 단위) — 바깥 위가 가장 굵고(0.19) 안쪽으로 가늘어지며, 바깥 아래는 가는 테(0.04)만 남는다
+  const th = Math.atan2(v, u), lid = 0.04 * smooth(-1.5, -0.7, th) * smooth(2.6, 2.2, th) + 0.15 * smooth(0.1, 0.6, th) * smooth(2.4, 1.3, th);
+  return mix(c, [8, 6, 10], smooth(1.02 + lid, 0.99 + lid, q) * smooth(0, 0.02, lid));
 }
 /** 텍스처 한 장(RGB) — 칸마다 픽셀의 (a, b) 를 구해 색을 정하고, 털 조각엔 펠트 느낌의 잔 얼룩을 더한다 */
 async function paint(C, parts) {
@@ -419,7 +435,7 @@ for (const k of ["eyeL", "eyeR"]) {
   const [x0, y0, w, h] = CELL[k];
   for (let y = y0 / 2; y < (y0 + h) / 2; y++) for (let x = x0 / 2; x < (x0 + w) / 2; x++) {
     const a = clamp01((x * 2 + 1 - x0 - PAD) / (w - 2 * PAD)), b = 1 - clamp01((y * 2 + 1 - y0 - PAD) / (h - 2 * PAD)), ex = b * Math.cos(a * TAU), ey = b * Math.sin(a * TAU);
-    rough.set([0, 215, pupilAt(ex, ey) < 0.8 && glintAt(ex, ey) > 0.26 && Math.hypot(ex - 0.2, ey + 0.5) > 0.09 && b < 0.9 ? 200 : 0], (y * RW + x) * 3);
+    rough.set([0, 215, pupilAt(ex, ey) < 0.96 && glintAt(ex, ey) > 0.29 ? 200 : 0], (y * RW + x) * 3);
   }
 }
 const ROUGH = await sharp(rough, { raw: { width: RW, height: RW, channels: 3 } }).webp({ lossless: true }).toBuffer();
