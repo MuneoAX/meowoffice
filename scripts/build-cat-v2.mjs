@@ -37,6 +37,9 @@ const TAU = Math.PI * 2;
 // --- 조각 모양 식 ---
 /** 타원체: a = 경도(0.5 가 정면 +Z, 이음새는 뒤), b = 위도(0 아래 → 1 위). warp(p, d) 로 모양을 손본다 */
 const sphDir = (a, b) => { const lon = (a * 2 - 1) * Math.PI, lat = (b - 0.5) * Math.PI; return [Math.sin(lon) * Math.cos(lat), Math.sin(lat), Math.cos(lon) * Math.cos(lat)]; };
+/** 모난 타원체 방향: eN(세로)·eE(가로) 가 1 이면 구, 작을수록 네모에 가깝다 */
+const spow = (v, e) => Math.sign(v) * Math.abs(v) ** e;
+const sdir = (a, b, eN, eE) => { const lon = (a * 2 - 1) * Math.PI, lat = (b - 0.5) * Math.PI, cl = spow(Math.cos(lat), eN); return [cl * spow(Math.sin(lon), eE), spow(Math.sin(lat), eN), cl * spow(Math.cos(lon), eE)]; };
 const ell = (c, r, warp) => (a, b) => { const d = sphDir(a, b), p = [d[0] * r[0], d[1] * r[1], d[2] * r[2]]; if (warp) warp(p, d); return add(c, p); };
 /** 캡슐: A → B, 반지름 rA → rB. a = 둘레, b = 길이(양 끝 CAP 만큼은 반구) */
 const CAP = 0.25;
@@ -52,11 +55,12 @@ const capsule = (A, B, rA, rB) => {
 };
 /** 귀: 뿌리 B0 → 끝 T 로 가늘어지는 뿔. 앞면(귓속)은 납작하게, 뒷면은 둥글게. bend 는 끝으로 갈수록 더해지는 휨(접힌 귀) */
 const earAxis = (B0, T, bend) => (s) => add(lerp(B0, T, s), mul(bend, s * s));
-const ear = (B0, T, w0, t0, bend) => {
-  const A = norm(sub(T, B0)), W = norm(cross(A, [0, 0, 1])), N = cross(W, A), axis = earAxis(B0, T, bend); // N 은 거의 정면(+Z)
+const ear = (B0, T, w0, t0, bend, pow = 0.6, flat = 0.45, powT = pow, yaw = 0) => {
+  const A = norm(sub(T, B0)), W0 = norm(cross(A, [0, 0, 1])), N0 = cross(W0, A), axis = earAxis(B0, T, bend); // N0 은 거의 정면(+Z)
+  const W = add(mul(W0, Math.cos(yaw)), mul(N0, -Math.sin(yaw))), N = add(mul(N0, Math.cos(yaw)), mul(W0, Math.sin(yaw))); // yaw: 귓속(납작한 면)을 바깥쪽으로 돌린다
   return (a, b) => {
-    const s = b * (2 - b), k = Math.pow(1 - s, 0.6), cs = Math.cos(a * TAU), sn = Math.sin(a * TAU); // 끝 쪽에 격자를 촘촘히(둥근 끝)
-    return add(axis(s), add(mul(W, w0 * k * cs), mul(N, t0 * k * sn * (sn > 0 ? 0.45 : 1))));
+    const s = b * (2 - b), k = Math.pow(1 - s, pow), kt = Math.pow(1 - s, powT), cs = Math.cos(a * TAU), sn = Math.sin(a * TAU); // 끝 쪽에 격자를 촘촘히(둥근 끝)
+    return add(axis(s), add(mul(W, w0 * k * cs), mul(N, t0 * kt * sn * (sn > 0 ? flat : 1))));
   };
 };
 
@@ -81,8 +85,24 @@ const CELL = {
   cheekL: [0, 848, 192, 176], cheekR: [192, 848, 192, 176], ruff: [384, 848, 256, 176],
 };
 
-/** 머리 반지름(x, y, z)과 눈 자리(머리 가운데 기준 가운데 x·y, 반지름) — 모양(build)과 눈두덩 그늘(color)이 같이 쓴다 */
-const HR = [0.323, 0.252, 0.28], EYE = { x: 0.145, y: -0.056, rx: 0.09, ry: 0.095 }, EYE_VIS = 0.84; // rx·ry 는 보이는 눈 크기. 눈 조각은 1/EYE_VIS 배 크고 그 바깥 테는 얼굴 겉면 밑에 묻힌다
+/**
+ * 기준 모양(일반형)의 치수 — 키 1.0 기준 m. 참고 그림 네 장의 실루엣에 맞춘 값이다.
+ * head: 가운데(cy, cz), 반지름(rx, 위·아래 ryU·ryD, 앞·뒤 rzF·rzB), 모남(세로 단면 위 eN·아래 eND, 가로 단면 앞 eE·뒤 eEB. 1 = 타원, 작을수록 네모), cheek·tilt·plan 은 build 참고
+ * ear: 뿌리(b*)·끝(t*)·너비 w·두께 t·끝 둥글기 pow·앞면 납작함 flat, eye: 머리 가운데 기준 가운데(x, y)와 보이는 반지름
+ * body: bottom 은 몸 밑바닥 높이(다리 사이 틈의 꼭대기)
+ * whisker: [뿌리 x, y, z, 끝 x, y, z] 세 개
+ */
+const G = {
+  head: { cy: 0.622, cz: 0.002, rx: 0.317, ryU: 0.254, ryD: 0.25, rzF: 0.261, rzB: 0.283, eN: 0.925, eND: 0.8251, eE: 0.75, eEB: 1, cheek: 0.01, tilt: 0.12, plan: 0.35 },
+  ear: { bx: 0.151, by: 0.736, bz: -0.003, tx: 0.264, ty: 0.99, tz: 0.039, w: 0.183, t: 0.205, pow: 0.475, flat: 0.4313, powT: 0.425, bend: [-0.011, 0, -0.004], yaw: 0.3 },
+  eye: { x: 0.155, y: -0.044, rx: 0.089, ry: 0.0955 },
+  face: { noseY: -0.11, noseOut: 0.001, noseR: [0.03, 0.015, 0.02], muzX: 0.016, muzY: -0.137, muzOut: 0.004, muzR: [0.019, 0.018, 0.02] },
+  whisker: [[0.2375, 0.514, 0.13, 0.346, 0.518, 0.037], [0.22, 0.492, 0.137, 0.32, 0.46, 0.05], [0.201, 0.473, 0.141, 0.275, 0.4255, 0.073]], whiskerR: 0.011,
+  body: { cy: 0.223, cz: 0.008, rx: 0.158, ryU: 0.189, bottom: 0.105, rzF: 0.129, rzB: 0.113, eN: 1.1063, eE: 1, taper: 0.0312 },
+  arm: { a: [0.054, 0.387, -0.009], b: [0.165, 0.233, 0.01], rA: 0.045, rB: 0.056 },
+  leg: { x: 0.075, top: -0.001, az: 0.005, bz: 0.003, rA: 0.075, rB: 0.068, c: 0.07, rzK: 1.225 },
+  tail: { y: 0.054, z: -0.118, r: 0.059 },
+};
 
 /** 체형: fold 접힌 귀, fluff 장모(볼 털·가슴 털·큰 꼬리), leg 다리 길이 배율. old = 동작을 가져올 옛 체형 */
 const VARIANTS = {
@@ -97,7 +117,7 @@ const VARIANTS = {
  * 조각: { name, kind(색 정하는 법), cell, nu, nv(격자), P(a,b), W(p,a,b) → [[뼈, 가중치]], inside(a,b) → 조각 안쪽 점(법선 방향 판정) }
  */
 function build(v) {
-  const legH = 0.13 * (v.leg || 1), dy = legH - 0.13, fat = v.fluff ? 1.1 : 1;
+  const g = G, legH = 0.13 * (v.leg || 1), dy = legH - 0.13, fat = v.fluff ? 1.1 : 1;
   const up = (p) => [p[0], p[1] + dy, p[2]]; // 다리 위 모든 것은 다리 길이만큼 함께 오르내린다
   const parts = [];
   const part = (name, kind, nu, nv, P, W, inside, cell = CELL[name]) => parts.push({ name, kind, cell, nu, nv, P, W, inside: typeof inside === "function" ? inside : () => inside });
@@ -109,36 +129,50 @@ function build(v) {
   };
   const HEAD = [["mixamorig:Head", 1]], onHead = () => HEAD;
 
-  // 머리: 아래쪽(볼)이 조금 더 넓은 타원체
-  const hc = up([0, 0.626, 0]), hr = HR;
-  const headWarp = (p, d) => { p[0] *= 1 - 0.06 * d[1]; if (d[2] > 0) p[2] *= (1 - 0.12 * d[1]) * (1 - 0.25 * d[0] * d[0]); }; // 볼이 넓고, 얼굴 앞면은 코 높이가 가장 앞·이마는 뒤로 눕고, 눈 바깥쪽은 옆으로 돌아간다(옆에서도 눈이 보임)
-  part("head", "fur", 48, 28, ell(hc, hr, headWarp), onHead, hc);
-  /** 머리 겉면의 z (머리 가운데 기준 x, y 에서) */
-  const headZ = (x, y) => { const v = y / hr[1], u = x / (hr[0] * (1 - 0.06 * v)); return hr[2] * (1 - 0.12 * v) * (1 - 0.25 * u * u) * Math.sqrt(Math.max(0, 1 - u * u - v * v)); };
+  // 머리: 위·아래, 앞·뒤 반지름이 다른 둥근 덩이. 볼이 넓고(cheek), 얼굴 앞면은 코 높이가 가장 앞·이마는 뒤로 눕고(tilt), 눈 바깥쪽은 옆으로 돌아간다(plan)
+  const h = g.head, hc = up([0, h.cy, h.cz]);
+  const headP = (a, b) => {
+    const d = sdir(a, b, b > 0.5 ? h.eN : h.eND, Math.abs(a - 0.5) < 0.25 ? h.eE : h.eEB);
+    return add(hc, [d[0] * h.rx * (1 - h.cheek * d[1]), d[1] * (d[1] > 0 ? h.ryU : h.ryD), d[2] * (d[2] > 0 ? h.rzF * (1 - h.tilt * d[1]) * (1 - h.plan * d[0] * d[0]) : h.rzB)]);
+  };
+  part("head", "fur", 56, 32, headP, onHead, hc);
+  parts[0].origin = hc; // 눈구멍 그늘을 그릴 때 머리 가운데 기준 자리를 쓴다
+  /** 얼굴 앞면의 z (머리 가운데 기준 x, y 에서): 식을 거꾸로 푼다(성긴 격자에서 가까운 점 → 뉴턴법) */
+  const headZ = (x, y) => {
+    let a = 0.5, b = 0.5, best = 1e9;
+    for (let i = 0; i <= 20; i++) for (let j = 0; j <= 20; j++) { const p = sub(headP(0.27 + i * 0.023, 0.08 + j * 0.042), hc), e = (p[0] - x) ** 2 + (p[1] - y) ** 2; if (e < best) { best = e; a = 0.27 + i * 0.023; b = 0.08 + j * 0.042; } }
+    for (let it = 0; it < 8; it++) {
+      const p = sub(headP(a, b), hc), E = 1e-4, pa = sub(headP(a + E, b), hc), pb = sub(headP(a, b + E), hc);
+      const j00 = (pa[0] - p[0]) / E, j10 = (pa[1] - p[1]) / E, j01 = (pb[0] - p[0]) / E, j11 = (pb[1] - p[1]) / E, det = j00 * j11 - j01 * j10 || 1e-9, ex = x - p[0], ey = y - p[1];
+      a += (ex * j11 - ey * j01) / det; b += (ey * j00 - ex * j10) / det;
+    }
+    return headP(a, b)[2] - hc[2];
+  };
 
   // 귀: 접힌 귀는 짧고 끝이 앞·아래로 휜다
-  const [eb, et, bend, ew, eth] = v.fold ? [up([0.165, 0.75, 0]), up([0.275, 0.905, 0.05]), [0, -0.075, 0.14], 0.15, 0.13] : [up([0.15, 0.74, 0]), up([0.262, 0.99, 0.02]), [0, 0, 0], 0.19, 0.2];
-  const earP = ear(eb, et, ew, eth, bend), eAxis = earAxis(eb, et, bend);
+  const e = g.ear;
+  const [eb, et, bend, ew, eth] = v.fold ? [up([0.165, 0.75, 0]), up([0.275, 0.905, 0.05]), [0, -0.075, 0.14], 0.15, 0.13] : [up([e.bx, e.by, e.bz]), up([e.tx, e.ty, e.tz]), e.bend, e.w, e.t];
+  const earP = ear(eb, et, ew, eth, bend, e.pow, e.flat, e.powT, v.fold ? 0 : e.yaw), eAxis = earAxis(eb, et, bend);
   pair("ear", "ear", 20, 14, earP, onHead, (a, b) => eAxis(Math.min(b * (2 - b), 0.9)));
 
-  // 눈: 정면에서 본 타원을 머리 겉면에 그대로 얹어(얼굴 곡면을 따라 감김) 가운데만 살짝 볼록하게, 가장자리는 겉면 밑으로
-  const { x: ex, y: ey, rx: erx, ry: ery } = EYE;
-  const eyeP = (a, b) => { const x = ex + erx / EYE_VIS * b * Math.cos(a * TAU), y = ey + ery / EYE_VIS * b * Math.sin(a * TAU); return add(hc, [x, y, headZ(x, y) - 0.006 + 0.02 * (1 - b * b)]); }; // b = EYE_VIS 에서 겉면과 만난다
+  // 눈: 정면에서 본 타원을 머리 겉면에 그대로 얹어(얼굴 곡면을 따라 감김) 가운데만 살짝 볼록하게. 파묻힌 느낌은 눈구멍 둘레 그늘(color)로 낸다
+  const { x: ex, y: ey, rx: erx, ry: ery } = g.eye;
+  const eyeP = (a, b) => { const x = ex + erx * b * Math.cos(a * TAU), y = ey + ery * b * Math.sin(a * TAU); return add(hc, [x, y, headZ(x, y) + 0.002 + 0.012 * (1 - b * b)]); }; // 가장자리도 겉면보다 2mm 위(머리 격자와 엇갈려 톱니가 생기지 않게)
   pair("eye", "eye", 32, 8, eyeP, onHead, add(hc, [ex, ey, 0]));
 
   // 코(아래가 좁은 분홍 삼각)와 그 아래 흰 주둥이 두 알
-  const nc = add(hc, [0, -0.113, headZ(0, -0.113) + 0.01]);
-  part("nose", "nose", 10, 6, ell(nc, [0.028, 0.018, 0.018], (p, d) => { p[0] *= 0.65 + 0.35 * d[1]; }), onHead, nc);
-  const mc = add(hc, [0.018, -0.143, headZ(0.018, -0.143) + 0.005]);
-  pair("muzzle", "muzzle", 12, 8, ell(mc, [0.021, 0.019, 0.02]), onHead, mc);
+  const f = g.face, nc = add(hc, [0, f.noseY, headZ(0, f.noseY) + f.noseOut]);
+  part("nose", "nose", 10, 6, ell(nc, f.noseR, (p, d) => { p[0] *= 0.65 + 0.35 * d[1]; }), onHead, nc);
+  const mc = add(hc, [f.muzX, f.muzY, headZ(f.muzX, f.muzY) + f.muzOut]);
+  pair("muzzle", "muzzle", 12, 8, ell(mc, f.muzR), onHead, mc);
   // 입: 주둥이 두 알 바로 아래. 앱이 여기에 벌릴 때만 보이는 입속(너비 2hw, 높이 D)과 혀를 붙인다 — 앱은 입속을 c 에서 1.2hw 뒤에 두므로 그만큼 앞으로 적는다
-  const MOUTH_HW = 0.016, face = { mouth: { c: add(hc, [0, -0.162, headZ(0, -0.162) + MOUTH_HW * 1.2 + 0.002]), hw: MOUTH_HW, D: 0.026 } };
+  const MOUTH_HW = 0.016, mouthY = f.muzY - f.muzR[1], face = { mouth: { c: add(hc, [0, mouthY, headZ(0, mouthY) + MOUTH_HW * 1.2 + 0.002]), hw: MOUTH_HW, D: 0.026 } };
 
-  // 수염 3쌍: 눈 아래·뒤쪽 볼에서 옆·뒤로 뻗는 막대(아래 것일수록 아래로 기운다). 여섯 개가 같은 칸(단색)
-  for (const [i, [y, tilt]] of [[0.522, 0.01], [0.48, -0.02], [0.44, -0.05]].entries()) {
-    const A = up([0.235, y, 0.14]), B = up([0.35, y + tilt, 0.05]);
-    pair("whisker" + i, "whisker", 6, 6, capsule(A, B, 0.015, 0.015), onHead, lerp(A, B, 0.5), CELL.whisker);
-  }
+  // 수염 3쌍: 눈 아래·뒤쪽 볼에서 옆·뒤로 뻗는 막대. 여섯 개가 같은 칸(단색)
+  g.whisker.forEach((w, i) => {
+    const A = up([w[0], w[1], w[2]]), B = up([w[3], w[4], w[5]]);
+    pair("whisker" + i, "whisker", 6, 6, capsule(A, B, g.whiskerR, g.whiskerR), onHead, lerp(A, B, 0.5), CELL.whisker);
+  });
 
   // 장모: 볼 털(아래·바깥으로 뾰족)과 가슴 털
   if (v.fluff) {
@@ -148,23 +182,34 @@ function build(v) {
     part("ruff", "fur", 20, 10, ell(rc, [0.125, 0.075, 0.075], (p, d) => { p[1] -= 0.03 * smooth(0.2, 1, d[2]) * (1 - Math.abs(d[0])); }), () => [["mixamorig:Spine2", 1]], rc);
   }
 
-  // 몸: 아래가 조금 넓은 콩. 윗부분은 머리 속에 묻힌다
+  // 몸: 아래가 조금 넓은 콩(taper). 윗부분은 머리 속에 묻힌다
   const SPINE = ["mixamorig:Hips", "mixamorig:Spine", "mixamorig:Spine1", "mixamorig:Spine2", "mixamorig:Neck"], spineY = [0.2, 0.265, 0.325, 0.385].map((y) => y + dy);
-  const bc = up([0, 0.245, 0]);
-  part("body", "fur", 28, 16, ell(bc, [0.15 * fat, 0.165, 0.118 * fat], (p, d) => { const k = 1 - 0.1 * d[1]; p[0] *= k; p[2] *= k; }), (p) => chain(SPINE, spineY, p[1], 0.025), bc);
+  const B = g.body, bc = up([0, B.cy, B.cz]);
+  const bodyP = (a, b) => { const d = sdir(a, b, B.eN, B.eE), k = 1 - B.taper * d[1]; return add(bc, [d[0] * B.rx * fat * k, d[1] * (d[1] > 0 ? B.ryU : B.cy - B.bottom), d[2] * (d[2] > 0 ? B.rzF : B.rzB) * fat * k]); };
+  part("body", "fur", 28, 16, bodyP, (p) => chain(SPINE, spineY, p[1], 0.025), bc);
 
   // 팔: 어깨에서 몸 옆으로 늘어뜨린 캡슐. 어깨에 핀으로 꽂은 인형 팔처럼 위팔 뼈에만 묶는다
-  const aA = up([0.122, 0.365, 0]), aB = up([0.18, 0.215, 0.01]), aAx = norm(sub(aB, aA)), aLen = Math.hypot(...sub(aB, aA));
+  const aA = up(g.arm.a), aB = up(g.arm.b), aAx = norm(sub(aB, aA)), aLen = Math.hypot(...sub(aB, aA));
   const ARM = ["mixamorig:LeftArm", "mixamorig:LeftForeArm", "mixamorig:LeftHand"];
-  pair("arm", "limb", 16, 12, capsule(aA, aB, 0.044, 0.05), (p) => chain(ARM, [0.5, 0.88], dot(sub(p, aA), aAx) / aLen, 0.12), lerp(aA, aB, 0.5));
+  pair("arm", "limb", 16, 12, capsule(aA, aB, g.arm.rA, g.arm.rB), (p) => chain(ARM, [0.5, 0.88], dot(sub(p, aA), aAx) / aLen, 0.12), lerp(aA, aB, 0.5));
 
-  // 다리: 짧은 기둥, 바닥(y 0)에서 잘라 발바닥을 평평하게
-  const lx = 0.078, lA = [lx, legH + 0.035, 0], lB = [lx, 0.064, 0.008], legP = capsule(lA, lB, 0.07, 0.072);
+  // 다리: 짧은 기둥
+  const L = g.leg, lx = L.x, lA = [lx, legH + L.top, L.az], lB = [lx, 0, L.bz];
+  // 위는 반구, 옆은 곧게, 바닥은 모서리만 둥글린(c) 평평한 발바닥. 단면은 앞뒤로 rzK 배
+  const legP = (a, b) => {
+    let r, y;
+    if (b < 0.25) { const th = b / 0.25 * Math.PI / 2; r = L.rA * Math.sin(th); y = lA[1] + L.rA * Math.cos(th); }
+    else if (b < 0.7) { const t = (b - 0.25) / 0.45; r = L.rA + (L.rB - L.rA) * t; y = lA[1] + (L.c - lA[1]) * t; }
+    else if (b < 0.9) { const th = (b - 0.7) / 0.2 * Math.PI / 2; r = L.rB - L.c + L.c * Math.cos(th); y = L.c - L.c * Math.sin(th); }
+    else { r = (L.rB - L.c) * (1 - b) / 0.1; y = 0; }
+    const t = clamp01(1 - y / lA[1]);
+    return [lx + r * Math.cos(a * TAU), y, L.az + (L.bz - L.az) * t + r * L.rzK * Math.sin(a * TAU)];
+  };
   const LEG = ["mixamorig:LeftFoot", "mixamorig:LeftLeg", "mixamorig:LeftUpLeg"], legY = [legH * 0.22, legH * 0.55];
-  pair("leg", "limb", 16, 12, (a, b) => { const p = legP(a, b); p[1] = Math.max(0, p[1]); return p; }, (p) => chain(LEG, legY, p[1], legH * 0.1), lerp(lA, lB, 0.5));
+  pair("leg", "limb", 16, 14, legP, (p) => chain(LEG, legY, p[1], legH * 0.1), lerp(lA, lB, 0.5));
 
   // 꼬리: 방울(장모는 크고 길쭉). 마디 네 개에 뒤로 가며 나눠 묶어 흔들면 살짝 휜다
-  const ty = legH + (v.fluff ? 0.06 : 0.025), tz = v.fluff ? -0.185 : -0.152, tr = v.fluff ? [0.075, 0.085, 0.1] : [0.058, 0.058, 0.058];
+  const T = g.tail, ty = legH + (v.fluff ? 0.06 : T.y), tz = v.fluff ? -0.185 : T.z, tr = v.fluff ? [0.075, 0.085, 0.1] : [T.r, T.r, T.r];
   const tc = [0, ty, tz], TAILZ = [-0.1, -0.125, -0.15, -0.175];
   const TAIL = ["tail_01", "tail_02", "tail_03", "tail_04"];
   part("tail", "fur", 20, 12, ell(tc, tr, v.fluff ? (p, d) => { p[1] += 0.05 * smooth(-0.2, 1, -d[2]); } : null), (p) => chain(TAIL, TAILZ.slice(1).map((z) => -z), -p[2], 0.012), tc);
@@ -183,7 +228,7 @@ function build(v) {
   }
   bones.push(["tail_root", "mixamorig:Hips", [0, ty, -0.08]]);
   TAIL.forEach((n, i) => bones.push([n, i ? TAIL[i - 1] : "tail_root", [0, ty, TAILZ[i]]]));
-  return { parts, bones, face };
+  return { parts, bones, face, headZ };
 }
 
 // --- 색 ---
@@ -244,32 +289,32 @@ function fur(C, name, d, a, s) {
 }
 /** 눈 칸의 한 점 색: ex·ey = 눈 가운데 기준 자리(-1~1, +ex 바깥쪽, +ey 위). 흰자 초승달(아래·바깥) → 홍채 → 큰 동공 → 반짝임 둘(안쪽 위 큰 것, 바깥 아래 작은 것) */
 function eyeColor(C, ex, ey) {
-  const r = Math.hypot(ex, ey), iris = hex(C.eye), ix = ex + 0.1, iy = ey - 0.07, ir = Math.hypot(ix, iy);
+  const r = Math.hypot(ex, ey), iris = hex(C.eye), ix = ex + 0.03, iy = ey - 0.02, ir = Math.hypot(ix, iy);
   let c = [252, 250, 252];
-  c = mix(c, mix(mix(iris, [255, 255, 255], 0.3), mul(iris, 0.6), smooth(-0.7, 0.7, iy)), smooth(0.94, 0.9, ir)); // 홍채: 아래는 밝고 위는 어둡게
+  c = mix(c, mix(mix(iris, [255, 255, 255], 0.3), mul(iris, 0.6), smooth(-0.7, 0.7, iy)), smooth(0.97, 0.93, ir)); // 홍채: 아래는 밝고 위는 어둡게
   c = mix(c, [255, 255, 255], 0.3 * smooth(0.6, 0.8, ir) * smooth(0.94, 0.88, ir) * smooth(-0.15, -0.6, iy)); // 홍채 아래쪽 밝은 띠(유리알에 비친 빛)
-  c = mix(c, [24, 19, 32], smooth(0.7, 0.64, Math.hypot(ix + 0.1, iy - 0.07))); // 동공: 홍채보다 안쪽 위로 치우쳐 바깥 아래 홍채가 넓게 보인다
-  c = mix(c, [255, 255, 255], smooth(0.24, 0.2, Math.hypot(ex + 0.34, ey - 0.38)));
+  c = mix(c, [24, 19, 32], smooth(0.87, 0.81, Math.hypot(ex + 0.16, ey - 0.1))); // 동공: 홍채보다 안쪽 위로 치우쳐 바깥 아래 홍채가 넓게 보인다
+  c = mix(c, [255, 255, 255], smooth(0.24, 0.2, Math.hypot(ex + 0.44, ey - 0.41)));
   c = mix(c, [255, 255, 255], smooth(0.08, 0.05, Math.hypot(ex - 0.2, ey + 0.5)) * 0.8);
-  c = mul(c, 1 - 0.5 * smooth(0.25, 1, ey) * smooth(0.45, 1, r)); // 윗눈두덩이 덮는 그늘(움푹한 깊이감)
+  c = mul(c, 1 - 0.3 * smooth(0.25, 1, ey) * smooth(0.45, 1, r)); // 윗눈두덩이 덮는 그늘(움푹한 깊이감)
   return mix(c, [28, 22, 34], smooth(0.9, 0.97, r) * smooth(-0.35, 0.2, ey)); // 눈 테두리는 위쪽만 — 아래는 흰자가 곡면을 따라 보인다
 }
 /** 조각의 (a, b) 자리 색 0~255 */
 function color(C, part, a, b) {
   const name = part.name.replace(/[LR]$|\d+[LR]$/, "");
-  if (part.kind === "eye") return eyeColor(C, b / EYE_VIS * Math.cos(a * TAU), b / EYE_VIS * Math.sin(a * TAU));
+  if (part.kind === "eye") return eyeColor(C, b * Math.cos(a * TAU), b * Math.sin(a * TAU));
   if (part.kind === "nose") return hex("#f39ab0");
   if (part.kind === "muzzle") return hex("#fdfbf8");
   if (part.kind === "whisker") return hex("#8a5a34");
   if (part.kind === "ear") {
     // 귓속 분홍: 납작한 앞면 가운데의 세모(끝으로 갈수록 좁아짐)
     const sn = Math.sin(a * TAU), cs = Math.abs(Math.cos(a * TAU)), s = b * (2 - b);
-    return mix(fur(C, "ear", null, a, b), hex("#f6a9bc"), smooth(0.1, 0.4, sn) * smooth(0.62 - s * 0.3, 0.5 - s * 0.3, cs) * smooth(0.8, 0.7, s));
+    return mix(fur(C, "ear", null, a, b), hex("#f6a9bc"), smooth(0.1, 0.4, sn) * smooth(0.74 - s * 0.3, 0.62 - s * 0.3, cs) * smooth(0.9, 0.8, s));
   }
   const d = part.kind === "limb" ? null : sphDir(a, b), c = fur(C, name, d, a, b);
   if (name !== "head" || d[2] <= 0) return c;
   // 눈구멍 둘레 그늘: 눈 가장자리 바로 밖을 어둡게(위쪽일수록 진하게) — 눈이 얼굴에 파묻혀 보인다
-  const v = (d[1] * HR[1] - EYE.y) / EYE.ry, q = Math.hypot((Math.abs(d[0] * HR[0] * (1 - 0.06 * d[1])) - EYE.x) / EYE.rx, v);
+  const p = sub(part.P(a, b), part.origin), v = (p[1] - G.eye.y) / G.eye.ry, q = Math.hypot((Math.abs(p[0]) - G.eye.x) / G.eye.rx, v);
   return mul(c, 1 - 0.3 * smooth(1.3, 1, q) * (0.4 + 0.6 * smooth(-0.6, 0.6, v)));
 }
 /** 텍스처 한 장(RGB) — 칸마다 픽셀의 (a, b) 를 구해 색을 정하고, 털 조각엔 펠트 느낌의 잔 얼룩을 더한다 */
@@ -369,9 +414,12 @@ function anims(file, old) {
   run("calm-ai-stand.mjs", file, file, "idle,hold,raise_hand,walk");
 }
 
+export { build, VARIANTS, G }; // 모양을 참고 그림과 수치로 견주는 도구가 가져다 쓴다
+
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
 const args = process.argv.slice(2);
-if (args[0] === "--ref") {
+if (path.resolve(process.argv[1] || "") !== fileURLToPath(import.meta.url)) ; // 다른 스크립트가 불러온 것이면 만들지 않는다
+else if (args[0] === "--ref") {
   const v = VARIANTS.korean_cheese, { parts } = build(v), { doc } = document(v, await paint(REF, parts));
   await io.write(args[1], doc);
   anims(args[1], v.old);
