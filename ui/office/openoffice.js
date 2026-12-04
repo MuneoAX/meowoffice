@@ -571,13 +571,13 @@ const OpenOffice = (() => {
   withChair(spot('ct-b-e', 'cafe', 29.85, 10.4, FACE.west, 'sit', 0.46, 'talk'), [0, -1]);
   // 찻자리 더: 서쪽 둥근 탁자 하나 더(남북으로 마주 앉기) + 동쪽 둥근 탁자(동서로 마주 앉기)
   put('tableRound', 24.55, 15.6, 0);
-  put('chairRounded', 24.55, 14.55, FACE.north);
-  // 이 탁자는 디자이너 작업 자리: 노트북 두 대, 자리 종류는 책상(room 'cafe' — 디자이너 상시근로자가 먼저 앉아 노트북으로 타자)
-  Object.assign(withChair(spot('ct-c-s', 'desk', 24.55, 14.55, FACE.north, 'sit', 0.46, 'type'), [1, 0]), { room: 'cafe' });
-  put('chairRounded', 24.55, 16.65, FACE.south);
-  Object.assign(withChair(spot('ct-c-n', 'desk', 24.55, 16.65, FACE.south, 'sit', 0.46, 'type'), [1, 0]), { room: 'cafe' });
-  put('laptop', 24.55, 15.3, 0, 0.77);
-  put('laptop', 24.55, 15.9, PI, 0.77);
+  // 이 탁자는 디자이너 작업 자리(자리 종류 책상, room 'cafe'): 의자를 탁자 가까이 두고, 노트북은 고양이가 들고 와 앉으면 자기 앞에 펼친다
+  // (s.laptop = 그 자리 노트북 — 처음엔 숨김, office.js 가 앉아 있을 때만 켜고 화면 판을 덮개에 맞춘다)
+  for (const [id, z, face, lz, lr] of [['ct-c-s', 14.75, FACE.north, 15.15, 0], ['ct-c-n', 16.45, FACE.south, 16.05, PI]]) {
+    put('chairRounded', 24.55, z, face);
+    const s = Object.assign(withChair(spot(id, 'desk', 24.55, z, face, 'sit', 0.46, 'type'), [1, 0]), { room: 'cafe' });
+    s.laptopItem = put('laptop', 24.55, lz, lr, 0.735);
+  }
   put('tableRound', 28.7, 16.1, PI / 2);
   put('chairRounded', 27.75, 16.1, FACE.east);
   withChair(spot('ct-d-w', 'cafe', 27.75, 16.1, FACE.east, 'sit', 0.46, 'drink'), [0, 1]);
@@ -3086,6 +3086,8 @@ const OpenOffice = (() => {
     }
     // 해금 전 숨김
     if (instances[towerItem]) instances[towerItem].setEnabled(false);
+    // 카페 작업 자리 노트북: 고양이가 들고 와 앉아 있을 때만 보인다(office.js)
+    for (const s of spots) if (s.laptopItem != null && instances[s.laptopItem]) { s.laptop = instances[s.laptopItem]; s.laptop.setEnabled(false); }
     // 발자국(배치 검사용) + 장애물 상자(길 검사용)
     instances.forEach((m, n) => {
       if (!m) return;

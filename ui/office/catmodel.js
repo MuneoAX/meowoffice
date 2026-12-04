@@ -945,9 +945,15 @@ positionUpdated += normalUpdated * ${OUTLINE_W.toFixed(4)};
     const front = new BABYLON.TransformNode(cat.id + ':propFront', scene);
     front.parent = cat.root;
     const board = new BABYLON.TransformNode('board', scene); board.parent = front; board.position.set(0, 0.36, -0.24); board.rotation.x = -0.35;
-    box(scene, 'b1', 0.2, 0.26, 0.015, '#b98f63', board, 0, 0, 0);
-    box(scene, 'b2', 0.17, 0.21, 0.005, '#fbfaf6', board, 0, -0.01, -0.01);
-    box(scene, 'b3', 0.08, 0.03, 0.02, '#a7adb8', board, 0, 0.12, -0.012);
+    // 결재판과 접은 노트북은 같은 자리·같은 들기 동작(board) — 겉모양만 바꿔 낀다(animate)
+    const sheet = new BABYLON.TransformNode('sheet', scene); sheet.parent = board;
+    box(scene, 'b1', 0.2, 0.26, 0.015, '#b98f63', sheet, 0, 0, 0);
+    box(scene, 'b2', 0.17, 0.21, 0.005, '#fbfaf6', sheet, 0, -0.01, -0.01);
+    box(scene, 'b3', 0.08, 0.03, 0.02, '#a7adb8', sheet, 0, 0.12, -0.012);
+    const lap = new BABYLON.TransformNode('laptop', scene); lap.parent = board;
+    box(scene, 'l1', 0.26, 0.19, 0.022, '#3b3f4a', lap, 0, 0, 0); // 접은 노트북(덮개 위·아래 판)
+    box(scene, 'l2', 0.262, 0.192, 0.006, '#a7adb8', lap, 0, 0, 0); // 덮개 사이 은색 띠
+    board.metadata = { sheet, lap };
     const crate = new BABYLON.TransformNode('box', scene); crate.parent = front; crate.position.set(0, 0.36, -0.3);
     box(scene, 'c1', 0.3, 0.22, 0.24, '#d9b07c', crate, 0, 0, 0);
     box(scene, 'c2', 0.31, 0.03, 0.06, '#c99558', crate, 0, 0.11, 0);
@@ -1548,7 +1554,7 @@ positionUpdated += normalUpdated * ${OUTLINE_W.toFixed(4)};
     if (cat.held) return 'idle'; // 목덜미를 잡혀 들린 상태: 기본 자세에서 거의 멈춰 축 처진다
     if (cat.skating) return cat.model.groups.skate ? 'skate' : 'idle'; // 얼음 위: Blender 에서 만든 스케이트 동작(없으면 선 자세 + hookSkate)
     if (act === 'roll' && cat.model.groups.roll && cat.pose !== 'sit') return 'roll'; // 간식을 받고 발라당 (Blender extra_actions.py)
-    if (cat.pose === 'walk') return quad ? 'walk4' : prop === 'box' || prop === 'board' ? 'carry' : 'walk'; // 덮은 책은 오른손에만 쥐고 걸으므로 팔은 보통 걸음처럼 흔든다
+    if (cat.pose === 'walk') return quad ? 'walk4' : prop === 'box' || prop === 'board' || prop === 'laptop' ? 'carry' : 'walk'; // 덮은 책은 오른손에만 쥐고 걸으므로 팔은 보통 걸음처럼 흔든다
     if (cat.pose === 'sit') {
       if (act === 'type' || act === 'stamp') return 'sit_type';
       if (act === 'read') return 'sit_type'; // 앞발을 앞으로 모은 자세로 책을 든다 (아주 느리게 — animate 의 speedRatio)
@@ -1561,7 +1567,7 @@ positionUpdated += normalUpdated * ${OUTLINE_W.toFixed(4)};
     if (cat.pose === 'loaf') return 'sleep';
     if (act === 'reach') return 'raise_hand'; // 책장에서 책을 꺼내거나 꽂는다
     if (prop === 'sign' || act === 'sign' || act === 'highfive' || cat.signal === 'permission' && !prop) return 'raise_hand';
-    if (prop === 'board' || prop === 'box' || act === 'read' || act === 'present' || act === 'eat') return 'hold'; // 서서 먹기: 앞발로 생선 간식을 든다
+    if (prop === 'board' || prop === 'laptop' || prop === 'box' || act === 'read' || act === 'present' || act === 'eat') return 'hold'; // 서서 먹기: 앞발로 생선 간식을 든다
     if (act === 'groom') return 'groom';
     if (act === 'sleep' || act === 'doze') return 'sleep';
     if (cat.quad && !cat.model.cfg.quad) return 'sit_up'; // 바깥에서 쉴 때 앞발 들고 서기
@@ -1687,18 +1693,21 @@ positionUpdated += normalUpdated * ${OUTLINE_W.toFixed(4)};
     m.top.position.y = y;
 
     // 소품: 두 발이면 몸 앞(손), 네 발 자세(밖에서 걷기·엎드려 기다리기)면 입에 문다
-    for (const [k, pr] of Object.entries(m.props)) pr.setEnabled(cat.prop === k);
+    const carry = cat.prop === 'laptop' ? 'board' : cat.prop; // 접은 노트북은 결재판처럼 든다
+    for (const [k, pr] of Object.entries(m.props)) pr.setEnabled(carry === k);
     const fours = (cat.quad && m.cfg.quad && cat.pose === 'walk') || cat.pose === 'loaf';
-    const mouth = fours && (cat.prop === 'board' || cat.prop === 'box');
+    const mouth = fours && (carry === 'board' || carry === 'box');
     const front = m.props.board.parent, board = m.props.board;
-    if (!board.metadata) board.metadata = { pos: board.position.clone(), rx: board.rotation.x }; // 손에 들 때 자리
+    if (!board.metadata.pos) Object.assign(board.metadata, { pos: board.position.clone(), rx: board.rotation.x }); // 손에 들 때 자리
+    board.metadata.sheet.setEnabled(cat.prop === 'board');
+    board.metadata.lap.setEnabled(cat.prop === 'laptop');
     if (mouth && m.nodes.head) {
       // 머리 위치를 고양이 자리 좌표로 옮겨 입 앞에 둔다
       const inv = BABYLON.Matrix.Invert(cat.root.computeWorldMatrix(true));
       const hp = V3.TransformCoordinates(m.nodes.head.getAbsolutePosition(), inv);
       const s = 0.6;
       front.scaling.setAll(s);
-      if (cat.prop === 'board') {
+      if (carry === 'board') {
         // 결재판은 눕혀서(종이가 위) 클립 쪽 끝을 문다: 판 가운데를 입에서 판 길이 절반만큼 앞에 둔다
         // 입은 머리 관절(목)보다 앞으로 0.34, 아래로 0.04 (얼굴 앞면)
         front.position.set(0, hp.y - 0.07, hp.z - 0.34 - 0.13 * s);
@@ -1715,7 +1724,7 @@ positionUpdated += normalUpdated * ${OUTLINE_W.toFixed(4)};
       front.scaling.setAll(1);
       front.rotation.x = 0;
     }
-    if (!(mouth && cat.prop === 'board')) { board.position.copyFrom(board.metadata.pos); board.rotation.x = board.metadata.rx; }
+    if (!(mouth && carry === 'board')) { board.position.copyFrom(board.metadata.pos); board.rotation.x = board.metadata.rx; }
     if (m.tie) m.tie.setEnabled(cat.pose !== 'loaf' && (cat.pose !== 'walk' || m.cfg.ai)); // AI 모델은 목 뼈에 붙어 걸을 때도 따라감
     trackGear(cat, m);
 
@@ -1838,7 +1847,8 @@ positionUpdated += normalUpdated * ${OUTLINE_W.toFixed(4)};
     if (cat.uprightK > 0) { hookUpright(cat.root.getScene()); UPRIGHT.add(cat); }
     // AI 고양이 팔 IK: 상자·결재판은 양옆을 잡고, 간식은 입 앞으로 든다(옮긴 옛 동작은 몸·팔 비율이 달라 손끝이 물건에 안 맞음). 관절 덮어쓰기는 afterAnimations 에서
     if (m.cfg.ai) {
-      const ikMode = cat.held ? null : (cat.prop === 'box' || cat.prop === 'board') && (cat.pose === 'walk' || cat.pose === 'stand') ? cat.prop : cat.act === 'eat' && !cat.prop && cat.pose !== 'walk' ? 'eat' : null;
+      const carry = cat.prop === 'laptop' ? 'board' : cat.prop;
+      const ikMode = cat.held ? null : (carry === 'box' || carry === 'board') && (cat.pose === 'walk' || cat.pose === 'stand') ? carry : cat.act === 'eat' && !cat.prop && cat.pose !== 'walk' ? 'eat' : null;
       if (ikMode) m.ikMode = ikMode;
       const ik = m.ikK || 0;
       m.ikK = ikMode ? Math.min(1, ik + dt * 5) : Math.max(0, ik - dt * 5);

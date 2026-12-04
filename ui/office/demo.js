@@ -368,9 +368,12 @@ const OfficeDemo = (() => {
         } else {
           pts = office.pathTo(from, a.cat.root.position, s);
         }
+        // 카페 노트북 자리 주인: 다른 소품을 들지 않았으면 접은 노트북을 들고 다닌다(제 자리에 앉으면 탁자에 펼침 — office.js)
+        if (a.desk && a.desk.laptop && !a.cat.prop) OfficeCat.setProp(a.cat, 'laptop');
         OfficeCat.walk(a.cat, pts, null, () => {
           if (token !== a.token) return;
           a.moveSpot = s; // 앉는 동안
+          if (a.cat.prop === 'laptop' && s === a.desk) OfficeCat.setProp(a.cat, null); // 앉으면서 탁자에 내려놓는다
           office.sit(a.cat, s, () => {
             if (token !== a.token) return;
             a.moveSpot = null;

@@ -1663,6 +1663,18 @@
     const c = desk.pos.subtract(out.scale(0.69 + 0.16 - 0.006));
     return { x: c.x, y: 0.77 + 0.343, z: c.z, rotY: desk.rotY, w: 0.758, h: 0.466, tilt: Math.atan2(0.064, 0.462), desk: true };
   }
+  // 노트북(kenney laptop ×2: 폭 0.528, 덮개는 경첩 z 0.08·y 0.03 에서 z 0.21·y 0.31 까지 약 0.46 rad 뒤로 눕음) 덮개 안쪽 면 화면: 바닥 가운데에서 뒤로 back, 위로 y, 테두리 여백 약 0.03
+  const LAPTOP = { back: 0.135, y: 0.17, w: 0.47, h: 0.25, tilt: 0.46 };
+  /**
+   * 카페 작업 자리(노트북) → 노트북 덮개 안쪽 화면 판 위치.
+   * @param {DeskSpot} desk 노트북이 있는 자리(desk.laptop 메시)
+   * @returns {ScreenPlace} 화면 판 위치(탁자 위 빛 판 없음)
+   */
+  function laptopPlace(desk) {
+    const out = new BABYLON.Vector3(Math.sin(desk.rotY), 0, Math.cos(desk.rotY)); // 의자 뒤쪽
+    const c = desk.laptop.position.subtract(out.scale(LAPTOP.back));
+    return { x: c.x, y: desk.laptop.position.y + LAPTOP.y, z: c.z, rotY: desk.rotY, w: LAPTOP.w, h: LAPTOP.h, tilt: LAPTOP.tilt };
+  }
   // 회의실 사이 유리벽(긴 벽) 양면의 벽걸이 TV: 받침(검은 틀) + 화면
   const TVS = [{ id: 'tv-A', x: 6.0, z: 23.5, rotY: -Math.PI / 2 }, { id: 'tv-B', x: 6.2, z: 23.5, rotY: Math.PI / 2 }];
   const tvFrame = new BABYLON.StandardMaterial('tvFrame', scene);
@@ -1692,12 +1704,16 @@
       if (!a.desk) continue;
       const working = LIVE ? a.liveBusy : a.at === a.desk && a.what === 'work';
       const want = working ? a.img || CONSOLE : OFF; // 일할 때만 켜짐: 받은 이미지 또는 콘솔. 쉬거나 비면 꺼짐
-      setScreen(a.desk.id, want, deskPlace(a.desk));
       used.add(a.desk.id);
+      if (a.desk.laptop) { // 카페 노트북: 제 자리에 앉아 있을 때만 펼쳐져 있다(오가는 동안은 고양이가 들고 다님)
+        const seated = a.at === a.desk || a.moveSpot === a.desk; // 앉는 중·일어서는 중에도 탁자 위에 (들고 걷는 동안만 손에)
+        a.desk.laptop.setEnabled(seated);
+        setScreen(a.desk.id, seated ? want : null, laptopPlace(a.desk));
+      } else setScreen(a.desk.id, want, deskPlace(a.desk));
       if (a.img && (!latest || (a.imgAt || '') > (latest.imgAt || ''))) latest = a;
     }
     // 주인 없는 책상 모니터도 꺼진 화면
-    for (const d of office.desks) if (!used.has(d.id)) setScreen(d.id, OFF, deskPlace(d));
+    for (const d of office.desks) if (!used.has(d.id)) { if (d.laptop) { d.laptop.setEnabled(false); setScreen(d.id, null); } else setScreen(d.id, OFF, deskPlace(d)); }
     for (const tv of TVS) setScreen(tv.id, latest ? latest.img : CONSOLE, tv.place);
   }
   setInterval(refreshScreens, 1000);
