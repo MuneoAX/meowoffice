@@ -10,8 +10,8 @@
 
 use crate::appserver::AppServer;
 use crate::jobobj::Job;
-use crate::chatstore::{self, SavedChat};
-use crate::{chatlog, codex, config, local, office, permit, runner_agy, runner_claude, runner_codex};
+use crate::chatstore::{self, Resident, SavedChat};
+use crate::{chatlog, codex, config, local, office, permit, runner_agy, runner_claude, runner_codex, skills};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -38,6 +38,8 @@ const QUIET_NOTICE: Duration = Duration::from_secs(300);
 const PRUNE_AFTER: Duration = Duration::from_secs(2 * 3600);
 /// 채팅 세션 목록(`chat_sessions`)에서 조용한 세션을 뺄 시간(7.6: 마지막 활동 후 30분).
 const LIST_WINDOW: Duration = Duration::from_secs(30 * 60);
+/// 상시근로자 고양이 수 상한.
+const MAX_RESIDENTS: usize = 10;
 /// Codex 소유 스레드가 없고 이 시간 동안 요청이 없으면 app-server 종료.
 const CODEX_IDLE: Duration = Duration::from_secs(600);
 
@@ -734,6 +736,14 @@ pub struct Session {
     /// 이미 있던 세션을 보려고 열기만 해서 등록됨(ensure_session). 이 앱에서 턴을 한 번도 보내지 않았으면 chat_sessions 에 올리지 않는다 —
     /// 고양이를 누르기만 해도 진행 시간·마지막 갱신이 누른 시각으로 덮이고 퇴근이 늦어지던 문제.
     pub adopted: bool,
+    /// 상시근로자 고양이 프로필(본 대화만). 있으면 정리·목록 창과 무관하게 늘 있다.
+    pub resident: Option<Resident>,
+    /// 예약 실행 대화의 주인 rid(고양이로 보이지 않음).
+    pub job_of: Option<String>,
+    /// 이 턴이 예약(무인) 실행인지 — `chat_send` 가 턴마다 덮어쓴다.
+    pub unattended: bool,
+    /// 진행 중인 예약 실행(주인 rid, 작업 id).
+    pub run: Option<(String, String)>,
 }
 
 impl Session {
@@ -774,6 +784,10 @@ impl Session {
             quiet_noted: false,
             warned_writer: false,
             adopted: false,
+            resident: None,
+            job_of: None,
+            unattended: false,
+            run: None,
         }
     }
 
@@ -876,6 +890,8 @@ fn session_from_saved(c: &SavedChat) -> (Session, bool) {
     s.started = c.started;
     s.adopted = c.adopted;
     s.turn_no = c.turn_no;
+    s.resident = c.resident.clone();
+    s.job_of = c.job_of.clone();
     s.started_at = c.started_at.clone();
     s.last_at = c.last_at.clone();
     let back = Instant::now().checked_sub(chatstore::since(&c.last_at));
@@ -903,7 +919,37 @@ fn saved_of(s: &Session) -> Option<SavedChat> {
         started_at: s.started_at.clone(),
         last_at: s.last_at.clone(),
         turn_no: s.turn_no,
+        resident: s.resident.clone(),
+        job_of: s.job_of.clone(),
     })
+}
+
+/// 화면이 보낸 새 상시근로자 프로필을 검사하고 정리한다(이름 1~40자, 포지션 3종, 스킬 프리셋 또는 직접 입력 8KB). 작업·기록은 비우고 rid 를 새로 매긴다.
+fn new_resident(r: Resident) -> Result<Resident, String> {
+    let name = r.name.trim().to_string();
+    if name.is_empty() || name.chars().count() > 40 {
+        return Err("bad_name".into());
+    }
+    if !["office", "marketing", "planning"].contains(&r.position.as_str()) {
+        return Err("bad_position".into());
+    }
+    let mut skill = r.skill;
+    skill.custom = skill.custom.map(|c| c.trim().to_string()).filter(|c| !c.is_empty());
+    if skill.preset.as_deref().is_some_and(|p| !skills::known(p)) || skill.custom.as_ref().is_some_and(|c| c.len() > skills::CUSTOM_MAX) {
+        return Err("bad_skill".into());
+    }
+    Ok(Resident { rid: new_uuid(), name, breed: r.breed, position: r.position, keep: false, paused: false, skill, jobs: Vec::new(), runs: Vec::new() })
+}
+
+/// 상시근로자의 기본 작업 폴더 `문서/Meowffice/<이름>` 을 만들고 경로를 돌려준다(앱 데이터 폴더는 작업 폴더로 거부되므로 문서 폴더).
+fn resident_dir(name: &str) -> Result<String, String> {
+    let docs = directories::UserDirs::new().and_then(|u| u.document_dir().map(Path::to_path_buf)).ok_or("bad_cwd")?;
+    let d = docs.join("Meowffice").join(chatstore::safe_name(name));
+    std::fs::create_dir_all(&d).map_err(|e| {
+        log::warn!("상시근로자 폴더 만들기 실패: {}", e.kind());
+        "bad_cwd".to_string()
+    })?;
+    Ok(d.to_string_lossy().into_owned())
 }
 
 impl Runner {
@@ -935,9 +981,11 @@ impl Runner {
         let mut saved = self.saved.lock().unwrap();
         for c in list {
             let key = c.service.key(&c.id);
-            if chatstore::since(&c.last_at) < PRUNE_AFTER && !g.contains_key(&key) {
+            // 상시근로자는 마지막 활동과 무관하게 늘 사무실에 있다
+            let resident = c.resident.is_some();
+            if (resident || chatstore::since(&c.last_at) < PRUNE_AFTER) && !g.contains_key(&key) {
                 let (s, backdated) = session_from_saved(&c);
-                if backdated {
+                if backdated || resident {
                     g.insert(key.clone(), s);
                     live += 1;
                 }
@@ -1507,17 +1555,23 @@ impl Runner {
     /// `chat_sessions`: 실행기가 아는 세션 목록(최근 30분 안 활동이거나 진행 중인 것).
     pub fn chat_sessions(&self) -> Vec<Value> {
         let g = self.sessions.lock().unwrap();
+        // 예약 실행 대화는 고양이로 보이지 않고 주인 줄의 busy 에 합친다
+        let run_busy = |rid: &str| g.values().any(|x| x.job_of.as_deref() == Some(rid) && x.state.is_active());
         let mut v: Vec<&Session> = g
             .values()
-            .filter(|s| s.state.is_active() || (s.last_touch.elapsed() < LIST_WINDOW && (!s.adopted || s.turn_no > 0)))
+            .filter(|s| s.resident.is_some() || (s.job_of.is_none() && (s.state.is_active() || (s.last_touch.elapsed() < LIST_WINDOW && (!s.adopted || s.turn_no > 0)))))
             .collect();
         v.sort_by(|a, b| b.last_at.cmp(&a.last_at));
         v.into_iter()
             .map(|s| {
+                let busy = s.state.is_active() || s.resident.as_ref().is_some_and(|r| run_busy(&r.rid));
+                let resident = s.resident.as_ref().map(|r| {
+                    json!({ "rid": r.rid, "name": r.name, "breed": r.breed, "position": r.position, "paused": r.paused, "jobs_on": r.jobs.iter().any(|j| j.on) })
+                });
                 json!({
                     "key": s.key, "service": s.service, "provider": s.service.provider(), "state": s.state,
                     "cwd": s.cwd.to_string_lossy(), "project": project_of(&s.cwd), "title": s.title,
-                    "busy": s.state.is_active(), "started_at": s.started_at, "last_at": s.last_at,
+                    "busy": busy, "started_at": s.started_at, "last_at": s.last_at, "resident": resident,
                 })
             })
             .collect()
@@ -1529,7 +1583,7 @@ impl Runner {
             return Ok(json!({ "items": [], "next_cursor": null }));
         }
         let (svc, id) = Service::parse_key(key).ok_or("not_found")?;
-        let page = match svc {
+        let mut page = match svc {
             Service::Claude => {
                 let dir = config::claude_dir(&config::load().config);
                 let lim = limit.unwrap_or(40);
@@ -1543,13 +1597,33 @@ impl Runner {
             Service::Codex => runner_codex::history(self, &id, cursor.as_deref(), limit.unwrap_or(10)).map_err(|e| e.as_str().to_string())?,
             Service::Antigravity => runner_agy::history(&id, cursor.as_deref(), limit.unwrap_or(40)).ok_or("not_found")?,
         };
+        // 상시근로자 턴에 붙였던 스킬 블록은 사용자 말풍선에 보이지 않게
+        for it in page.items.iter_mut().filter(|i| i.role == "user") {
+            it.text = skills::strip(&it.text).to_string();
+        }
         serde_json::to_value(page).map_err(|e| e.to_string())
     }
 
     /// `chat_new`: 폴더 검사 후 새 세션을 만든다. Claude 는 UUID 를 직접 만들고, Codex 는 `thread/start` 로 id 를 받는다.
     /// Antigravity 는 첫 턴의 init 이 대화 id 를 정하므로 임시 id 로 만들고 그때 열쇠를 바꾼다(`mark_started` → `Rekey`).
-    pub fn chat_new(self: &Arc<Self>, service: Service, cwd: &str, mode: Mode, trust_ack: bool) -> Result<Value, String> {
-        let cwd = check_cwd_real(cwd).map_err(str::to_string)?;
+    /// `resident` 가 있으면 상시근로자 고양이(상한 `MAX_RESIDENTS`)로 만든다 — 작업 폴더가 비면 `문서/Meowffice/<이름>` 을 만들어 쓴다.
+    pub fn chat_new(self: &Arc<Self>, service: Service, cwd: &str, mode: Mode, trust_ack: bool, resident: Option<Resident>) -> Result<Value, String> {
+        let resident = match resident {
+            Some(r) => {
+                let n = self.saved.lock().unwrap().values().filter(|c| c.resident.is_some()).count();
+                log::debug!("상시근로자 고용: 지금 {n}명, 상한 {MAX_RESIDENTS}");
+                if n >= MAX_RESIDENTS {
+                    return Err("resident_limit".into());
+                }
+                Some(new_resident(r)?)
+            }
+            None => None,
+        };
+        let cwd = match &resident {
+            Some(r) if cwd.trim().is_empty() => resident_dir(&r.name)?,
+            _ => cwd.to_string(),
+        };
+        let cwd = check_cwd_real(&cwd).map_err(str::to_string)?;
         let key = match service {
             Service::Claude => {
                 let dir = config::claude_dir(&config::load().config);
@@ -1578,6 +1652,9 @@ impl Runner {
                 key
             }
         };
+        if let Some(s) = self.sessions.lock().unwrap().get_mut(&key) {
+            s.resident = resident;
+        }
         self.persist(&key);
         Ok(json!({ "key": key }))
     }
@@ -1626,6 +1703,18 @@ impl Runner {
         self.ensure_session(key)?;
         let sn = self.snap(key).ok_or("not_found")?;
         let conflict = if sn.turn_active { None } else { self.judge(&sn) };
+        // 상시근로자(본 대화·예약 실행 대화)의 스킬: 에이전트에 보내는 글에만 붙인다(화면 말풍선은 사용자 글 그대로)
+        let skill = {
+            let g = self.sessions.lock().unwrap();
+            let s = g.get(key).ok_or("not_found")?;
+            let owner = s.resident.as_ref().or_else(|| s.job_of.as_deref().and_then(|rid| g.values().find_map(|o| o.resident.as_ref().filter(|r| r.rid == rid))));
+            owner.and_then(|r| skills::text(&r.skill))
+        };
+        let agent_text = match &skill {
+            Some(b) => skills::wrap(&text, b),
+            None => text.clone(),
+        };
+        log::debug!("채팅 {} 보내기: 스킬 {}", key8(key), skill.as_ref().map_or(0, String::len));
         // init 만 보고 started 가 켜져도 첫 메시지 기록 전에 끊기면 기록 파일이 없다 — 파일이 있을 때만 `--resume`.
         let has_transcript = match sn.service {
             Service::Claude => local::find_transcript(&config::claude_dir(&config::load().config), &sn.id).is_some(),
@@ -1667,7 +1756,7 @@ impl Runner {
                         started: s.started && has_transcript,
                         trusted: s.trusted,
                         turn: s.turn.clone(),
-                        text: text.clone(),
+                        text: agent_text.clone(),
                         ctl,
                     }),
                     Service::Antigravity => Start::Agy(runner_agy::Plan {
@@ -1676,7 +1765,7 @@ impl Runner {
                         mode: s.mode,
                         resume: (s.started && has_transcript).then(|| s.id.clone()), // 대화가 남지 않았으면 새로 시작(init 이 새 id 로 열쇠를 바꿈)
                         turn: s.turn.clone(),
-                        text: text.clone(),
+                        text: agent_text.clone(),
                         ctl,
                     }),
                     Service::Codex => Start::Codex,
@@ -1709,7 +1798,7 @@ impl Runner {
             Some(Start::Codex) => {
                 let rt = self.clone();
                 let key = key.to_string();
-                std::thread::spawn(move || runner_codex::send(&rt, &key, &text));
+                std::thread::spawn(move || runner_codex::send(&rt, &key, &agent_text));
             }
             None => return Err("not_allowed".into()),
         }
@@ -1855,7 +1944,7 @@ impl Runner {
     fn prune(self: &Arc<Self>) {
         let (loaded, any_active) = {
             let mut g = self.sessions.lock().unwrap();
-            g.retain(|_, s| s.state.is_active() || s.last_touch.elapsed() < PRUNE_AFTER);
+            g.retain(|_, s| s.state.is_active() || s.resident.is_some() || s.last_touch.elapsed() < PRUNE_AFTER);
             let loaded = g.values().filter(|s| s.service == Service::Codex && s.codex_loaded && !s.state.is_active() && s.last_touch.elapsed() > CODEX_IDLE).map(|s| (s.key.clone(), s.id.clone())).collect::<Vec<_>>();
             (loaded, g.values().any(|s| s.service == Service::Codex && s.state.is_active()))
         };
@@ -2061,8 +2150,8 @@ pub fn chat_history(app: AppHandle, key: String, cursor: Option<String>, limit: 
 
 /// 새 대화 만들기.
 #[tauri::command(async)]
-pub fn chat_new(app: AppHandle, service: Service, cwd: String, mode: Option<Mode>, trust_ack: Option<bool>) -> Result<Value, String> {
-    rt(&app).chat_new(service, &cwd, mode.unwrap_or_default(), trust_ack.unwrap_or(false))
+pub fn chat_new(app: AppHandle, service: Service, cwd: String, mode: Option<Mode>, trust_ack: Option<bool>, resident: Option<Resident>) -> Result<Value, String> {
+    rt(&app).chat_new(service, &cwd, mode.unwrap_or_default(), trust_ack.unwrap_or(false), resident)
 }
 
 /// 말 보내기(턴 시작).
@@ -2362,6 +2451,40 @@ mod tests {
         assert_eq!((sent[0]["key"].as_str(), sent[0]["ev"]["t"].as_str(), sent[0]["ev"]["to"].as_str()), (Some("P:antigravity:tmp-1"), Some("rekey"), Some("P:antigravity:conv-9")));
         assert_eq!(sent[1]["key"], "P:antigravity:conv-9");
         assert!(rt.is_owned("conv-9") && rt.sessions.lock().unwrap().get(&to).is_some_and(|s| s.id == "conv-9" && s.started));
+    }
+
+    /// 상시근로자는 조용해도 목록·등록부에 남고, 예약 실행 대화는 목록에서 빠져 주인 줄의 busy 로 합쳐진다.
+    #[test]
+    fn residents_always_listed_and_runs_fold_into_owner() {
+        let rt = Runner::new();
+        let mut owner = Session::new(Service::Claude, "own", PathBuf::from("."), true, Mode::Ask, String::new(), true);
+        owner.resident = Some(Resident { rid: "r1".into(), name: "나비".into(), position: "office".into(), ..Default::default() });
+        owner.last_touch = Instant::now() - PRUNE_AFTER * 2;
+        let mut run = Session::new(Service::Claude, "run", PathBuf::from("."), true, Mode::Ask, String::new(), true);
+        run.job_of = Some("r1".into());
+        run.state = S::Streaming;
+        let mut quiet = Session::new(Service::Claude, "quiet", PathBuf::from("."), true, Mode::Ask, String::new(), true);
+        quiet.last_touch = Instant::now() - PRUNE_AFTER * 2;
+        for s in [owner, run, quiet] {
+            rt.sessions.lock().unwrap().insert(s.key.clone(), s);
+        }
+        let list = rt.chat_sessions();
+        assert_eq!(list.len(), 1);
+        assert_eq!((list[0]["key"].as_str(), list[0]["busy"].as_bool(), list[0]["resident"]["name"].as_str()), (Some("L:own"), Some(true), Some("나비")));
+        rt.prune();
+        let g = rt.sessions.lock().unwrap();
+        assert!(g.contains_key("L:own") && g.contains_key("L:run") && !g.contains_key("L:quiet"));
+    }
+
+    #[test]
+    fn new_resident_checks_profile() {
+        let r = |name: &str, pos: &str, skill: chatstore::Skill| Resident { name: name.into(), position: pos.into(), skill, ..Default::default() };
+        let ok = new_resident(r(" 나비 ", "office", chatstore::Skill { preset: Some("status-report".into()), custom: Some("  ".into()) })).unwrap();
+        assert_eq!((ok.name.as_str(), ok.skill.custom.is_none(), ok.rid.len()), ("나비", true, 36));
+        assert_eq!(new_resident(r("", "office", Default::default())), Err("bad_name".into()));
+        assert_eq!(new_resident(r("a", "coder", Default::default())), Err("bad_position".into()));
+        assert_eq!(new_resident(r("a", "office", chatstore::Skill { preset: Some("nope".into()), custom: None })), Err("bad_skill".into()));
+        assert_eq!(new_resident(r("a", "office", chatstore::Skill { preset: None, custom: Some("x".repeat(skills::CUSTOM_MAX + 1)) })), Err("bad_skill".into()));
     }
 
     #[test]

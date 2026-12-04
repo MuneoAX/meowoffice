@@ -24,6 +24,9 @@ static TEAM_AT: Mutex<u64> = Mutex::new(0);
 const KEEP: Duration = Duration::from_secs(30 * 86400);
 /// 1:1 대화 정보를 남겨 두는 개수(최근 활동 순).
 const MAX_CHATS: usize = 300;
+/// 예약 실행 대화를 남겨 두는 기간·개수(실행 기록 [열기] 용).
+const KEEP_JOB_RUNS: Duration = Duration::from_secs(7 * 86400);
+const MAX_JOB_RUNS: usize = 60;
 /// 팀 채팅방 파일 크기 상한.
 const MAX_TEAM_BYTES: usize = 20 * 1024 * 1024;
 /// 회의록 한 편 크기 상한.
@@ -57,6 +60,99 @@ pub struct SavedChat {
     pub last_at: String,
     #[serde(default)]
     pub turn_no: u32,
+    /// 있으면 상시근로자 고양이의 본 대화(보관 기간·개수 정리에서 빠짐).
+    #[serde(default)]
+    pub resident: Option<Resident>,
+    /// 있으면 예약 실행용 임시 대화(주인 고양이의 `Resident::rid`) — 고양이로 보이지 않는다.
+    #[serde(default)]
+    pub job_of: Option<String>,
+}
+
+/// 상시근로자 고양이 프로필. 서비스·작업 폴더·승인 방식은 `SavedChat` 의 칸을 쓴다.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct Resident {
+    /// 바뀌지 않는 id(대화 열쇠가 바뀌어도 실행 기록이 따라감).
+    #[serde(default)]
+    pub rid: String,
+    pub name: String,
+    /// 품종(빈 값 = 열쇠로 정해짐).
+    #[serde(default)]
+    pub breed: String,
+    /// "office" | "marketing" | "planning".
+    pub position: String,
+    /// 예약 실행을 본 대화에 이어서(기본 false = 실행마다 새 대화).
+    #[serde(default)]
+    pub keep: bool,
+    #[serde(default)]
+    pub paused: bool,
+    #[serde(default)]
+    pub skill: Skill,
+    #[serde(default)]
+    pub jobs: Vec<Job>,
+    /// 최근 실행 기록(최신이 뒤).
+    #[serde(default)]
+    pub runs: Vec<Run>,
+}
+
+/// 고른 스킬: 프리셋 id 하나 또는 직접 입력(둘 다 없으면 스킬 없음).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct Skill {
+    #[serde(default)]
+    pub preset: Option<String>,
+    #[serde(default)]
+    pub custom: Option<String>,
+}
+
+/// 예약 작업.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Job {
+    pub id: String,
+    pub title: String,
+    pub prompt: String,
+    pub when: When,
+    #[serde(default)]
+    pub on: bool,
+    /// 처리한 마지막 예정 시각(지역 벽시계 `%Y-%m-%dT%H:%M`).
+    #[serde(default)]
+    pub last: String,
+    /// 연속 실패 수.
+    #[serde(default)]
+    pub fails: u8,
+}
+
+/// 예약 종류(cron 식 없이 세 가지만).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum When {
+    /// 간격(분).
+    Every { min: u32 },
+    /// 매일·요일 시각(`HH:MM`, days 는 0=일…6=토, 비면 매일).
+    At {
+        hm: String,
+        #[serde(default)]
+        days: Vec<u8>,
+    },
+    /// 한 번(지역 시각 `%Y-%m-%dT%H:%M`).
+    Once { at: String },
+}
+
+/// 실행 기록 한 줄. `result` = running | done | failed | interrupted | skipped_missed | skipped_busy | skipped_cap | skipped_talking.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct Run {
+    pub job: String,
+    pub due: String,
+    #[serde(default)]
+    pub started: String,
+    #[serde(default)]
+    pub ended: Option<String>,
+    pub result: String,
+    #[serde(default)]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub denied: u32,
+    /// 실행한 대화 열쇠(끝날 때의 열쇠).
+    #[serde(default)]
+    pub key: String,
 }
 
 /// `chats.json` 의 모양.
@@ -116,9 +212,21 @@ pub fn since(iso: &str) -> Duration {
 /// - `v`: 대화 정보들
 /// - `age`: 시각 문자열 → 흐른 시간(시험에서 바꿔 끼움)
 fn prune_with(v: &mut Vec<SavedChat>, age: impl Fn(&str) -> Duration) {
-    v.retain(|c| !c.id.is_empty() && age(&c.last_at) < KEEP);
+    // 상시근로자 본 대화는 늘 남기고, 예약 실행 대화는 따로 적게(사용자 대화 300개 몫을 밀어내지 않게)
+    v.retain(|c| !c.id.is_empty() && (c.resident.is_some() || age(&c.last_at) < if c.job_of.is_some() { KEEP_JOB_RUNS } else { KEEP }));
     v.sort_by(|a, b| b.last_at.cmp(&a.last_at));
-    v.truncate(MAX_CHATS);
+    let (mut chats, mut runs) = (0, 0);
+    v.retain(|c| match (&c.resident, &c.job_of) {
+        (Some(_), _) => true,
+        (None, Some(_)) => {
+            runs += 1;
+            runs <= MAX_JOB_RUNS
+        }
+        _ => {
+            chats += 1;
+            chats <= MAX_CHATS
+        }
+    });
 }
 
 /// 저장된 1:1 대화 정보(없거나 못 읽으면 빈 목록).
@@ -179,7 +287,7 @@ pub fn team_store_save(data: String) -> Result<(), String> {
 }
 
 /// 파일 이름에 쓸 수 없는 글자를 빼고 앞 40자만.
-fn safe_name(s: &str) -> String {
+pub(crate) fn safe_name(s: &str) -> String {
     let t: String = s
         .chars()
         .map(|c| if c.is_control() || matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { ' ' } else { c })
@@ -271,6 +379,8 @@ mod tests {
             started_at: last_at.into(),
             last_at: last_at.into(),
             turn_no: 1,
+            resident: None,
+            job_of: None,
         }
     }
 
@@ -294,7 +404,36 @@ mod tests {
         let back: SavedChat = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
         assert_eq!(back, c);
         let min: SavedChat = serde_json::from_str(r#"{"service":"codex","id":"t1","cwd":"/w","started_at":"x","last_at":"x"}"#).unwrap();
-        assert_eq!((min.mode, min.turn_no, min.fork_src), (Mode::Ask, 0, None));
+        assert_eq!((min.mode, min.turn_no, min.fork_src, min.resident, min.job_of), (Mode::Ask, 0, None, None, None));
+        let mut r = chat("r", "2026-01-01T00:00:00Z");
+        let job = Job { id: "j".into(), title: "t".into(), prompt: "p".into(), when: When::At { hm: "09:00".into(), days: vec![1] }, on: true, last: String::new(), fails: 0 };
+        r.resident = Some(Resident { rid: "r1".into(), name: "나비".into(), position: "office".into(), jobs: vec![job], ..Default::default() });
+        let back: SavedChat = serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
+        assert_eq!(back, r);
+        let w: When = serde_json::from_str(r#"{"kind":"every","min":30}"#).unwrap();
+        assert_eq!(w, When::Every { min: 30 });
+    }
+
+    #[test]
+    fn prune_keeps_residents_and_caps_job_runs() {
+        let mut res = chat("res", "2025-01-01T00:00:00Z");
+        res.resident = Some(Resident { rid: "r1".into(), name: "n".into(), position: "office".into(), ..Default::default() });
+        let mut v = vec![res, chat("old", "2025-01-01T00:00:00Z")];
+        for i in 0..MAX_JOB_RUNS + 3 {
+            let mut c = chat(&format!("j{i:03}"), &format!("2026-01-01T00:{:02}:00Z", i % 60));
+            c.job_of = Some("r1".into());
+            v.push(c);
+        }
+        // 2025 = 30일 넘음: 상주 대화만 남고 실행 대화는 개수 상한
+        prune_with(&mut v, |t| if t.starts_with("2025") { KEEP * 2 } else { Duration::ZERO });
+        assert!(v.iter().any(|c| c.id == "res") && !v.iter().any(|c| c.id == "old"));
+        assert_eq!(v.iter().filter(|c| c.job_of.is_some()).count(), MAX_JOB_RUNS);
+        // 실행 대화는 7일, 사용자 대화는 30일
+        let mut run = chat("jold", "x");
+        run.job_of = Some("r1".into());
+        let mut v2 = vec![run, chat("u", "x")];
+        prune_with(&mut v2, |_| KEEP_JOB_RUNS * 2);
+        assert_eq!(v2.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["u"]);
     }
 
     #[test]

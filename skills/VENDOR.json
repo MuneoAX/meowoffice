@@ -1,0 +1,72 @@
+[
+  {
+    "name": "meow-status-report",
+    "repo": "anthropics/knowledge-work-plugins",
+    "commit": "93a4bd1e3f6d2fcdb8a826e036fe4a2c2fa006c6",
+    "path": "operations/skills/status-report/SKILL.md",
+    "license": "Apache-2.0",
+    "license_from": "product-management/LICENSE (operations/ has none; root LICENSE has stray text appended)",
+    "modified": true,
+    "changes": "frontmatter replaced (name, description, license, metadata); command usage, connector-only and cross-skill reference sections removed"
+  },
+  {
+    "name": "meow-process-doc",
+    "repo": "anthropics/knowledge-work-plugins",
+    "commit": "93a4bd1e3f6d2fcdb8a826e036fe4a2c2fa006c6",
+    "path": "operations/skills/process-doc/SKILL.md",
+    "license": "Apache-2.0",
+    "license_from": "product-management/LICENSE (operations/ has none; root LICENSE has stray text appended)",
+    "modified": true,
+    "changes": "frontmatter replaced (name, description, license, metadata); command usage, connector-only and cross-skill reference sections removed"
+  },
+  {
+    "name": "meow-stakeholder-update",
+    "repo": "anthropics/knowledge-work-plugins",
+    "commit": "93a4bd1e3f6d2fcdb8a826e036fe4a2c2fa006c6",
+    "path": "product-management/skills/stakeholder-update/SKILL.md",
+    "license": "Apache-2.0",
+    "license_from": "product-management/LICENSE",
+    "modified": true,
+    "changes": "frontmatter replaced (name, description, license, metadata); command usage, connector-only and cross-skill reference sections removed; no-connector input list kept as step 3"
+  },
+  {
+    "name": "meow-write-spec",
+    "repo": "anthropics/knowledge-work-plugins",
+    "commit": "93a4bd1e3f6d2fcdb8a826e036fe4a2c2fa006c6",
+    "path": "product-management/skills/write-spec/SKILL.md",
+    "license": "Apache-2.0",
+    "license_from": "product-management/LICENSE",
+    "modified": true,
+    "changes": "frontmatter replaced (name, description, license, metadata); command usage, connector-only and cross-skill reference sections removed; steps renumbered"
+  },
+  {
+    "name": "meow-pre-mortem",
+    "repo": "phuryn/pm-skills",
+    "commit": "9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef",
+    "path": "pm-execution/skills/pre-mortem/SKILL.md",
+    "license": "MIT",
+    "license_from": "LICENSE",
+    "modified": true,
+    "changes": "frontmatter replaced; $ARGUMENTS reworded; file-save step and other-skill mention removed"
+  },
+  {
+    "name": "meow-copywriting",
+    "repo": "coreyhaines31/marketingskills",
+    "commit": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "path": "skills/copywriting/SKILL.md",
+    "license": "MIT",
+    "license_from": "LICENSE",
+    "modified": true,
+    "changes": "frontmatter replaced; context-file check, references/ links, related-skill sections removed"
+  },
+  {
+    "name": "meow-content-strategy",
+    "repo": "coreyhaines31/marketingskills",
+    "commit": "68882ca594fc09dccb6385118df4b06ded66a26e",
+    "path": "skills/content-strategy/SKILL.md",
+    "license": "MIT",
+    "license_from": "LICENSE",
+    "modified": true,
+    "changes": "frontmatter replaced; context-file check, references/ links, related-skill mentions and the reference-dependent \"Create Once, Distribute Twice\" section removed (size)"
+  }
+]

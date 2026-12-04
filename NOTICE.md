@@ -26,3 +26,13 @@ The MIT license of this repository grants no rights to these trademarks.
 - Kenney 모델(가구·자연·생존·배) — CC0, [assets/licenses/](assets/licenses/)
 - Poly Haven 텍스처, OpenGameArt 소리 — CC0, [assets/licenses/](assets/licenses/)
 - Babylon.js — Apache-2.0, [ui/vendor/babylon/license.md](ui/vendor/babylon/license.md)
+
+## 스킬 프리셋 (`skills/`)
+
+상시근로자 고양이의 스킬 프리셋은 아래 공개 저장소의 글 스킬을 고정 커밋에서 받아 다듬은 것입니다. 각 폴더에 원본 라이선스(`LICENSE.txt`)를 함께 두었고, 저장소·커밋·원본 경로·바꾼 내용은 [skills/VENDOR.json](skills/VENDOR.json) 에 적었습니다.
+
+| 프리셋 | 원본 | 라이선스 |
+|---|---|---|
+| meow-status-report, meow-process-doc, meow-stakeholder-update, meow-write-spec | [anthropics/knowledge-work-plugins](https://github.com/anthropics/knowledge-work-plugins) @ `93a4bd1e3f6d` | Apache-2.0 — 수정함(커넥터·명령 절 제거, frontmatter 교체) |
+| meow-copywriting, meow-content-strategy | [coreyhaines31/marketingskills](https://github.com/coreyhaines31/marketingskills) @ `68882ca594fc` | MIT, Copyright (c) 2025 Corey Haines |
+| meow-pre-mortem | [phuryn/pm-skills](https://github.com/phuryn/pm-skills) @ `9af7bfd0bc47` | MIT, Copyright (c) 2026 Pawel Huryn |

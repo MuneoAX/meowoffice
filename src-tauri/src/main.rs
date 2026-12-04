@@ -56,6 +56,7 @@ mod runner;
 mod runner_agy;
 mod runner_claude;
 mod runner_codex;
+mod skills;
 #[cfg(target_os = "macos")]
 mod shellpath;
 mod sysstat;
@@ -4022,6 +4023,7 @@ fn main() {
             runner::chat_takeover,
             runner::chat_close,
             chatstore::team_store_load,
+            skills::skill_presets,
             chatstore::team_store_save,
             chatstore::minutes_save,
             chatstore::minutes_open,

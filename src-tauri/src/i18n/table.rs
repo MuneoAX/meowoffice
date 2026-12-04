@@ -173,4 +173,5 @@ pub const TABLE: &[(&str, &str, &str, &str)] = &[
     ("update.up_to_date", "이미 최신 버전입니다", "You are already on the latest version", "すでに最新バージョンです"),
     ("chat.images", "[그림 {n}장]", "[{n} image(s)]", "[画像 {n}枚]"),
     ("chat.file_edit", "파일 수정", "File edit", "ファイルの編集"),
+    ("skill.reply_lang", "답은 한국어로 쓰세요.", "Write your answer in English.", "回答は日本語で書いてください。"),
 ];
