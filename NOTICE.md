@@ -34,6 +34,7 @@ The MIT license of this repository grants no rights to these trademarks.
 | 프리셋 | 원본 | 라이선스 |
 |---|---|---|
 | meow-status-report, meow-process-doc, meow-stakeholder-update, meow-write-spec | [anthropics/knowledge-work-plugins](https://github.com/anthropics/knowledge-work-plugins) @ `93a4bd1e3f6d` | Apache-2.0 — 수정함(커넥터·명령 절 제거, frontmatter 교체) |
+| meow-draft-response, meow-ticket-triage, meow-kb-article, meow-variance-analysis, meow-close-management, meow-reconciliation, meow-onboarding, meow-performance-review, meow-interview-prep, meow-review-contract, meow-triage-nda, meow-legal-risk-assessment, meow-risk-assessment | [anthropics/knowledge-work-plugins](https://github.com/anthropics/knowledge-work-plugins) @ `93a4bd1e3f6d` | Apache-2.0 — 수정함(frontmatter 교체, 일부는 명령·커넥터·로컬 설정 파일 절 제거) |
 | meow-copywriting, meow-content-strategy | [coreyhaines31/marketingskills](https://github.com/coreyhaines31/marketingskills) @ `68882ca594fc` | MIT, Copyright (c) 2025 Corey Haines |
-| meow-pre-mortem | [phuryn/pm-skills](https://github.com/phuryn/pm-skills) @ `9af7bfd0bc47` | MIT, Copyright (c) 2026 Pawel Huryn |
+| meow-pre-mortem, meow-summarize-meeting, meow-brainstorm-okrs | [phuryn/pm-skills](https://github.com/phuryn/pm-skills) @ `9af7bfd0bc47` | MIT, Copyright (c) 2026 Pawel Huryn |
 | meow-svg-diagram | 이 저장소에서 직접 작성(맞는 공개 스킬 없음) | MIT (이 저장소 LICENSE) |

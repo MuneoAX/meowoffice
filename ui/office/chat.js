@@ -948,7 +948,7 @@ const OfficeChat = (() => {
 
   // ── 새 대화 창 ──────────────────────────────────────────
   let modal = null, opening = false;
-  const RES_SKILL = { office: 'status-report', marketing: 'copywriting', planning: 'write-spec', designer: 'svg-diagram' }; // 포지션별 기본 스킬 프리셋
+  const RES_SKILL = { office: 'status-report', marketing: 'copywriting', planning: 'write-spec', designer: 'svg-diagram', support: 'draft-response', finance: 'variance-analysis', hr: 'onboarding', legal: 'review-contract', management: 'summarize-meeting' }; // 포지션별 기본 스킬 프리셋
   const CUSTOM_MAX = 8192; // 직접 입력 스킬 상한(바이트, Rust skills::CUSTOM_MAX 와 같음)
   const LOAD = typeof OfficeLoading !== 'undefined' ? OfficeLoading : null; // 공통 로딩 표시 (loading.js)
   /**
@@ -1238,7 +1238,7 @@ const OfficeChat = (() => {
       card.appendChild(nm);
       card.appendChild(el('div', 'chat-lb', tr('resident.position')));
       const ps = el('div', 'chat-modes');
-      for (const p of ['office', 'marketing', 'planning', 'designer']) {
+      for (const p of ['office', 'marketing', 'planning', 'designer', 'support', 'finance', 'hr', 'legal', 'management']) {
         const b = el('button', 'chat-mode' + (st.pos === p ? ' on' : ''), tr('resident.pos.' + p)); b.type = 'button';
         b.addEventListener('click', () => { st.pos = p; if (!st.skillSet) st.skill = RES_SKILL[p]; paint(); });
         ps.appendChild(b);

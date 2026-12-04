@@ -78,5 +78,155 @@
     "license_from": "LICENSE (this repository)",
     "modified": false,
     "changes": "written for Meowffice (no suitable MIT/Apache public skill found: the only MIT candidate had no adoption)"
+  },
+  {
+    "name": "meow-variance-analysis",
+    "repo": "anthropics/knowledge-work-plugins",
+    "commit": "93a4bd1e3f6d2fcdb8a826e036fe4a2c2fa006c6",
+    "path": "finance/skills/variance-analysis/SKILL.md",
+    "license": "Apache-2.0",
+    "license_from": "finance/LICENSE",
+    "modified": true,
+    "changes": "frontmatter replaced (name, description, license, metadata); body unchanged"
+  },
+  {
+    "name": "meow-close-management",
+    "repo": "anthropics/knowledge-work-plugins",
+    "commit": "93a4bd1e3f6d2fcdb8a826e036fe4a2c2fa006c6",
+    "path": "finance/skills/close-management/SKILL.md",
+    "license": "Apache-2.0",
+    "license_from": "finance/LICENSE",
+    "modified": true,
+    "changes": "frontmatter replaced (name, description, license, metadata); body unchanged"
+  },
+  {
+    "name": "meow-reconciliation",
+    "repo": "anthropics/knowledge-work-plugins",
+    "commit": "93a4bd1e3f6d2fcdb8a826e036fe4a2c2fa006c6",
+    "path": "finance/skills/reconciliation/SKILL.md",
+    "license": "Apache-2.0",
+    "license_from": "finance/LICENSE",
+    "modified": true,
+    "changes": "frontmatter replaced (name, description, license, metadata); body unchanged"
+  },
+  {
+    "name": "meow-draft-response",
+    "repo": "anthropics/knowledge-work-plugins",
+    "commit": "93a4bd1e3f6d2fcdb8a826e036fe4a2c2fa006c6",
+    "path": "customer-support/skills/draft-response/SKILL.md",
+    "license": "Apache-2.0",
+    "license_from": "customer-support/LICENSE",
+    "modified": true,
+    "changes": "frontmatter replaced (name, description, license, metadata); command usage, CONNECTORS.md pointer, connector-only lookups and cross-skill command mention removed (inputs now come from the user)"
+  },
+  {
+    "name": "meow-ticket-triage",
+    "repo": "anthropics/knowledge-work-plugins",
+    "commit": "93a4bd1e3f6d2fcdb8a826e036fe4a2c2fa006c6",
+    "path": "customer-support/skills/ticket-triage/SKILL.md",
+    "license": "Apache-2.0",
+    "license_from": "customer-support/LICENSE",
+    "modified": true,
+    "changes": "frontmatter replaced (name, description, license, metadata); command usage, CONNECTORS.md pointer, connector-only lookups and cross-skill command mention removed (inputs now come from the user)"
+  },
+  {
+    "name": "meow-kb-article",
+    "repo": "anthropics/knowledge-work-plugins",
+    "commit": "93a4bd1e3f6d2fcdb8a826e036fe4a2c2fa006c6",
+    "path": "customer-support/skills/kb-article/SKILL.md",
+    "license": "Apache-2.0",
+    "license_from": "customer-support/LICENSE",
+    "modified": true,
+    "changes": "frontmatter replaced (name, description, license, metadata); command usage, CONNECTORS.md pointer, connector-only lookups and cross-skill command mention removed (inputs now come from the user)"
+  },
+  {
+    "name": "meow-onboarding",
+    "repo": "anthropics/knowledge-work-plugins",
+    "commit": "93a4bd1e3f6d2fcdb8a826e036fe4a2c2fa006c6",
+    "path": "human-resources/skills/onboarding/SKILL.md",
+    "license": "Apache-2.0",
+    "license_from": "product-management/LICENSE (human-resources/ has none; root LICENSE has stray text appended)",
+    "modified": true,
+    "changes": "frontmatter replaced (name, description, license, metadata); command usage, CONNECTORS.md pointer and \"If Connectors Available\" section removed"
+  },
+  {
+    "name": "meow-performance-review",
+    "repo": "anthropics/knowledge-work-plugins",
+    "commit": "93a4bd1e3f6d2fcdb8a826e036fe4a2c2fa006c6",
+    "path": "human-resources/skills/performance-review/SKILL.md",
+    "license": "Apache-2.0",
+    "license_from": "product-management/LICENSE (human-resources/ has none; root LICENSE has stray text appended)",
+    "modified": true,
+    "changes": "frontmatter replaced (name, description, license, metadata); command usage, CONNECTORS.md pointer and \"If Connectors Available\" section removed; command-mode block rewritten as a mode list"
+  },
+  {
+    "name": "meow-interview-prep",
+    "repo": "anthropics/knowledge-work-plugins",
+    "commit": "93a4bd1e3f6d2fcdb8a826e036fe4a2c2fa006c6",
+    "path": "human-resources/skills/interview-prep/SKILL.md",
+    "license": "Apache-2.0",
+    "license_from": "product-management/LICENSE (human-resources/ has none; root LICENSE has stray text appended)",
+    "modified": true,
+    "changes": "frontmatter replaced (name, description, license, metadata); body unchanged"
+  },
+  {
+    "name": "meow-review-contract",
+    "repo": "anthropics/knowledge-work-plugins",
+    "commit": "93a4bd1e3f6d2fcdb8a826e036fe4a2c2fa006c6",
+    "path": "legal/skills/review-contract/SKILL.md",
+    "license": "Apache-2.0",
+    "license_from": "legal/LICENSE",
+    "modified": true,
+    "changes": "frontmatter replaced (name, description, license, metadata); command usage, CONNECTORS.md pointer and local playbook file lookup removed (playbook is asked from the user); CLM routing step removed; input format list and duplicate redline field list shortened (size)"
+  },
+  {
+    "name": "meow-triage-nda",
+    "repo": "anthropics/knowledge-work-plugins",
+    "commit": "93a4bd1e3f6d2fcdb8a826e036fe4a2c2fa006c6",
+    "path": "legal/skills/triage-nda/SKILL.md",
+    "license": "Apache-2.0",
+    "license_from": "legal/LICENSE",
+    "modified": true,
+    "changes": "frontmatter replaced (name, description, license, metadata); command usage, CONNECTORS.md pointer and local playbook file lookup removed (playbook is asked from the user)"
+  },
+  {
+    "name": "meow-legal-risk-assessment",
+    "repo": "anthropics/knowledge-work-plugins",
+    "commit": "93a4bd1e3f6d2fcdb8a826e036fe4a2c2fa006c6",
+    "path": "legal/skills/legal-risk-assessment/SKILL.md",
+    "license": "Apache-2.0",
+    "license_from": "legal/LICENSE",
+    "modified": true,
+    "changes": "frontmatter replaced (name, description, license, metadata); body unchanged"
+  },
+  {
+    "name": "meow-summarize-meeting",
+    "repo": "phuryn/pm-skills",
+    "commit": "9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef",
+    "path": "pm-execution/skills/summarize-meeting/SKILL.md",
+    "license": "MIT",
+    "license_from": "LICENSE",
+    "modified": true,
+    "changes": "frontmatter replaced; $ARGUMENTS reworded; file-save step removed"
+  },
+  {
+    "name": "meow-brainstorm-okrs",
+    "repo": "phuryn/pm-skills",
+    "commit": "9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef",
+    "path": "pm-execution/skills/brainstorm-okrs/SKILL.md",
+    "license": "MIT",
+    "license_from": "LICENSE",
+    "modified": true,
+    "changes": "frontmatter replaced; $ARGUMENTS reworded; file-save step removed"
+  },
+  {
+    "name": "meow-risk-assessment",
+    "repo": "anthropics/knowledge-work-plugins",
+    "commit": "93a4bd1e3f6d2fcdb8a826e036fe4a2c2fa006c6",
+    "path": "operations/skills/risk-assessment/SKILL.md",
+    "license": "Apache-2.0",
+    "license_from": "product-management/LICENSE (operations/ has none; root LICENSE has stray text appended)",
+    "modified": true,
+    "changes": "frontmatter replaced (name, description, license, metadata); body unchanged"
   }
 ]

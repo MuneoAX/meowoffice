@@ -11,7 +11,7 @@ const OfficeResident = (() => {
   const btn = (cls, text, fn) => { const b = el('button', cls, text); b.type = 'button'; b.addEventListener('click', fn); return b; };
   const toast = (m) => { if (typeof ui !== 'undefined' && ui.toast) ui.toast(m); };
   const CUSTOM_MAX = 8192; // 직접 입력 스킬 상한(바이트, Rust skills::CUSTOM_MAX)
-  const RES_SKILL = { office: 'status-report', marketing: 'copywriting', planning: 'write-spec', designer: 'svg-diagram' }; // 포지션별 기본 스킬(chat.js 새 대화 창과 같음)
+  const RES_SKILL = { office: 'status-report', marketing: 'copywriting', planning: 'write-spec', designer: 'svg-diagram', support: 'draft-response', finance: 'variance-analysis', hr: 'onboarding', legal: 'review-contract', management: 'summarize-meeting' }; // 포지션별 기본 스킬(chat.js 새 대화 창과 같음)
   /** 지역 시각 yyyy-MM-ddTHH:mm (datetime-local 값) */
   const localStamp = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
   let box = null, key = null, data = null, presets = null, edit = null, timer = 0, cb = {};
@@ -61,7 +61,7 @@ const OfficeResident = (() => {
     w.appendChild(nm);
     w.appendChild(el('div', 'chat-lb', tr('resident.position')));
     const ps = el('div', 'chat-modes');
-    for (const p of ['office', 'marketing', 'planning', 'designer']) {
+    for (const p of ['office', 'marketing', 'planning', 'designer', 'support', 'finance', 'hr', 'legal', 'management']) {
       const b = btn('chat-mode' + (d.position === p ? ' on' : ''), tr('resident.pos.' + p), () => {
         if (sel.value === RES_SKILL[d.position] && RES_SKILL[p]) { sel.value = RES_SKILL[p]; cu.hidden = true; } // 예전 포지션 기본 스킬 그대로였을 때만 새 기본값으로(직접 고른 스킬은 둠)
         d.position = p; for (const x of ps.children) x.classList.toggle('on', x === b);

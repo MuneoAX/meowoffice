@@ -80,7 +80,7 @@ pub struct Resident {
     /// 품종(빈 값 = 열쇠로 정해짐).
     #[serde(default)]
     pub breed: String,
-    /// "office" | "marketing" | "planning" | "designer".
+    /// "office" | "marketing" | "planning" | "designer" | "support" | "finance" | "hr" | "legal" | "management" (id 는 저장값이라 바꾸지 않음, 표시 이름은 i18n).
     pub position: String,
     /// 예약 실행을 본 대화에 이어서(기본 false = 실행마다 새 대화).
     #[serde(default)]

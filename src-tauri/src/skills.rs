@@ -17,6 +17,21 @@ const PRESETS: &[(&str, &str)] = &[
     ("write-spec", include_str!("../../skills/meow-write-spec/SKILL.md")),
     ("pre-mortem", include_str!("../../skills/meow-pre-mortem/SKILL.md")),
     ("svg-diagram", include_str!("../../skills/meow-svg-diagram/SKILL.md")),
+    ("draft-response", include_str!("../../skills/meow-draft-response/SKILL.md")),
+    ("ticket-triage", include_str!("../../skills/meow-ticket-triage/SKILL.md")),
+    ("kb-article", include_str!("../../skills/meow-kb-article/SKILL.md")),
+    ("variance-analysis", include_str!("../../skills/meow-variance-analysis/SKILL.md")),
+    ("close-management", include_str!("../../skills/meow-close-management/SKILL.md")),
+    ("reconciliation", include_str!("../../skills/meow-reconciliation/SKILL.md")),
+    ("onboarding", include_str!("../../skills/meow-onboarding/SKILL.md")),
+    ("performance-review", include_str!("../../skills/meow-performance-review/SKILL.md")),
+    ("interview-prep", include_str!("../../skills/meow-interview-prep/SKILL.md")),
+    ("review-contract", include_str!("../../skills/meow-review-contract/SKILL.md")),
+    ("triage-nda", include_str!("../../skills/meow-triage-nda/SKILL.md")),
+    ("legal-risk-assessment", include_str!("../../skills/meow-legal-risk-assessment/SKILL.md")),
+    ("summarize-meeting", include_str!("../../skills/meow-summarize-meeting/SKILL.md")),
+    ("brainstorm-okrs", include_str!("../../skills/meow-brainstorm-okrs/SKILL.md")),
+    ("risk-assessment", include_str!("../../skills/meow-risk-assessment/SKILL.md")),
 ];
 
 /// 직접 입력 스킬 길이 상한(바이트).

@@ -965,13 +965,13 @@ fn new_resident(r: Resident) -> Result<Resident, String> {
     Ok(Resident { rid: new_uuid(), keep: false, paused: false, jobs: Vec::new(), runs: Vec::new(), day: String::new(), day_runs: 0, ..check_profile(r)? })
 }
 
-/// 상시근로자 프로필 검사·정리(이름 1~40자, 포지션 4종, 스킬 프리셋 또는 직접 입력 8KB). 이름·포지션·스킬만 바꿔 돌려준다.
+/// 상시근로자 프로필 검사·정리(이름 1~40자, 포지션 9종, 스킬 프리셋 또는 직접 입력 8KB). 이름·포지션·스킬만 바꿔 돌려준다.
 pub fn check_profile(r: Resident) -> Result<Resident, String> {
     let name = r.name.trim().to_string();
     if name.is_empty() || name.chars().count() > 40 {
         return Err("bad_name".into());
     }
-    if !["office", "marketing", "planning", "designer"].contains(&r.position.as_str()) {
+    if !["office", "marketing", "planning", "designer", "support", "finance", "hr", "legal", "management"].contains(&r.position.as_str()) {
         return Err("bad_position".into());
     }
     let mut skill = r.skill;
