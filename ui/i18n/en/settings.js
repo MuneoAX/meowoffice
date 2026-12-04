@@ -141,6 +141,8 @@ I18N.add('en', {
   "settings.info.dev.company.name": "Muneo AI Co., Ltd.",
   "settings.info.dev.web": "Website",
   "settings.info.dev.contact": "Contact",
+  "settings.info.dev.thanks": "Special thanks",
+  "settings.info.dev.thanks.what": "(cat character design)",
   "settings.info.config": "Settings file",
   "settings.log.title": "Logs",
   "settings.log.desc": "Today's and yesterday's logs are kept. If something's wrong, use [Send] to report it right away, or export the logs and send them to us.",

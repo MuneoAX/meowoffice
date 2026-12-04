@@ -141,6 +141,8 @@ I18N.add('ko', {
   "settings.info.dev.company.name": "주식회사 문어AI <span class=\"kv-sub\">Muneo AI Co., Ltd.</span>",
   "settings.info.dev.web": "웹사이트",
   "settings.info.dev.contact": "문의",
+  "settings.info.dev.thanks": "Special thanks",
+  "settings.info.dev.thanks.what": "(고양이 캐릭터 디자인)",
   "settings.info.config": "설정 파일",
   "settings.log.title": "로그",
   "settings.log.desc": "오늘·어제분을 보관합니다. 문제가 있으면 [보내기]로 바로 접수하거나, 내보내기로 저장해 보내 주세요.",

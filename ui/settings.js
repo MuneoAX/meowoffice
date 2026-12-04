@@ -348,6 +348,7 @@ const MeowSettings = (() => {
                   <dt data-i18n="settings.info.dev.company"></dt><dd data-i18n-html="settings.info.dev.company.name"></dd>
                   <dt data-i18n="settings.info.dev.web"></dt><dd><a href="https://muneo.co.kr" class="kv-link" id="dev-web"><i class="ic ic-link"></i>muneo.co.kr</a></dd>
                   <dt data-i18n="settings.info.dev.contact"></dt><dd><a href="https://github.com/MuneoAX/meowoffice/issues" class="kv-link" id="dev-mail"><i class="ic ic-link"></i>GitHub Issues</a></dd>
+                  <dt data-i18n="settings.info.dev.thanks"></dt><dd><a href="https://www.threads.com/@yoonbang.ai" class="kv-link" id="dev-thanks"><i class="ic ic-link"></i>@yoonbang.ai</a> <span data-i18n="settings.info.dev.thanks.what"></span></dd>
                 </dl>
               </div>
               <div class="set-card">
@@ -1107,6 +1108,12 @@ const MeowSettings = (() => {
      * @returns {void}
      * @see Tauri 명령 open_url
      */
+    // Special thanks: 고양이 캐릭터 디자인을 도와준 분의 Threads 계정
+    $("dev-thanks").addEventListener("click", (e) => {
+      if (!invoke) return;
+      e.preventDefault();
+      invoke("open_url", { url: "https://www.threads.com/@yoonbang.ai" }).catch((err) => toast(String(err)));
+    });
     $("dev-web").addEventListener("click", (e) => {
       if (!invoke) return;
       e.preventDefault();

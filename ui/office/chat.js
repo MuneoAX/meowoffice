@@ -809,13 +809,38 @@ const OfficeChat = (() => {
    * 대화 닫기 (chat_close). 답변 중이면 거부된다.
    * @returns {Promise<void>}
    */
+  /**
+   * 앱 안 확인 창. window.confirm 은 macOS 웹뷰에서 뜨지 않고 false 를 돌려줘 직접 그린다.
+   * @param {string} msg 물을 말
+   * @param {string} okLabel 확인 단추 글
+   * @returns {Promise<boolean>} 확인이면 true, 취소·바깥 클릭·Esc 면 false
+   */
+  function ask(msg, okLabel) {
+    return new Promise((resolve) => {
+      const ov = el('div', 'chat-modal'), card = el('div', 'chat-modal-c');
+      ov.style.cssText = 'position:fixed;z-index:1000'; // 도크·위젯 위에
+      card.setAttribute('role', 'alertdialog'); card.setAttribute('aria-modal', 'true');
+      card.appendChild(el('p', 'chat-ask', msg));
+      const acts = el('div', 'chat-modal-a');
+      const no = el('button', 'chat-btn', tr('chat.new.cancel')); no.type = 'button';
+      const yes = el('button', 'chat-btn pri', okLabel); yes.type = 'button';
+      acts.append(no, yes); card.appendChild(acts); ov.appendChild(card);
+      const done = (ok) => { document.removeEventListener('keydown', onKey, true); ov.remove(); resolve(ok); };
+      const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); done(false); } };
+      no.addEventListener('click', () => done(false)); yes.addEventListener('click', () => done(true));
+      ov.addEventListener('click', (e) => { if (e.target === ov) done(false); });
+      document.addEventListener('keydown', onKey, true);
+      document.body.appendChild(ov); no.focus();
+    });
+  }
+  window.meowAsk = ask; // resident.js 의 업무 삭제 확인도 같은 창을 쓴다
   async function doClose() {
     const key = cur; // 대화 탭을 한 번도 안 열어 모델이 없어도(예약 탭에서 해고) 닫는다
     if (!key) return;
     const s = S.get(key);
     if (s && isBusy(s)) { o.toast(tr('chat.close.busy')); return; }
     const ci = o.chatInfo ? o.chatInfo(key) : null;
-    if (ci && ci.resident && !confirm(tr('resident.fire.confirm', { name: ci.resident.name }))) return; // 상시근로자 닫기 = 해고(프로필·예약도 지워짐)
+    if (ci && ci.resident && !(await ask(tr('resident.fire.confirm', { name: ci.resident.name }), tr('resident.fire')))) return; // 상시근로자 닫기 = 해고(프로필·예약도 지워짐)
     try { await o.invoke('chat_close', { key }); S.delete(key); if (o.onChanged) o.onChanged(key); if (o.onClose) o.onClose(); hide(); } catch (e) { bad('close', e); o.toast(tr('chat.close.busy')); }
   }
 

@@ -141,6 +141,8 @@ I18N.add('ja', {
   "settings.info.dev.company.name": "Muneo AI Co., Ltd.",
   "settings.info.dev.web": "ウェブサイト",
   "settings.info.dev.contact": "お問い合わせ",
+  "settings.info.dev.thanks": "Special thanks",
+  "settings.info.dev.thanks.what": "(猫キャラクターデザイン)",
   "settings.info.config": "設定ファイル",
   "settings.log.title": "ログ",
   "settings.log.desc": "今日と昨日の分を保管します。問題がある場合は [送信] からそのまま報告するか、エクスポートして保存したものを送ってください。",

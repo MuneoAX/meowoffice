@@ -120,7 +120,7 @@ const OfficeResident = (() => {
       a.append(
         btn('chat-link', tr('resident.job.run_now'), async () => { try { await inv('resident_run', { key, job: j.id }); toast(tr('resident.job.started')); refresh(); } catch (e) { toast(errMsg(e)); } }),
         btn('chat-link', tr('resident.job.edit'), () => { edit = { i, j: JSON.parse(JSON.stringify(j)) }; paint(); }),
-        btn('chat-link', tr('resident.job.delete'), () => { if (!confirm(tr('resident.job.delete_confirm', { title: j.title }))) return; const d = copy(); d.jobs.splice(i, 1); save(d); }),
+        btn('chat-link', tr('resident.job.delete'), async () => { if (!(await window.meowAsk(tr('resident.job.delete_confirm', { title: j.title }), tr('resident.job.delete')))) return; const d = copy(); d.jobs.splice(i, 1); save(d); }),
       );
       row.append(on, txt, a);
       w.appendChild(row);
