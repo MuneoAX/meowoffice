@@ -1,10 +1,10 @@
 /**
  * @file 사무실 위 화면 구성 (시안: design/AI 코딩 에이전트 가상 오피스 대시보드.png).
  * - 왼쪽: 현황(활성 세션 수 + 추이, 사용 한도 고리·막대, 프로젝트별 세션 수)
- * - 오른쪽 위: Live · 날짜·시각 · 결재/간식/소리/화질/전체 화면 · 오른쪽: 업무 현황(고양이마다 지금 하는 일), 최근 알림
+ * - 오른쪽 위: 연결 상태 점 · 날짜·시각 · 결재/간식/소리/화질/전체 화면 · 오른쪽: 업무 현황(고양이마다 지금 하는 일), 최근 알림
  * - 왼쪽 아래: 고른 고양이 상세 · 오른쪽 아래: 확대 막대(office.js, 확대했을 때만)
  * 밝은 반투명 카드. 카드 머리를 누르면 접고 펼침(기억함). 데이터는 office.js 가 update() 로 넣는다.
- * 공개 API: OfficePanel.{ init(stage, opts), update(data), select(id), unselect(), resetLayout(), alertsVisible(), onUsage(fn) }.
+ * 공개 API: OfficePanel.{ init(stage, opts), overButton() (상태 바에 붙일 '현황' 단추), update(data), select(id), unselect(), resetLayout(), alertsVisible(), onUsage(fn) }.
  * 카드 위치·접힘·탭은 localStorage(office.layout · office.collapsed · office.overTab)에 저장.
  */
 /**
@@ -178,7 +178,21 @@ const OfficePanel = (() => {
    */
   const hhmm = (iso) => { const d = new Date(iso); return isNaN(d) ? '-' : d.toLocaleTimeString(lc(), { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }); };
 
-  let wOver, wCats, wAlerts, wSel, clockEl, bellBtn;
+  let wOver, ovBtn, wCats, wAlerts, wSel, clockEl, bellBtn;
+  /** 서비스별 한도 사용률(가장 많이 쓴 한도 %)과 툴팁 문구. 연동 안 됐거나 한도를 모르면 열쇠 없음. @type {Object<string,{p: number, tip: string}>} */
+  let use = {};
+  let lastUse = '';
+  /**
+   * 현황 팝오버 열고 닫기. 열면 팝오버로, 닫으면(안에 있던) 초점을 단추로 돌린다.
+   * @param {boolean} on 열지 여부
+   * @returns {void}
+   */
+  function setOver(on) {
+    const had = wOver.contains(document.activeElement);
+    wOver.hidden = !on;
+    ovBtn.setAttribute('aria-expanded', String(on));
+    if (on) wOver.focus(); else if (had || document.activeElement === document.body) ovBtn.focus(); // 탭을 눌러 본문이 다시 그려지면 초점이 body 로 떨어져 있다
+  }
   let rowOrder = []; // 업무 현황 줄 순서(고양이 id) — 마우스가 목록 위에 있을 때 재정렬을 미루는 데 씀
   /**
    * 패널 위젯을 만들어 무대(stage)에 붙인다.
@@ -198,10 +212,10 @@ const OfficePanel = (() => {
     root = document.createElement('div');
     root.id = 'widgets';
     // 앱 이름
-    // 위쪽 막대: Live · 시각 · 기존 HUD 단추들
+    // 위쪽 막대: 연결 상태 점 · 시각 · 기존 HUD 단추들
     const top = document.createElement('div');
     top.className = 'topbar';
-    top.innerHTML = `<div class="pill live"><i></i>Live<span class="clock"></span><span class="dayph"></span><span class="wx" hidden></span></div>`;
+    top.innerHTML = `<div class="pill live"><i data-i18n-title="panel.conn.off" title="${t('panel.conn.off')}"></i><span class="clock"></span><span class="dayph"></span><span class="wx" hidden></span></div>`;
     clockEl = top.querySelector('.clock');
     for (const id of ['hud', 'fsBtn']) { const el = document.getElementById(id); if (el) top.appendChild(el); }
     bellBtn = document.createElement('button');
@@ -217,17 +231,31 @@ const OfficePanel = (() => {
     top.insertBefore(bellBtn, top.querySelector('#fsBtn'));
     const left = document.createElement('div'); left.className = 'wg-col wg-left';
     const right = document.createElement('div'); right.className = 'wg-col wg-right';
-    wOver = card('over', 'panel.card.over', '📁');
+    // 현황: 고정 카드가 아니라 상태 바 '현황' 단추(ovBtn)로 여는 팝오버. 단추는 office.js 가 상태 바에 붙인다(overButton)
+    wOver = document.createElement('section');
+    wOver.className = 'wg ov-pop'; wOver.id = 'ovPop'; wOver.dataset.id = 'over'; wOver.hidden = true; wOver.tabIndex = -1;
+    wOver.setAttribute('role', 'dialog'); wOver.setAttribute('aria-label', t('panel.card.over')); wOver.setAttribute('data-i18n-aria-label', 'panel.card.over');
+    wOver.innerHTML = `<header><span class="wg-ic">📁</span><span class="wg-t" data-i18n="panel.card.over">${t('panel.card.over')}</span></header><div class="wg-b"></div>`;
+    ovBtn = document.createElement('button');
+    ovBtn.className = 'sb-ov'; ovBtn.setAttribute('aria-haspopup', 'dialog'); ovBtn.setAttribute('aria-controls', 'ovPop'); ovBtn.setAttribute('aria-expanded', 'false');
+    ovBtn.onclick = () => setOver(wOver.hidden);
+    document.addEventListener('pointerdown', (e) => { if (!wOver.hidden && !wOver.contains(e.target) && !ovBtn.contains(e.target)) setOver(false); }, true);
+    window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !wOver.hidden) setOver(false); });
+    // 서비스 로고에 마우스를 올리면 한도 근거를 툴팁으로 (로고는 곳곳에서 다시 그려지므로 문서에서 한 번만 듣는다)
+    document.addEventListener('mouseover', (e) => {
+      const el = e.target.closest && e.target.closest('.pv-logo');
+      const k = el && Object.keys(use).find((n) => el.classList.contains('pv-' + n));
+      if (el) { if (k) el.title = use[k].tip; else el.removeAttribute('title'); }
+    });
     wCats = card('cats', 'panel.card.cats', '🐾');
     wAlerts = card('alerts', 'panel.card.alerts', '🔔');
-    left.append(wOver);
     right.append(wCats, wAlerts);
     // 아래: 고른 고양이 상세 + 범례
     wSel = document.createElement('section');
     wSel.className = 'wg sel';
     wSel.dataset.id = 'sel'; // 끌어 옮긴 위치 저장 키
     wSel.hidden = true;
-    root.append(top, left, right, wSel); // 앱 이름·설명은 창 제목 줄에 (화면 안 이름표는 뺌) // 상태 범례는 뺌: 상태는 고양이마다 말풍선·자세로 보인다
+    root.append(top, left, right, wSel, wOver); // 앱 이름·설명은 창 제목 줄에 (화면 안 이름표는 뺌) // 상태 범례는 뺌: 상태는 고양이마다 말풍선·자세로 보인다
     stage.appendChild(root);
     layoutInit();
     /**
@@ -256,7 +284,7 @@ const OfficePanel = (() => {
       if (alr) { const a = shownAlerts[+alr.dataset.al]; if (a) onOpen({ kind: 'alert', url: a.url || '', project: a.project || '', provider: a.provider }); return; }
       const row = e.target.closest('[data-cat]');
       if (row) { select(row.dataset.cat); onFocus(row.dataset.cat); }
-      if (e.target.closest('[data-usage]')) onUsage(overTab); // 지금 고른 서비스 탭으로 상세를 연다
+      if (e.target.closest('[data-usage]')) { setOver(false); onUsage(overTab); } // 지금 고른 서비스 탭으로 상세를 연다
       if (e.target.closest('.sel-x')) { unselect(); onUnselect(); }
     });
     const dayEl = top.querySelector('.dayph');
@@ -306,7 +334,8 @@ const OfficePanel = (() => {
   // 고른 고양이 카드(.wg.sel)도 옮길 수 있다. 열이 없어 기본 자리는 CSS 의 왼쪽 아래이고, 본문을 통째로 다시 그리므로 끌기는 카드에서 위임으로 듣는다.
   const GRID = 8, MARGIN = 16, GAP = 16, MAGNET = 10, MOVE_MIN = 4;
   const TOP = 80; // 위쪽 툴바 띠(새 대화 단추·위쪽 막대, 화면 위 80px): 패널은 이 아래에만 놓인다 — 끌기·자석·빈자리 찾기·다시 놓기 모두
-  const ORDER = ['over', 'cats', 'alerts']; // 기본 열 안 순서 (over = 왼쪽 열, 나머지 = 오른쪽 열)
+  // shortcut: 왼쪽 열(.wg-left)은 비어 있다(현황은 상태 바 팝오버). fit() 이 그 자리를 계산에 써서 빈 열을 남겨 둠 — 왼쪽에 카드를 다시 둘 일이 없다고 굳어지면 fit 과 함께 걷어 낸다
+  const ORDER = ['cats', 'alerts']; // 기본 열(오른쪽) 안 순서
   let layout = (() => { try { return JSON.parse(localStorage.getItem('office.layout') || '{}') || {}; } catch (e) { return {}; } })();
   let guide = null;
   /**
@@ -320,10 +349,10 @@ const OfficePanel = (() => {
    */
   const rootBox = () => root.getBoundingClientRect();
   /**
-   * 옮길 수 있는 카드 4장.
-   * @returns {HTMLElement[]} [현황, 업무 현황, 최근 알림, 고른 고양이]
+   * 옮길 수 있는 카드들.
+   * @returns {HTMLElement[]} [업무 현황, 최근 알림, 고른 고양이, 대화 도크]
    */
-  const cardsOf = () => [wOver, wCats, wAlerts, wSel, root && root.querySelector('.chat-dock')].filter(Boolean); // 대화 도크는 chat.js 가 나중에 붙인다
+  const cardsOf = () => [wCats, wAlerts, wSel, root && root.querySelector('.chat-dock')].filter(Boolean); // 대화 도크는 chat.js 가 나중에 붙인다
   /**
    * 카드 위치(루트 기준 px) → 가까운 모서리 기준 저장값.
    * 창 크기가 바뀌어도 자연스럽게 하려고 가까운 가로·세로 모서리에서의 거리로 저장한다.
@@ -378,7 +407,7 @@ const OfficePanel = (() => {
     el.classList.remove('free', 'dragging', 'bad');
     el.style.left = el.style.top = el.style.right = el.style.bottom = '';
     if (el === wSel || el.dataset.id === 'dock') return; // 열이 없다: CSS 기본 자리(고른 고양이 = 왼쪽 아래, 도크 = 오른쪽)
-    const col = root.querySelector(el.dataset.id === 'over' ? '.wg-left' : '.wg-right');
+    const col = root.querySelector('.wg-right');
     const next = ORDER.slice(ORDER.indexOf(el.dataset.id) + 1).map((id) => col.querySelector(`.wg[data-id="${id}"]`)).find(Boolean);
     col.insertBefore(el, next || null);
   }
@@ -391,7 +420,7 @@ const OfficePanel = (() => {
    */
   function obstacles(except) {
     const o = rootBox(), out = [];
-    for (const el of [...root.querySelectorAll('.topbar, .wg, .chat-dock')]) {
+    for (const el of [...root.querySelectorAll('.topbar, .wg:not(.ov-pop), .chat-dock')]) {
       if (el === except || el.hidden || el.closest('[hidden]')) continue;
       const r = el.getBoundingClientRect();
       if (r.width && r.height) out.push({ l: r.left - o.left, t: r.top - o.top, r: r.right - o.left, b: r.bottom - o.top });
@@ -859,6 +888,40 @@ const OfficePanel = (() => {
    */
   const sevColor = (p) => (p >= 85 ? '#e5534b' : p >= 60 ? '#e3a43a' : '#8b6dff'); // 여유 = 기본 색(문어AI)
 
+  /**
+   * 서비스별 한도 사용률을 로고 링·상태 바 단추·연결 점에 반영한다(값이 바뀔 때만 DOM 을 건드린다).
+   * 사용률 = 그 서비스 한도들 중 가장 많이 쓴(차단에 가장 가까운) 것. 서비스가 토큰 총량이 아니라 한도별 %만 주기 때문.
+   * 링은 CSS 가 그린다: :root 의 --use-<서비스>(0~100)·--use-c-<서비스>(색)를 .pv-logo::after 가 읽는다(office.css). 값이 없으면 링 없음.
+   * @param {Object<string,PanelPlan|null>} plans 서비스별 플랜
+   * @param {boolean} live 앱과 실시간 연결됨(시연·끊김이면 false)
+   * @returns {void}
+   * @see sevColor
+   */
+  function paintUse(plans, live) {
+    const next = {};
+    for (const k of Object.keys(PROVIDER)) {
+      const lim = ((plans[k] && plans[k].plan && plans[k].plan.limits) || []).filter((l) => l.percent != null).sort((a, b) => b.percent - a.percent);
+      if (lim.length) next[k] = { p: lim[0].percent, tip: t('panel.use.tip', { name: PROVIDER[k][0], list: lim.slice(0, 4).map((l) => `${l.label || l.kind} ${Math.round(l.percent)}%`).join(' · ') }) };
+    }
+    const label = t('panel.card.over');
+    const sig = JSON.stringify([next, label, live, t('panel.conn.on')]);
+    if (sig === lastUse) return;
+    lastUse = sig; use = next;
+    const st = document.documentElement.style;
+    for (const k of Object.keys(PROVIDER)) {
+      if (use[k]) { st.setProperty('--use-' + k, Math.min(100, use[k].p)); st.setProperty('--use-c-' + k, sevColor(use[k].p)); }
+      else { st.removeProperty('--use-' + k); st.removeProperty('--use-c-' + k); }
+    }
+    const tips = Object.values(use).map((u) => u.tip);
+    ovBtn.innerHTML = `<span>📁 ${esc(label)}</span>` + Object.entries(use).map(([k, u]) => `<span class="sb-u">${logo(k)}<b style="color:${sevColor(u.p)}">${Math.round(u.p)}%</b></span>`).join('');
+    ovBtn.title = tips.join('\n') || label;
+    ovBtn.setAttribute('aria-label', [label, ...tips].join('. '));
+    const dot = root.querySelector('.pill.live');
+    dot.classList.toggle('on', live);
+    const ck = live ? 'panel.conn.on' : 'panel.conn.off';
+    dot.firstChild.title = t(ck); dot.firstChild.setAttribute('data-i18n-title', ck);
+  }
+
   let lastOver = '', lastCats = '', lastAlerts = '', lastSel = '';
   /** 최근 알림 카드에 지금 그려진 알림(행 순서 그대로 — 행 클릭이 이 목록에서 찾는다). */
   let shownAlerts = [];
@@ -884,6 +947,7 @@ const OfficePanel = (() => {
     const delta = history.length > 1 ? cats.length - history[0] : 0;
     // 현황: 서비스 탭(전체 · Claude · ChatGPT · Antigravity) → 활성 세션 · 한도 · 프로젝트
     const plans = data.plans || { claude: data.plan ? { name: data.name, plan: data.plan } : null };
+    paintUse(plans, !!data.live);
     const tabCats = overTab === 'all' ? cats : cats.filter((c) => (c.provider || 'claude') === overTab);
     const count = (pv) => cats.filter((c) => (c.provider || 'claude') === pv).length;
     const tabs = `<div class="ov-tabs" role="tablist">` + [['all', t('panel.tab.all'), null], ...Object.entries(PROVIDER).map(([k, [nm, col]]) => [k, nm, col])]
@@ -1041,5 +1105,5 @@ const OfficePanel = (() => {
   // 언어가 바뀌면 캐시를 비우고 본문을 다시 그린다 (카드 제목·툴팁은 data-i18n 으로 I18N.apply 가 채움)
   window.addEventListener('meow-lang', () => { lastOver = lastCats = lastAlerts = lastSel = ''; if (lastData) update(lastData); });
 
-  return { init, resetLayout, update, select, unselect, alertsVisible, overlaps, setWorkTab, onUsage: (fn) => { onUsage = fn; } };
+  return { init, overButton: () => ovBtn, resetLayout, update, select, unselect, alertsVisible, overlaps, setWorkTab, onUsage: (fn) => { onUsage = fn; } };
 })();

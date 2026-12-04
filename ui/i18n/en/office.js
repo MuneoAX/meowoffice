@@ -155,7 +155,7 @@ I18N.add('en', {
   "tour.mouse.wheel.b.mac": "Two-finger scroll · pinch",
   "tour.mouse.wheel.d": "Zoom in/out (or use the bar at bottom right)",
   "tour.next": "Next",
-  "tour.over.text": "Your 5-hour and weekly limits and the session count per service. Click a limit to open usage details.",
+  "tour.over.text": "The Overview button in the status bar always shows how much of each service's limit is used. Click it for your 5-hour and weekly limits and the session count per service.",
   "tour.over.title": "Overview: limits and usage",
   "tour.permit.text": "When the AI asks to edit files or run commands, cats line up at the boss's (your) desk with a clipboard.<br>Click a cat or 'Approvals' in this ☰ menu to go to the desk and approve or reject.",
   "tour.permit.title": "Approval = permission request",

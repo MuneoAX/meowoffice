@@ -83,7 +83,7 @@ const OfficeTour = (() => {
       text: 'tour.permit.text',
     },
     {
-      target: '.wg[data-id="over"]',
+      target: '#statusbar .sb-ov', // 현황은 상태 바 단추로 여는 팝오버
       title: 'tour.over.title',
       text: 'tour.over.text',
     },

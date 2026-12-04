@@ -1359,6 +1359,7 @@
 
   // ── 아래 상태 바: 왼쪽 시스템 사용률, 오른쪽 확대 막대 (statusbar.js). 3D 화면은 상태 바 높이만큼 줄어든다
   const statusBar = OfficeStatusBar.init({ scene, onResize: () => engine.resize() });
+  document.getElementById('statusbar').prepend(OfficePanel.overButton()); // '현황' 단추(서비스별 한도 사용률): 누르면 현황 팝오버
   // ── 확대 막대 (상태 바 오른쪽, 늘 보임): 처음 화각 = 1배
   const R1 = camera.upperRadiusLimit;
   const ZMAX = R1 / camera.lowerRadiusLimit;
@@ -1478,6 +1479,11 @@
     { kind: 'session', label: '5시간 세션', percent: 42, resets_at: new Date(Date.now() + 2.3 * 3600e3).toISOString() },
     { kind: 'weekly_all', label: '주간 · 전체 모델', percent: 67, resets_at: new Date(Date.now() + 2.4 * 86400e3).toISOString() },
   ] };
+  // 시연: ?use=0,45,85 → Claude·ChatGPT·Antigravity 한도 사용률을 그 값으로(로고 링·상태 바 단추 확인용, 주간은 절반)
+  if (!LIVE && params.get('use')) params.get('use').split(',').slice(0, 3).forEach((v, i) => {
+    const lims = [{ kind: 'session', label: '5h', percent: +v }, { kind: i ? 'weekly' : 'weekly_all', label: '7d', percent: +v / 2 }];
+    if (i) live.providers[PROVIDERS[i - 1]] = { state: 'ok', limits: lims }; else DEMO_PLAN.limits = lims;
+  });
   /**
    * 패널(현황·업무·알림 카드)에 현재 상태 밀어 넣기 (1초마다).
    * 계정 이름·플랜·지난 세션·서비스별 요금제(claude · chatgpt · antigravity)·알림과 고양이별 업무 현황(제목·프로젝트·하는 일·책상에 앉았는지·열기 방법 등)을 OfficePanel.update 로 보낸다. 시연 모드는 DEMO_PLAN 을 쓴다.
@@ -1486,6 +1492,7 @@
    */
   function refreshPanel() {
     OfficePanel.update({
+      live: LIVE && !!live.conn,
       teams: LIVE && typeof OfficeTeam !== 'undefined' ? OfficeTeam.list() : null, // 팀 채팅방 목록 (업무 현황 '팀 업무' 탭). 시연 모드는 탭 없음
       name: live.name || (LIVE ? '' : '시연 계정'),
       plan: live.plan || (LIVE ? null : DEMO_PLAN),
@@ -1780,6 +1787,7 @@
   async function pollSessions() {
     const inv = window.__TAURI__.core.invoke;
     const [loc, cloud] = await Promise.all([inv('get_local', { days: 1 }).catch(() => null), inv('get_cloud', { days: 1 }).catch(() => null)]);
+    live.conn = !!(loc || cloud); // 위쪽 막대의 연결 상태 점
     if (!loc && !cloud) return; // 둘 다 실패: 지난 상태 유지
     const now = Date.now(), seen = new Map();
     // 로컬 세션 ↔ claude.ai 원격 제어(bridge) 세션: 같은 프로젝트 폴더면 그 웹 링크로 연다 (가장 최근 것)
