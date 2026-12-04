@@ -806,10 +806,13 @@ const OfficeChat = (() => {
    * @returns {Promise<void>}
    */
   async function doClose() {
-    const s = cur && S.get(cur);
-    if (!s) return;
-    if (isBusy(s)) { o.toast(tr('chat.close.busy')); return; }
-    try { await o.invoke('chat_close', { key: s.key }); S.delete(s.key); if (o.onChanged) o.onChanged(s.key); if (o.onClose) o.onClose(); hide(); } catch (e) { bad('close', e); o.toast(tr('chat.close.busy')); }
+    const key = cur; // 대화 탭을 한 번도 안 열어 모델이 없어도(예약 탭에서 해고) 닫는다
+    if (!key) return;
+    const s = S.get(key);
+    if (s && isBusy(s)) { o.toast(tr('chat.close.busy')); return; }
+    const ci = o.chatInfo ? o.chatInfo(key) : null;
+    if (ci && ci.resident && !confirm(tr('resident.fire.confirm', { name: ci.resident.name }))) return; // 상시근로자 닫기 = 해고(프로필·예약도 지워짐)
+    try { await o.invoke('chat_close', { key }); S.delete(key); if (o.onChanged) o.onChanged(key); if (o.onClose) o.onClose(); hide(); } catch (e) { bad('close', e); o.toast(tr('chat.close.busy')); }
   }
 
   /**
@@ -821,7 +824,7 @@ const OfficeChat = (() => {
     if (name === 'chat' && cur && !capable(cur)) name = 'info';
     if (name === 'jobs' && !isRes(cur)) name = 'info'; // '예약' 탭은 상시근로자만
     tab = name;
-    try { localStorage.setItem('office.chatTab', name); } catch (e) { /* 무시 */ }
+    if (name !== 'jobs') { try { localStorage.setItem('office.chatTab', name); } catch (e) { /* 무시 */ } } // '예약' 탭은 상시근로자만 있어 기본 탭으로 남기지 않는다
     for (const b of tabsEl.querySelectorAll('button')) { const on = b.dataset.tab === name; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); }
     infoEl.hidden = name !== 'info';
     paneEl.hidden = name !== 'chat';

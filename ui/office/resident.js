@@ -89,11 +89,11 @@ const OfficeResident = (() => {
     return w;
   }
   /**
-   * 해고: 확인 뒤 도크의 대화 닫기(chat_close). 일하는 중(예약 실행 포함)이면 거부된다.
+   * 해고: 도크의 대화 닫기(chat.js doClose 가 해고 확인을 묻고 chat_close). 일하는 중(예약 실행 포함)이면 거부된다.
    * @returns {void}
    */
   function fire() {
-    if (confirm(tr('resident.fire.confirm', { name: data.name })) && cb.close) cb.close();
+    if (cb.close) cb.close();
   }
   /**
    * 업무 목록 칸.
@@ -216,10 +216,12 @@ const OfficeResident = (() => {
    * 데이터를 다시 읽어 그린다(편집 중이면 폼을 지우지 않게 목록만 미룸).
    * @returns {Promise<void>}
    */
+  /** 예약 탭의 글 칸(체크 상자 말고)에 입력 중인지 — 그때만 다시 그리기를 미룬다. */
+  const typing = () => { const f = document.activeElement; return !!f && box.contains(f) && (f.tagName === 'TEXTAREA' || f.tagName === 'SELECT' || (f.tagName === 'INPUT' && f.type !== 'checkbox')); };
   async function refresh() {
     if (!box || !key) return;
     const k = key;
-    try { const d = await inv('resident_get', { key: k }); if (k !== key) return; data = d; if (!edit && !box.contains(document.activeElement)) paint(); } catch (e) { box.replaceChildren(el('div', 'chat-svc-n', tr('chat.new.fail'))); }
+    try { const d = await inv('resident_get', { key: k }); if (k !== key) return; data = d; if (!edit && !typing()) paint(); } catch (e) { box.replaceChildren(el('div', 'chat-svc-n', tr('chat.new.fail'))); }
   }
   /**
    * box 에 key 고양이의 예약 화면을 그린다. 보이는 동안 15초마다 기록을 새로 읽는다.

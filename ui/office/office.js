@@ -1793,7 +1793,7 @@
       return b ? b.url : '';
     };
     for (const s of (loc && loc.sessions) || []) {
-      if (!s.status) continue; // 끝난 세션
+      if (!s.status || hiddenKeys.has('L:' + s.id)) continue; // 끝난 세션 · 상시근로자 예약 실행 대화(주인 고양이 몫)
       seen.set('L:' + s.id, { key: 'L:' + s.id, provider: 'claude', busy: s.status === 'busy', project: s.project, title: s.title, lastAt: s.last_at || '', startedAt: s.started_at || '', open: { kind: 'local', id: s.id, cwd: s.cwd || '', active: !!s.status, url: bridgeUrl(s.project) } });
     }
     for (const s of cloud || []) {
@@ -1816,7 +1816,7 @@
     const [loc, cloud] = await Promise.all([inv('get_local', { days: 7 }).catch(() => null), inv('get_cloud', { days: 7 }).catch(() => null)]);
     if (!loc && !cloud) return;
     const now = Date.now(), ended = [];
-    for (const s of (loc && loc.sessions) || []) if (!s.status) ended.push({ key: 'L:' + s.id, title: s.title, project: s.project, lastAt: s.last_at || '', open: { kind: 'local', id: s.id, cwd: s.cwd || '', active: false } });
+    for (const s of (loc && loc.sessions) || []) if (!s.status && !hiddenKeys.has('L:' + s.id)) ended.push({ key: 'L:' + s.id, title: s.title, project: s.project, lastAt: s.last_at || '', open: { kind: 'local', id: s.id, cwd: s.cwd || '', active: false } });
     for (const s of cloud || []) {
       const fresh = now - Date.parse(s.updated_at || s.created_at || 0) < 3 * 3600e3;
       if (s.status !== 'running' && (s.status === 'archived' || !fresh) && s.url) ended.push({ key: 'C:' + s.id, title: s.title, project: s.project, lastAt: s.updated_at || '', open: { kind: 'url', url: s.url } });
@@ -1844,7 +1844,8 @@
     live.sessions = next;
   }
   // ── 채팅 세션 (Rust runner 의 chat_sessions): 고양이 목록에 덮어쓰고, 대화 도크와 이어 준다 ──
-  const chatSeen = new Map(); // 열쇠 → chat_sessions 항목 {key, service, state, cwd, project, title, started_at, last_at}
+  const chatSeen = new Map(); // 열쇠 → chat_sessions 항목 {key, service, state, cwd, project, title, started_at, last_at, resident}
+  let hiddenKeys = new Set(); // chat_sessions.hidden: 예약 실행 대화 열쇠 — 로컬·다른 서비스 조회가 따로 고양이로 띄우지 않게
   const CHAT_BUSY = new Set(['sending', 'streaming', 'awaiting_approval', 'interrupting']);
   const CHAT_PROVIDER = { claude: 'claude', codex: 'chatgpt', antigravity: 'antigravity' };
   /**
@@ -1872,8 +1873,10 @@
    * @see chat_sessions, chatMerge, syncSessions
    */
   async function pollChat() {
-    const list = await window.__TAURI__.core.invoke('chat_sessions').catch(() => null);
+    const r = await window.__TAURI__.core.invoke('chat_sessions').catch(() => null);
+    const list = r && r.sessions;
     if (!Array.isArray(list)) return;
+    hiddenKeys = new Set(r.hidden || []);
     chatSeen.clear();
     for (const c of list) if (c && c.key) chatSeen.set(c.key, c);
     for (const [k, c] of chatSeen) {
@@ -1936,8 +1939,8 @@
       live.providers[n] = snap;
       if (!snap) return;
       for (const ps of snap.sessions || []) {
-        if (!ps.status) continue;
         const k = 'P:' + n + ':' + ps.id;
+        if (!ps.status || hiddenKeys.has(k)) continue; // 예약 실행 대화는 따로 고양이로 띄우지 않는다
         // 열기: Codex 는 open_local_session 이 정함(설정 '데스크톱 앱으로 열기'면 앱 링크, 아니면 터미널에서 `codex resume`·답변 중이면 열지 않음), 그 밖은 링크
         const open = n === 'chatgpt' && ps.id ? { kind: 'local', tool: 'codex', id: ps.id, cwd: ps.cwd || '', active: ps.status === 'busy' } : ps.url ? { kind: 'url', url: ps.url } : null;
         seen.set(k, { key: k, provider: n, busy: ps.status === 'busy', project: ps.project, title: ps.title, lastAt: ps.last_at || '', startedAt: ps.started_at || '', open });
