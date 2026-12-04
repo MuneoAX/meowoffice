@@ -2285,7 +2285,7 @@
     }
     window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && settings.isOpen()) settings.close(); });
   } catch (e) { console.warn('설정 화면 준비 실패', e); }
-  // ☰ 메뉴: 밖에는 설정·업데이트·전체 화면만 두고(오류 제보는 아래 상태 바 맨 오른쪽), 결재함·간식·소리·화질·알림·도움말은 이 팝오버 안에 (아이콘 + 이름)
+  // ☰ 메뉴(막대 맨 오른쪽): 밖에는 설정·업데이트·전체 화면만 두고(오류 제보는 아래 상태 바 맨 오른쪽), 결재함·간식·소리·화질·알림·도움말은 이 팝오버 안에 (아이콘 + 이름)
   const topBar = document.querySelector('.topbar');
   if (topBar) {
     const menuBtn = document.createElement('button');
@@ -2327,7 +2327,7 @@
     const syncDot = () => { dot.hidden = !menu.querySelector('.bad:not([hidden])'); };
     new MutationObserver(syncDot).observe(menu, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden'] });
     syncDot();
-    topBar.insertBefore(menuBtn, topBar.querySelector('.pill') ? topBar.querySelector('.pill').nextSibling : topBar.firstChild);
+    topBar.appendChild(menuBtn); // 맨 오른쪽(전체 화면 단추 뒤)
     topBar.appendChild(menu);
   }
   // 업데이트 단추·업데이트 완료 안내·로그인 안내·알림 읽음 (예전 관리 창 기능)
