@@ -28,6 +28,8 @@ const LS_SERVICE: &str = "exa.language_server_pb.LanguageServerService";
 const OK_TTL: Duration = Duration::from_secs(60);
 /// 원격(언어 서버) 조회 실패 결과를 재사용하는 시간 (20초).
 const FAIL_TTL: Duration = Duration::from_secs(20);
+/// 언어 서버(hub)가 아예 없을 때 결과를 재사용하는 시간 (5초).
+const NO_HUB_TTL: Duration = Duration::from_secs(5);
 /// 최근 세션으로 보는 기간(시간) — 이보다 오래된 대화는 세션 목록에서 뺀다.
 const RECENT_HOURS: i64 = 24;
 /// 쉼(idle) 으로 보는 기간(분) — 마지막 수정이 이 안이면 idle.
@@ -65,13 +67,41 @@ const APP_NAMES: [&str; 2] = ["Antigravity IDE", "Antigravity"];
 /// 실제로 있는 첫 폴더. 하나도 없으면 None.
 ///
 /// # 참조
-/// `snapshot` 이 설치 여부 판정에 사용.
+/// `snapshot` 이 설치 여부 판정에, `open_app` 이 실행에 사용.
 fn app_dir() -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     let (roots, ext) = ([Some(PathBuf::from("/Applications")), directories::BaseDirs::new().map(|b| b.home_dir().join("Applications"))], ".app");
     #[cfg(not(target_os = "macos"))]
     let (roots, ext) = ([directories::BaseDirs::new().map(|b| b.data_local_dir().join("Programs"))], "");
     roots.into_iter().flatten().flat_map(|r| APP_NAMES.map(|n| r.join(format!("{n}{ext}")))).find(|p| p.is_dir())
+}
+
+/// 사용자가 누른 [Antigravity 열기] — 설치 폴더(`app_dir`)의 IDE 를 띄우고 원격 캐시를 비워 다음 조회가 바로 다시 묻게 한다.
+/// 새 IDE 는 `antigravity-ide://` 만 등록해 `antigravity://` 링크로는 안 열리므로 실행 파일을 직접 띄운다.
+///
+/// # 반환
+/// 띄웠으면 `Ok(())`. 설치 폴더가 없으면 `Err("not_found")`(호출한 쪽이 링크로 대신), 실행 실패는 오류 문자열.
+///
+/// # 참조
+/// `app_dir`. `main.rs` 의 `provider_login` 이 호출.
+pub fn open_app() -> Result<(), String> {
+    let dir = app_dir();
+    // 폴더 이름만 남긴다(전체 경로엔 사용자 이름이 들어 있음)
+    let name = dir.as_deref().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    log::debug!("Antigravity 열기: 설치 폴더 '{name}' → {}", if dir.is_some() { "실행 파일로 띄움" } else { "없음(링크로 대신)" });
+    let dir = dir.ok_or("not_found")?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // 폴더 이름 = 실행 파일 이름("Antigravity IDE.exe" · 예전 "Antigravity.exe")
+        std::process::Command::new(dir.join(format!("{name}.exe"))).creation_flags(0x0800_0000).spawn().map_err(|e| e.to_string())?; // CREATE_NO_WINDOW
+    }
+    #[cfg(target_os = "macos")]
+    std::process::Command::new("open").arg("-a").arg(&dir).spawn().map_err(|e| e.to_string())?;
+    if let Ok(mut g) = CACHE.lock() {
+        *g = None;
+    }
+    Ok(())
 }
 
 /// app_storage.json(%APPDATA%/Antigravity) 위치를 구한다.
@@ -368,7 +398,8 @@ fn fetch_remote_uncached(dir: &Path) -> (Remote, Duration) {
     log::debug!("agy 원격 조회: 폴더 ~/.gemini/{folder}, 살아 있는 hub {}개", hubs.len());
     if hubs.is_empty() {
         r.error = i18n::t("agy.err.not_running").into();
-        return (r, FAIL_TTL);
+        // hub 찾기는 폴더 훑기뿐이라 짧게 — IDE 를 켜면 몇 초 안에 사용량이 뜨게
+        return (r, NO_HUB_TTL);
     }
     r.running = true;
     // 낡은 hub 파일(재사용된 pid 등)은 접속이 안 되므로 다음 것을 시도
@@ -1548,7 +1579,8 @@ pub fn snapshot() -> Snapshot {
     s.plan = remote.plan.clone();
     s.limits = remote.limits.clone();
     s.auth_expired = remote.signed_out;
-    s.error = if !s.logged_in && !remote.running { msg_not_logged_in().into() } else { remote.error.clone() };
+    s.app_closed = !remote.running; // 판정 근거(살아 있는 hub 수)는 fetch_remote_uncached 가 로그에 남김
+    s.error =if !s.logged_in && !remote.running { msg_not_logged_in().into() } else { remote.error.clone() };
 
     let mut sessions = read_rows(&dir.join("conversation_summaries.db"))
         .map(|rows| sessions_from_rows(rows, now, remote.running, &dir))

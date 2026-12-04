@@ -2571,7 +2571,7 @@ async fn get_provider_image(name: String, id: String) -> Option<String> {
 }
 
 /// 로그인 안내의 버튼 — 사용자가 누를 때만 부른다. ChatGPT: 새 콘솔에서 `codex login` (CLI 를 못 찾으면 Codex 앱 열기),
-/// Antigravity: 앱 열기. 반환: "cli" | "app"
+/// Antigravity: IDE 실행(사용 한도는 IDE 가 켜져 있어야 보임, 설치 폴더를 못 찾으면 `antigravity://` 링크). 반환: "cli" | "app"
 ///
 /// # 인자
 /// - `name`: "chatgpt" | "antigravity"
@@ -2580,7 +2580,7 @@ async fn get_provider_image(name: String, id: String) -> Option<String> {
 /// `Ok("cli")`(콘솔에서 로그인 실행) 또는 `Ok("app")`(앱을 엶). 연동이 꺼져 있으면 `Err("연동이 꺼져 있습니다")`, 알 수 없는 이름이면 `Err("알 수 없는 서비스")`.
 ///
 /// # 참조
-/// `codex::spawn_login`, `open_link`. UI 의 `invoke('provider_login')`(office/usage.js, settings.js) 가 호출.
+/// `codex::spawn_login`, `antigravity::open_app`, `open_link`. UI 의 `invoke('provider_login')`(office/usage.js, settings.js, office/chat.js) 가 호출.
 #[tauri::command(async)] // 메인 스레드 밖에서(외부 프로세스·파일 읽기 대기로 창이 멈추지 않게)
 fn provider_login(name: String) -> Result<&'static str, String> {
     if !provider_on(&name) {
@@ -2596,7 +2596,10 @@ fn provider_login(name: String) -> Result<&'static str, String> {
             }
         }
         "antigravity" => {
-            open_link("antigravity://")?;
+            // 설치 폴더를 못 찾으면(다른 위치에 설치) 예전처럼 링크로
+            if antigravity::open_app().is_err() {
+                open_link("antigravity://")?;
+            }
             Ok("app")
         }
         _ => Err(i18n::t("err.unknown_service").into()),

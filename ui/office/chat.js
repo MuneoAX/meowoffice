@@ -97,6 +97,8 @@ const OfficeChat = (() => {
     return tr('chat.err.other');
   }
   const bad = (what, e) => { try { o.invoke('log_ui', { level: 'warn', message: `chat: ${what} ${kindOf(e)}` }); } catch (_) { /* 무시 */ } };
+  /** 서비스별 로그인 실행(새 콘솔·브라우저) — 새 대화 창의 [로그인] 과 대화의 '로그인 만료' 알림 단추가 같이 쓴다 */
+  const LOGIN = { claude: () => o.invoke('claude_login'), codex: () => o.invoke('provider_login', { name: 'chatgpt' }), antigravity: () => o.invoke('agy_login') };
 
   // ── 모델 ────────────────────────────────────────────────
   /**
@@ -688,8 +690,9 @@ const OfficeChat = (() => {
         b.appendChild(r);
       }
     }
-    if (s.err) add('err', errText(s.err));
     const svc = svcOf(cur);
+    // 로그인 만료: 그 서비스의 로그인을 바로 띄우는 단추 (로그인을 마친 뒤 다시 보내면 이어서 진행)
+    if (s.err) add('err', errText(s.err), errText(s.err) === tr('chat.err.auth') && LOGIN[svc] ? [btn(tr('chat.new.login'), () => LOGIN[svc]().then(() => o.toast(tr('chat.login.started')), (e) => { bad('login', e); o.toast(tr('chat.login.fail')); }), 'pri')] : []);
     const note = svc === 'codex' ? 'chat.codex.note' : '';
     if (note) {
       let hidden = false;
@@ -1092,8 +1095,19 @@ const OfficeChat = (() => {
       const curSvc = rows.find((r) => r.id === st.svc);
       if (curSvc && curSvc.installed && (curSvc.logged_in === false || (curSvc.id === 'antigravity' && curSvc.logged_in !== true))) { // 로그인이 필요할 때만(Antigravity 는 알 수 없어 늘) 안내 — 고른 칩 바로 밑(설치 줄보다 먼저)
         const g = el('button', 'chat-link', tr('chat.new.login')); g.type = 'button';
-        const login = { claude: () => o.invoke('claude_login'), codex: () => o.invoke('provider_login', { name: 'chatgpt' }), antigravity: () => o.invoke('agy_login') }[curSvc.id];
-        g.addEventListener('click', () => { login().catch((e) => { bad('login', e); o.toast(tr('chat.login.fail')); }); });
+        const id = curSvc.id;
+        g.addEventListener('click', () => {
+          LOGIN[id]().then(() => {
+            if (curSvc.logged_in !== false) return; // Antigravity 는 로그인 여부를 알 수 없어 기다리지 않는다
+            // 로그인이 끝나 자격 증명이 생기면 저절로 안내를 걷는다 (3초마다, 최대 5분, 창이 닫히면 멈춤)
+            const t0 = Date.now();
+            const iv = setInterval(async () => {
+              if (modal !== mine || Date.now() - t0 > 300e3) return clearInterval(iv);
+              try { have = new Map(((await o.invoke('chat_services')) || []).map((x) => [String(x.service).toLowerCase(), x])); rows = rowsOf(); } catch (e) { return; }
+              if ((rows.find((r) => r.id === id) || {}).logged_in) { clearInterval(iv); if (modal === mine && !st.busy) paint(); }
+            }, 3000);
+          }).catch((e) => { bad('login', e); o.toast(tr('chat.login.fail')); });
+        });
         card.appendChild(g);
       }
       for (const r of rows.filter((x) => !x.installed)) { // 설치 안 된 서비스: [설치] (공식 설치 명령), 실패하면 출력 꼬리 + 직접 설치 주소

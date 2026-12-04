@@ -184,6 +184,7 @@ I18N.add('ko', {
   'chat.err.load': '대화를 불러오지 못했어요.',
   'chat.retry': '다시 시도',
   'chat.login.fail': '로그인을 시작하지 못했어요. 설정에서 연동을 확인하세요.',
+  'chat.login.started': '로그인 창을 열었어요. 로그인을 마친 뒤 다시 보내세요.',
   'chat.err.no_backend': '대화 기능을 쓸 수 없어요. 앱을 최신 버전으로 업데이트하세요.',
   'chat.notice.approval_timeout': '결재를 30분 동안 받지 못해 작업을 멈췄어요.',
   'chat.notice.other_writer': '다른 창에서도 이 대화에 쓰고 있는 것 같아요.',

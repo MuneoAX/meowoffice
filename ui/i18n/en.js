@@ -182,6 +182,7 @@ I18N.add('en', {
   'chat.err.load': 'Could not load the chat.',
   'chat.retry': 'Retry',
   'chat.login.fail': 'Could not start sign-in. Check the integration in settings.',
+  'chat.login.started': 'Opened sign-in. Send again once you have signed in.',
   'chat.err.no_backend': 'Chat is unavailable. Update the app to the latest version.',
   'chat.notice.approval_timeout': 'Stopped because no approval was given for 30 minutes.',
   'chat.notice.other_writer': 'Another window seems to be writing to this chat too.',

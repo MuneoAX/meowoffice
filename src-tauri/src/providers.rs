@@ -97,6 +97,8 @@ pub struct Snapshot {
     pub fetched_at: String,
     /// 로그인 정보는 있으나 서버가 거절함(만료) — 화면이 다시 로그인 안내를 띄움
     pub auth_expired: bool,
+    /// Antigravity: 데이터는 있는데 IDE(언어 서버)가 꺼져 있어 한도를 못 읽음 — 화면이 [Antigravity 열기] 를 띄움
+    pub app_closed: bool,
     /// 연결 상태 — `providers::snapshot` 이 `conn_state` 로 채움. 화면은 이 값만 읽는다
     pub state: ConnState,
 }

@@ -184,6 +184,7 @@ I18N.add('ja', {
   'chat.err.load': '会話を読み込めませんでした。',
   'chat.retry': '再試行',
   'chat.login.fail': 'ログインを開始できませんでした。設定で連携を確認してください。',
+  'chat.login.started': 'ログイン画面を開きました。ログインが終わったらもう一度送信してください。',
   'chat.err.no_backend': '会話機能を利用できません。アプリを最新バージョンに更新してください。',
   'chat.notice.approval_timeout': '決裁を 30 分間受け取れなかったため、作業を停止しました。',
   'chat.notice.other_writer': '別のウィンドウでもこの会話に書き込んでいるようです。',

@@ -397,23 +397,24 @@ const OfficeUsage = (() => {
   }
 
   /**
-   * 로그인 안내 상자 HTML (설치돼 있는데 로그아웃·만료일 때).
+   * 로그인 안내 상자 HTML (설치돼 있는데 로그아웃·만료일 때, Antigravity 는 IDE 가 꺼져 있을 때도).
    * 버튼은 사용자가 눌러야만 실행된다(data-login). 정의되지 않은 서비스면 빈 문자열.
    * @param {string} name 서비스 이름
-   * @param {string} title 서비스 표시 이름
-   * @param {boolean} expired true 면 "만료" 문구
+   * @param {string} head 머리 문구(번역된 글)
+   * @param {string} [how] 설명 사전 키(없으면 LOGIN 의 how)
    * @returns {string} HTML 또는 빈 문자열
    * @see LOGIN, loginClick
    */
-  function loginGuide(name, title, expired) {
+  function loginGuide(name, head, how) {
     const g = LOGIN[name];
     if (!g) return '';
-    return `<div class="us-login"><b>${esc(tr(expired ? 'usage.login.expired' : 'usage.login.out', { title }))}</b>
-      <p>${tr(g.how)}</p><button class="us-btn" data-login="${esc(name)}">${esc(tr(g.btn))}</button><small class="us-login-msg"></small></div>`;
+    return `<div class="us-login"><b>${esc(head)}</b>
+      <p>${tr(how || g.how)}</p><button class="us-btn" data-login="${esc(name)}">${esc(tr(g.btn))}</button><small class="us-login-msg"></small></div>`;
   }
   /**
    * 로그인 안내의 [로그인] 단추 처리.
    * 단추를 잠그고 provider_login 을 실행해(Tauri 밖이면 "app" 으로 간주) 안내 문구를 바꾼다. 4초 뒤 단추를 푼다.
+   * 그 뒤 3초마다(최대 3분) 오피스가 받아 둔 상태(provKey)를 보고 바뀌면 다시 그린다 — 사용자가 다시 열지 않아도 안내가 사라지게.
    * @param {HTMLButtonElement} btn 눌린 단추(data-login = 서비스 이름)
    * @returns {Promise<void>}
    * @see Tauri 명령 provider_login
@@ -424,10 +425,17 @@ const OfficeUsage = (() => {
     try {
       const how = opts.invoke ? await opts.invoke('provider_login', { name: btn.dataset.login }) : 'app';
       if (msg) msg.textContent = how === 'cli' ? tr('usage.login.cliMsg') : tr('usage.login.appMsg');
+      const name = btn.dataset.login, was = provKey(name), t0 = Date.now();
+      const iv = setInterval(() => {
+        if (!btn.isConnected || Date.now() - t0 > 180e3) return clearInterval(iv); // 다른 화면으로 갔거나 시간 초과
+        if (provKey(name) !== was) { clearInterval(iv); render(); }
+      }, 3000);
     } catch (e) { if (msg) msg.textContent = tr('usage.login.fail', { err: e }); }
     setTimeout(() => { btn.disabled = false; }, 4000);
   }
 
+  /** 안내가 달라지는 상태 열쇠(연결 상태 + IDE 꺼짐, 오피스가 10초마다 받아 둔 값) */
+  const provKey = (name) => { const p = opts.getProvider ? opts.getProvider(name) : null; return `${p && p.state}:${!!(p && p.app_closed)}`; };
   /**
    * ChatGPT·Antigravity 플랜 화면 HTML: 계정·요금제 · 한도 · 최근 세션.
    * Rust get_provider 값(오피스가 10초마다 받아 둔 것)을 쓴다. 연동 꺼짐·불러오는 중·미설치(state)·로그인 필요(안내)를 먼저 걸러내고, 한도 막대·최근 세션 12개·기준 시각을 그린다.
@@ -443,7 +451,7 @@ const OfficeUsage = (() => {
     const p = opts.getProvider ? opts.getProvider(name) : null;
     if (!p) return `<div class="us-empty">${tr('usage.prov.loading')}</div>`;
     if (p.state === 'not_installed') return `<div class="us-empty">${esc(tr('usage.tool.missing', { tool: SVC_NAME[name] || title }))}</div>`;
-    if (p.state === 'logged_out') return loginGuide(name, title, false) || `<div class="us-empty">${esc(tr('usage.prov.loggedOut', { title }))}${p.error ? `<br><small>${esc(p.error)}</small>` : ''}</div>`;
+    if (p.state === 'logged_out') return loginGuide(name, tr('usage.login.out', { title })) || `<div class="us-empty">${esc(tr('usage.prov.loggedOut', { title }))}${p.error ? `<br><small>${esc(p.error)}</small>` : ''}</div>`;
     const rows = (p.limits || []).filter((l) => l.percent != null).map((l) => {
       const pct = Math.max(0, Math.min(100, l.percent));
       return `<div class="us-lim"><div class="us-lh"><span>${esc(l.label || l.kind)}</span><b style="color:${sev(pct)}">${Math.round(pct)}%</b></div>
@@ -457,8 +465,9 @@ const OfficeUsage = (() => {
       return `<div class="us-ses"><span class="chip ${cls}">${st}</span><div><b>${esc(x.title || tr('panel.row.untitled'))}</b><small>${esc([x.project, when].filter(Boolean).join(' · '))}</small></div></div>`;
     }).join('');
     const at = p.fetched_at ? new Date(p.fetched_at).toLocaleTimeString(lc(), { hour: '2-digit', minute: '2-digit', hour12: false }) : '';
-    return `${p.state === 'expired' ? loginGuide(name, title, true) : ''}<div class="us-acc"><b>${esc(p.account || tr('usage.plan.account'))}</b>${p.plan ? `<span>${esc(p.plan)}</span>` : ''}</div>
-      <div class="us-grid">${rows || `<div class="us-empty">${tr('usage.plan.nolimits')}${p.error ? `<br><small>${esc(p.error)}</small>` : ''}</div>`}</div>
+    const guide = p.state === 'expired' ? loginGuide(name, tr('usage.login.expired', { title })) : p.app_closed ? loginGuide(name, p.error, 'usage.login.agyRun') : ''; // IDE 가 꺼져 있으면 [Antigravity 열기]
+    return `${guide}<div class="us-acc"><b>${esc(p.account || tr('usage.plan.account'))}</b>${p.plan ? `<span>${esc(p.plan)}</span>` : ''}</div>
+      <div class="us-grid">${rows || `<div class="us-empty">${tr('usage.plan.nolimits')}${p.error && !p.app_closed ? `<br><small>${esc(p.error)}</small>` : ''}</div>`}</div>
       ${rows && p.error ? `<div class="us-note">※ ${esc(p.error)}</div>` : ''}
       <div class="us-h">${tr('usage.prov.recent')}</div>${ses || `<div class="us-empty">${tr('usage.prov.noRecent')}</div>`}
       <div class="us-note">${esc(tr('usage.prov.asOf', { at, title }))}</div>`;

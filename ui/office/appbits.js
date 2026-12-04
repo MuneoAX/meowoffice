@@ -4,7 +4,7 @@
  * 스크립트 전역 상수 OfficeApp 하나만 내보내고, office.js 가 위쪽 막대를 만든 뒤 OfficeApp.start 를 부른다.
  *
  * 공개 API: OfficeApp.start(opts) → { onAlertsShown, onPlan, onAlerts }
- * Tauri 명령: check_update · install_update · get_update · take_update_notes · current_notes · get_plan · cred_stamp · claude_login · open_url · mark_alerts_read
+ * Tauri 명령: check_update · install_update · get_update · take_update_notes · current_notes · get_plan · cred_stamp · claude_login · svc_install · open_url · mark_alerts_read
  * Tauri 이벤트: update · update_notes
  * PlanSnap · AlertEntry 모양은 office.js 위쪽 typedef 참고
  */
@@ -76,7 +76,7 @@ const OfficeApp = (() => {
       title: t('app.login.none.title'),
       lead: t('app.login.none.lead'),
       steps: [
-        `${t('app.login.none.s1')}${cmdRow(INSTALL_CMD)}<div class="ap-muted">${t('app.login.none.s1b')}</div>`,
+        `${t('app.login.none.s1')}${cmdRow(INSTALL_CMD)}<button class="ap-btn" data-ap="install">${t('app.login.install')}</button><div class="ap-muted">${t('app.login.none.s1b')}</div>`,
         `${t('app.login.none.s2')}<div class="ap-muted">${t('app.login.none.s2b')}</div>${cmdRow('claude auth login')}`,
         t('app.login.none.s3'),
       ],
@@ -332,16 +332,24 @@ const OfficeApp = (() => {
     }
     /**
      * 로그인 카드 단추 처리.
-     * help = 설치 안내 페이지 열기. retry = get_plan(force) 로 다시 확인해 plan 이 오면 안내를 닫고 onPlanRefreshed 로 알린다.
+     * help = 설치 안내 페이지 열기. install = Claude Code 공식 설치 명령을 창 없이 실행(svc_install). retry = get_plan(force) 로 다시 확인해 plan 이 오면 안내를 닫고 onPlanRefreshed 로 알린다.
      * login = 새 콘솔에서 claude 로그인을 띄우고 자격 증명 파일 표식(cred_stamp)이 바뀌면 바로, 아니면 15초마다 get_plan 으로 확인한다 (2초 간격 점검, 최대 5분).
      * @param {MouseEvent} e 클릭 이벤트 (data-ap 단추 위임)
      * @returns {Promise<void>}
-     * @see open_url, get_plan, cred_stamp, claude_login, showLogin, setConn
+     * @see open_url, svc_install, get_plan, cred_stamp, claude_login, showLogin, setConn
      */
     loginCard.ov.addEventListener('click', async (e) => {
       const b = e.target.closest('[data-ap]');
       if (!b || !invoke) return;
       if (b.dataset.ap === 'help') invoke('open_url', { url: 'https://claude.ai/download' }).catch((er) => toast(String(er)));
+      if (b.dataset.ap === 'install') {
+        // 위 명령을 앱이 창 없이 대신 실행(svc_install, 최대 10분) — 끝나면 바로 로그인 단계로
+        b.disabled = true;
+        setConn(t('app.login.installing'));
+        const r = await invoke('svc_install', { service: 'claude' }).catch((er) => ({ ok: false, busy: String(er) === 'busy' }));
+        b.disabled = false;
+        if (r.ok) setConn(t('app.login.installed')); else setConn(t(r.busy ? 'chat.install.busy' : 'app.login.installFail'), 'err');
+      }
       if (b.dataset.ap === 'retry') {
         setConn(t('app.login.checking'));
         const snap = await invoke('get_plan', { force: true }).catch(() => null);
