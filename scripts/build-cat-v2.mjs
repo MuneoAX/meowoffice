@@ -94,13 +94,13 @@ const CELL = {
  */
 const G = {
   head: { cy: 0.622, cz: 0.004, rx: 0.317, ryU: 0.254, ryD: 0.25, rzF: 0.262, rzB: 0.29, eN: 0.9875, eND: 0.8188, eE: 0.75, eEB: 1, cheek: -0.0025, tilt: 0.1013, plan: 0.35 },
-  ear: { bx: 0.154, by: 0.746, bz: -0.008, tx: 0.261, ty: 0.99, tz: 0.036, w: 0.186, t: 0.205, pow: 0.5125, flat: 0.475, powT: 0.4437, bend: [-0.013, 0, -0.013], yaw: 0.3 },
+  ear: { bx: 0.154, by: 0.745, bz: -0.008, tx: 0.261, ty: 0.99, tz: 0.035, w: 0.186, t: 0.205, pow: 0.5125, flat: 0.475, powT: 0.4437, bend: [-0.013, 0, -0.013], yaw: 0.3 },
   eye: { x: 0.155, y: -0.044, rx: 0.089, ry: 0.0955 },
   face: { noseY: -0.11, noseOut: 0.001, noseR: [0.03, 0.015, 0.02], muzX: 0.016, muzY: -0.137, muzOut: 0.004, muzR: [0.019, 0.018, 0.02] },
-  whisker: [[0.2375, 0.514, 0.13, 0.346, 0.518, 0.037], [0.22, 0.492, 0.137, 0.32, 0.46, 0.05], [0.201, 0.473, 0.141, 0.275, 0.4255, 0.073]], whiskerR: 0.011,
-  body: { cy: 0.227, cz: 0.008, rx: 0.15, ryU: 0.189, bottom: 0.125, rzF: 0.128, rzB: 0.111, eN: 1.225, eE: 1.275, taper: -0.0625, eND: 0.5, eEL: 0.742 },
+  whisker: [[0.2375, 0.514, 0.13, 0.346, 0.518, 0.037], [0.22, 0.492, 0.137, 0.32, 0.46, 0.05], [0.201, 0.473, 0.141, 0.275, 0.4255, 0.073]], whiskerR: 0.014,
+  body: { cy: 0.225, cz: 0.008, rx: 0.15, ryU: 0.19, bottom: 0.125, rzF: 0.128, rzB: 0.111, eN: 1.225, eE: 1.2812, taper: -0.0875, eND: 0.5, eEL: 0.742 },
   arm: { a: [0.095, 0.355, 0.024], b: [0.166, 0.23, 0], rA: 0.032, rB: 0.055, kA: 1.7, kB: 1.2188 },
-  leg: { x: 0.076, top: 0.03, az: 0, bz: 0.007, rA: 0.068, rB: 0.066, c: 0.064, rzK: 1.18, sq: 0.8, flare: 0.45 },
+  leg: { x: 0.074, top: 0.03, az: 0.006, bz: 0.003, rA: 0.07, rB: 0.07, c: 0.066, rzK: 1.0737, sq: 0.8, flare: 0.3 },
   tail: { y: 0.052, z: -0.118, r: 0.059 },
 };
 
@@ -313,7 +313,7 @@ function color(C, part, a, b) {
   if (part.kind === "ear") {
     // 귓속 분홍: 납작한 앞면 가운데의 세모(끝으로 갈수록 좁아짐)
     const sn = Math.sin(a * TAU), cs = Math.abs(Math.cos(a * TAU)), s = b * (2 - b);
-    return mix(fur(C, "ear", null, a, b), hex("#f6a9bc"), smooth(0.1, 0.4, sn) * smooth(0.6 - s * 0.3, 0.48 - s * 0.3, cs) * smooth(0.84, 0.74, s));
+    return mix(fur(C, "ear", null, a, b), hex("#f6a9bc"), smooth(0.1, 0.4, sn) * smooth(0.68 - s * 0.3, 0.56 - s * 0.3, cs) * smooth(0.86, 0.76, s));
   }
   const d = part.kind === "limb" ? null : sphDir(a, b); let c = fur(C, name, d, a, b);
   if (name === "head") c = mul(c, 1 - 0.28 * smooth(-0.35, -0.95, d[1])); // 턱 밑으로 갈수록 어둡게: 둥근 공으로 읽힌다
@@ -398,7 +398,7 @@ function mesh(parts, boneIndex) {
 
 // 거칠기 그림(G 채널, UV 는 털 텍스처와 같음): 눈 칸만 매끈하게 → 재질 하나로 눈에만 빛 반사가 생긴다(재질·셰이더 추가 없음)
 const RW = TEX / 4, rough = Buffer.alloc(RW * RW * 3, 255);
-for (const k of ["eyeL", "eyeR"]) { const [x0, y0, w, h] = CELL[k].map((n) => n / 4); for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) rough.set([0, 45, 0], (y * RW + x) * 3); }
+for (const k of ["eyeL", "eyeR"]) { const [x0, y0, w, h] = CELL[k].map((n) => n / 4); for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) rough.set([0, 90, 0], (y * RW + x) * 3); }
 for (let i = 2; i < rough.length; i += 3) rough[i] = 0; // B = 금속성 0
 const ROUGH = await sharp(rough, { raw: { width: RW, height: RW, channels: 3 } }).webp({ lossless: true }).toBuffer();
 
