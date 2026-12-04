@@ -744,6 +744,8 @@ pub struct Session {
     pub unattended: bool,
     /// 진행 중인 예약 실행(주인 rid, 작업 id).
     pub run: Option<(String, String)>,
+    /// 이 턴에서 무인이라 바로 거절한 결재 수(`Run::denied`).
+    pub denied: u32,
 }
 
 impl Session {
@@ -788,6 +790,7 @@ impl Session {
             job_of: None,
             unattended: false,
             run: None,
+            denied: 0,
         }
     }
 
@@ -1071,6 +1074,13 @@ impl Runner {
         }
     }
 
+    /// 이 서비스 세션 id 가 상시근로자 대화(본 대화·예약 실행 대화)면 Some(지금 턴이 무인 예약 실행인지). `permit::Host::chat_resident`.
+    pub fn resident_turn(&self, id: &str) -> Option<bool> {
+        let g = self.sessions.lock().unwrap();
+        let s = g.values().find(|s| s.id == id && (s.resident.is_some() || s.job_of.is_some()))?;
+        Some(s.unattended)
+    }
+
     /// 이 서비스 세션 id 의 대화가 읽기 전용 모드인지(없는 세션이면 false).
     pub fn is_readonly(&self, id: &str) -> bool {
         self.sessions.lock().unwrap().values().any(|s| s.id == id && s.mode == Mode::ReadOnly)
@@ -1313,6 +1323,10 @@ impl Runner {
                     } else {
                         vec![]
                     }
+                }
+                A::Denied => {
+                    s.denied += 1;
+                    vec![]
                 }
                 A::TimedOut { id } => {
                     s.approvals.remove(&id);

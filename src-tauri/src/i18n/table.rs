@@ -173,5 +173,6 @@ pub const TABLE: &[(&str, &str, &str, &str)] = &[
     ("update.up_to_date", "이미 최신 버전입니다", "You are already on the latest version", "すでに最新バージョンです"),
     ("chat.images", "[그림 {n}장]", "[{n} image(s)]", "[画像 {n}枚]"),
     ("chat.file_edit", "파일 수정", "File edit", "ファイルの編集"),
+    ("permit.deny.sched", "예약 실행 중이라 볼 사람이 없어 Meowffice 가 거절했습니다. 이 작업 없이 할 수 있는 만큼 하고, 무엇이 막혔는지 답에 적어 주세요.", "Meowffice denied this because a scheduled run has nobody watching. Do what you can without it and say in your answer what was blocked.", "予約実行中で確認する人がいないため、Meowffice が拒否しました。これなしでできる範囲で進め、何がブロックされたかを回答に書いてください。"),
     ("skill.reply_lang", "답은 한국어로 쓰세요.", "Write your answer in English.", "回答は日本語で書いてください。"),
 ];

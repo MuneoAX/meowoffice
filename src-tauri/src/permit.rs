@@ -157,6 +157,11 @@ pub trait Host: Send + Sync + 'static {
     fn agy_gate(&self, gate: &str) -> Option<(String, PathBuf, Mode)>;
     /// 그 턴에 결재 거절을 알린다(`kill` 이면 바로 끝냄 — 시간 초과).
     fn agy_gate_denied(&self, gate: &str, kill: bool);
+    /// 이 서비스 세션 id 가 상시근로자 고양이의 대화(본 대화·예약 실행 대화)면 `Some(지금 턴이 무인 예약 실행인지)`.
+    /// 상시근로자에겐 전역 자동 수락을 적용하지 않고, 무인 턴은 카드 없이 바로 거절한다.
+    fn chat_resident(&self, _session: &str) -> Option<bool> {
+        None
+    }
 }
 
 /// 채팅 소유 세션의 승인 카드 수명 사건. `wait_outcome` 이 `Host::chat_approval` 로 전달.
@@ -168,6 +173,8 @@ pub enum ChatApproval {
     Closed { id: String },
     /// 대기 한도를 넘겨 닫혔다.
     TimedOut { id: String },
+    /// 무인(예약) 턴이라 카드 없이 바로 거절했다.
+    Denied,
 }
 
 /// `wait_outcome` 의 종료 사유.
@@ -181,6 +188,8 @@ pub enum Waited {
     TimedOut,
     /// 요청 쪽이 포기함(`cancelled` 가 true).
     Cancelled,
+    /// 무인(예약) 턴이라 카드 없이 거절함(선택은 `Deny`).
+    Unattended,
 }
 
 /// 권한 요청을 목록에 올리고 사용자 선택·시간 초과·취소·다른 곳 처리 중 먼저 오는 것을 기다린다.
@@ -198,6 +207,12 @@ pub enum Waited {
 /// (선택, 종료 사유). 선택이 없으면(`None`) 호출한 쪽이 사유에 맞게 응답한다.
 pub fn wait_outcome<H: Host>(host: &H, permit: Permit, wait: Duration, cancelled: impl Fn() -> bool) -> (Option<Decision>, Waited) {
     let (session, question, what) = (permit.session.clone(), permit.kind == "question", format!("{} · {} · {}", permit.provider, permit.tool, permit.project));
+    // 무인 예약 실행: 볼 사람이 없으니 카드를 띄우지 않고 바로 거절(턴은 이어 가며 막힌 것을 답에 쓰게)
+    if !session.is_empty() && host.chat_resident(&session) == Some(true) {
+        log::info!("권한 요청 즉시 거절(무인 예약 실행): {what}");
+        host.chat_approval(&session, ChatApproval::Denied);
+        return (Some(Decision::Deny), Waited::Unattended);
+    }
     let (tx, rx) = mpsc::channel();
     let id = host.permits().lock().unwrap().add(permit, tx);
     log::info!("권한 요청 {id} 카드 표시: {what}");
@@ -422,6 +437,7 @@ fn handle_chat<H: Host>(stream: &mut TcpStream, host: &H, input: &Value) -> std:
     if !CHOICE_TOOLS.contains(&permit.tool.as_str()) && host.chat_auto_allow("claude")
         && crate::runner::auto_allow_cwd_ok(cwd)
         && !host.chat_readonly(&permit.session)
+        && host.chat_resident(&permit.session).is_none()
     {
         log::info!("채팅 권한 요청 자동 수락: {} · {}", permit.tool, permit.project);
         host.auto_allowed(&permit);
@@ -433,7 +449,7 @@ fn handle_chat<H: Host>(stream: &mut TcpStream, host: &H, input: &Value) -> std:
         Some(Decision::Deny) => json!({
             "hookSpecificOutput": {
                 "hookEventName": "PermissionRequest",
-                "decision": { "behavior": "deny", "message": i18n::t("permit.deny.app") }
+                "decision": { "behavior": "deny", "message": i18n::t(if why == Waited::Unattended { "permit.deny.sched" } else { "permit.deny.app" }) }
             }
         })
         .to_string(),
@@ -526,7 +542,7 @@ fn handle_agy_chat<H: Host>(stream: &mut TcpStream, host: &H, e: Event, token: O
     };
     let tool = input.pointer("/toolCall/name").and_then(Value::as_str).unwrap_or("").to_string();
     let args = input.pointer("/toolCall/args").cloned().unwrap_or(Value::Null);
-    let auto = host.chat_auto_allow("antigravity") && crate::runner::auto_allow_cwd_ok(&cwd.to_string_lossy());
+    let auto = host.chat_auto_allow("antigravity") && crate::runner::auto_allow_cwd_ok(&cwd.to_string_lossy()) && host.chat_resident(&session).is_none();
     let verdict = agy_verdict(&tool, &args, &cwd, mode, auto, &crate::runner::agy_guard_dirs());
     log::info!("agy 채팅 결재 판정: {tool} → {verdict:?}");
     let mut permit = to_provider_permit(Provider::Agy, &input);
@@ -542,9 +558,9 @@ fn handle_agy_chat<H: Host>(stream: &mut TcpStream, host: &H, e: Event, token: O
         AgyVerdict::Deny => deny(i18n::t("permit.deny.guard")),
         AgyVerdict::Card => match wait_outcome(host, permit, CHAT_WAIT, || peer_closed(stream)) {
             (Some(Decision::Allow(_)), _) => provider_hook::allow_body(Provider::Agy, e),
-            (Some(Decision::Deny), _) => {
+            (Some(Decision::Deny), why) => {
                 host.agy_gate_denied(gate, false);
-                deny(i18n::t("permit.deny.app"))
+                deny(i18n::t(if why == Waited::Unattended { "permit.deny.sched" } else { "permit.deny.app" }))
             }
             (None, Waited::TimedOut) => {
                 host.agy_gate_denied(gate, true);
@@ -840,11 +856,12 @@ mod tests {
         permits: Mutex<Permits>,
         owned: bool,
         events: Mutex<Vec<ChatApproval>>,
+        resident: Option<bool>,
     }
 
     impl MockHost {
         fn new(owned: bool) -> Self {
-            MockHost { permits: Mutex::new(Permits::default()), owned, events: Mutex::new(vec![]) }
+            MockHost { permits: Mutex::new(Permits::default()), owned, events: Mutex::new(vec![]), resident: None }
         }
     }
 
@@ -888,6 +905,9 @@ mod tests {
         }
         fn agy_gate_denied(&self, _gate: &str, kill: bool) {
             self.events.lock().unwrap().push(ChatApproval::Closed { id: format!("denied kill={kill}") });
+        }
+        fn chat_resident(&self, _session: &str) -> Option<bool> {
+            self.resident
         }
     }
 
@@ -1015,6 +1035,21 @@ mod tests {
         let (d, why) = wait_outcome(&*host, sample_permit(), Duration::from_secs(5), || false);
         t.join().unwrap();
         assert!(d.is_none() && why == Waited::Resolved);
+    }
+
+    /// 상시근로자의 무인 턴은 카드 없이 바로 거절(사람이 대화하는 턴은 평소처럼 카드).
+    #[test]
+    fn unattended_resident_turn_denies_without_card() {
+        let mut host = MockHost::new(true);
+        host.resident = Some(true);
+        let t0 = Instant::now();
+        let (d, why) = wait_outcome(&host, sample_permit(), Duration::from_secs(30), || false);
+        assert!(matches!(d, Some(Decision::Deny)) && why == Waited::Unattended && t0.elapsed() < Duration::from_secs(1));
+        assert!(host.permits.lock().unwrap().visible().is_empty());
+        assert_eq!(host.events.lock().unwrap().clone(), vec![ChatApproval::Denied]);
+        host.resident = Some(false);
+        let (d, why) = wait_outcome(&host, sample_permit(), Duration::from_millis(50), || false);
+        assert!(d.is_none() && why == Waited::TimedOut);
     }
 
     #[test]

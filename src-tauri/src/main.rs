@@ -264,6 +264,10 @@ impl permit::Host for PermitHost {
     fn chat_approval(&self, session: &str, ev: permit::ChatApproval) {
         self.0.state::<AppState>().runner.clone().on_approval(session, ev);
     }
+    /// 상시근로자 대화면 Some(무인 예약 실행 턴인지).
+    fn chat_resident(&self, session: &str) -> Option<bool> {
+        self.0.state::<AppState>().runner.resident_turn(session)
+    }
     /// 오피스 채팅 agy 턴의 문지기 토큰을 실행기에서 찾는다(찾으면 "훅이 걸림" 표시).
     fn agy_gate(&self, gate: &str) -> Option<(String, std::path::PathBuf, runner::Mode)> {
         self.0.state::<AppState>().runner.agy_gate(gate)
