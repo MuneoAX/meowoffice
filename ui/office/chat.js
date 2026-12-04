@@ -812,18 +812,18 @@ const OfficeChat = (() => {
   /**
    * 앱 안 확인 창. window.confirm 은 macOS 웹뷰에서 뜨지 않고 false 를 돌려줘 직접 그린다.
    * @param {string} msg 물을 말
-   * @param {string} okLabel 확인 단추 글
+   * @param {string} okLabel 확인 단추 글(지우는 동작 — 빨간 단추)
    * @returns {Promise<boolean>} 확인이면 true, 취소·바깥 클릭·Esc 면 false
    */
   function ask(msg, okLabel) {
     return new Promise((resolve) => {
-      const ov = el('div', 'chat-modal'), card = el('div', 'chat-modal-c');
+      const ov = el('div', 'chat-modal'), card = el('div', 'chat-modal-c chat-ask-c');
       ov.style.cssText = 'position:fixed;z-index:1000'; // 도크·위젯 위에
       card.setAttribute('role', 'alertdialog'); card.setAttribute('aria-modal', 'true');
       card.appendChild(el('p', 'chat-ask', msg));
       const acts = el('div', 'chat-modal-a');
       const no = el('button', 'chat-btn', tr('chat.new.cancel')); no.type = 'button';
-      const yes = el('button', 'chat-btn pri', okLabel); yes.type = 'button';
+      const yes = el('button', 'chat-btn danger', okLabel); yes.type = 'button'; // 이 창은 지우는 동작(돌려보내기·삭제)만 묻는다
       acts.append(no, yes); card.appendChild(acts); ov.appendChild(card);
       const done = (ok) => { document.removeEventListener('keydown', onKey, true); ov.remove(); resolve(ok); };
       const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); done(false); } };
@@ -1133,7 +1133,9 @@ const OfficeChat = (() => {
             }, 3000);
           }).catch((e) => { bad('login', e); o.toast(tr('chat.login.fail')); });
         });
-        card.appendChild(g);
+        const need = el('div', 'chat-need'); // 이유 + [로그인] 한 줄 (Antigravity 는 로그인 여부를 알 수 없다)
+        need.append(el('span', '', tr(curSvc.logged_in === false ? 'chat.new.login_need' : 'chat.new.login_maybe')), g);
+        card.appendChild(need);
       }
       for (const r of rows.filter((x) => !x.installed)) { // 설치 안 된 서비스: [설치] (공식 설치 명령), 실패하면 출력 꼬리 + 직접 설치 주소
         const b = el('div', 'chat-svc');
@@ -1203,8 +1205,9 @@ const OfficeChat = (() => {
       const go = el('button', 'chat-btn pri', tr(full ? 'resident.hire' : 'chat.new.start')); go.type = 'button';
       const cur0 = rows.find((r) => r.id === st.svc);
       go.disabled = st.busy || !cur0 || !cur0.installed || cur0.logged_in === false;
+      if (cur0 && cur0.installed && cur0.logged_in === false) go.title = tr('chat.new.login_need'); // 꺼진 이유
       go.addEventListener('click', async () => {
-        const fail = (k) => { err.textContent = tr(k); err.hidden = false; };
+        const fail = (k) => { err.textContent = tr(k); err.hidden = false; err.scrollIntoView({ block: 'center' }); }; // 단추 줄이 바닥에 붙어 있어 오류 글이 스크롤 밖일 수 있다
         if (full && !st.name.trim()) return fail('resident.name_needed');
         if (full && st.skill === 'custom' && new TextEncoder().encode(st.custom.trim()).length > CUSTOM_MAX) return fail('resident.err.skill_long');
         st.busy = true; go.disabled = true;
@@ -1219,7 +1222,7 @@ const OfficeChat = (() => {
         } catch (e) {
           bad('new', e); st.busy = false; go.disabled = false;
           const k = kindOf(e);
-          err.textContent = tr(k.includes('busy_limit') ? 'chat.err.busy_limit' : k.includes('resident_limit') ? 'resident.err.limit' : k.includes('bad_skill') ? 'resident.err.skill_long' : 'chat.new.fail'); err.hidden = false;
+          err.textContent = tr(k.includes('busy_limit') ? 'chat.err.busy_limit' : k.includes('resident_limit') ? 'resident.err.limit' : k.includes('bad_skill') ? 'resident.err.skill_long' : 'chat.new.fail'); err.hidden = false; err.scrollIntoView({ block: 'center' });
         }
       });
       acts.append(cancel, go);
@@ -1237,9 +1240,9 @@ const OfficeChat = (() => {
       nm.addEventListener('input', () => { st.name = nm.value; const n = card.querySelector('.res-fold'); if (n) n.textContent = folderNote(); });
       card.appendChild(nm);
       card.appendChild(el('div', 'chat-lb', tr('resident.position')));
-      const ps = el('div', 'chat-modes');
+      const ps = el('div', 'chat-modes chat-pos');
       for (const p of ['office', 'marketing', 'planning', 'designer', 'support', 'finance', 'hr', 'legal', 'management']) {
-        const b = el('button', 'chat-mode' + (st.pos === p ? ' on' : ''), tr('resident.pos.' + p)); b.type = 'button';
+        const b = el('button', 'chat-mode' + (st.pos === p ? ' on' : ''), tr('resident.pos.' + p)); b.type = 'button'; b.title = b.textContent;
         b.addEventListener('click', () => { st.pos = p; if (!st.skillSet) st.skill = RES_SKILL[p]; paint(); });
         ps.appendChild(b);
       }

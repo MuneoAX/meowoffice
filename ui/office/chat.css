@@ -124,25 +124,32 @@ details:not([open]) .md-opt .meta { display: none; } /* 회색 부가 줄(후보
 /* 새 대화 창 */
 .chat-modal { position: absolute; inset: 0; z-index: 6; pointer-events: auto; background: rgba(20, 24, 40, 0.35); display: grid; place-items: center; }
 .chat-modal-c { width: min(460px, calc(100% - 40px)); max-height: calc(100% - 60px); overflow-y: auto; border-radius: 18px; background: #fff; padding: 20px 22px; box-shadow: 0 16px 48px rgba(20, 24, 60, 0.3); }
-.chat-modal-h { margin: 0 0 6px; font-size: 17px; }
-.chat-lb { margin: 14px 0 6px; font-size: 12px; font-weight: 700; color: var(--sub); }
+/* 세로 간격 체계(새 대화·팀 만들기·확인 창, 도크 정보·예약 탭). 요소 종류마다 기본 위 여백을 준다 — 형제 조합마다 예외 규칙을 덧붙이지 않는다.
+   --gap-xs 같은 묶음 안(제목↔칸, 칸↔설명, 줄↔줄) · --gap-s 안내 상자·체크 줄 · --gap-m 묶음 사이(구획 제목 위) · --gap-l 단추 줄 위.
+   담는 상자가 블록이라 위아래 여백은 큰 쪽 하나로 겹친다(제목 아래 6 + 칸 위 6 = 6) */
+:root { --gap-xs: 6px; --gap-s: 10px; --gap-m: 14px; --gap-l: 16px; }
+.chat-modal-h { margin: 0 0 var(--gap-s); font-size: 17px; }
+.chat-lb { margin: var(--gap-m) 0 var(--gap-xs); font-size: 12px; font-weight: 700; color: var(--sub); }
+.chat-modes, .chat-folders, .chat-cats, .chat-in, .chat-svc, .chat-svc-n, .chat-need, .chat-cwd, .res-when { margin-top: var(--gap-xs); }
+.chat-svc > .chat-svc-n, .res-when > * { margin-top: 0; } /* 상자 안·한 줄 안의 것은 그 상자의 안쪽 여백·gap 이 간격 */
 /* 새 대화 창: 파트타임 | 상시근로자 전환, 이름·스킬 칸 */
 .chat-kinds .chat-mode { flex: 1; }
 .chat-in { display: block; width: 100%; min-height: 0; height: auto; }
 select.chat-in { padding: 6px 8px; }
 /* 상시근로자 '예약' 탭 (resident.js) */
-.res-pane textarea.chat-ta { width: 100%; }
-.res-sec { margin-top: 12px; }
-.res-h { margin: 14px 0 6px; font-size: 13px; color: var(--ink); }
-.res-chk { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 13px; }
+.chat-modal-c > textarea.chat-ta, .res-pane textarea.chat-ta { display: block; width: 100%; margin-top: var(--gap-xs); } /* 긴 글 칸(직접 입력 스킬·지시문)도 다른 칸과 같은 위 여백 */
+.res-sec { margin-top: var(--gap-m); }
+.res-h { margin: var(--gap-m) 0 var(--gap-xs); font-size: 13px; color: var(--ink); }
+.res-chk { display: flex; align-items: center; gap: 6px; margin-top: var(--gap-s); font-size: 13px; }
 .res-job { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
 .res-job.off .res-job-t { opacity: 0.55; }
 .res-job-t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .res-job-t b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .res-job-t small { color: var(--sub); }
 .res-job-a { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
-.res-form { margin-top: 8px; padding: 8px 10px; border-radius: 12px; background: rgba(139, 109, 255, 0.06); }
-.res-when { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.res-form { margin-top: var(--gap-s); padding: var(--gap-s); border-radius: 12px; background: rgba(139, 109, 255, 0.06); }
+.res-form > :first-child { margin-top: 0; }
+.res-when { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .res-num { width: 110px; }
 .res-run { display: flex; gap: 8px; align-items: baseline; padding: 4px 0; font-size: 12.5px; border-top: 1px solid var(--line); }
 .res-run-t { color: var(--sub); white-space: nowrap; }
@@ -155,13 +162,11 @@ select.chat-in { padding: 6px 8px; }
 .chat-svc-b { flex: 1; text-align: left; border: 0; background: none; padding: 8px 10px; font: 700 13.5px/1 var(--font); color: var(--ink); cursor: pointer; }
 .chat-svc-b:disabled { cursor: default; }
 .chat-addr { user-select: all; overflow-wrap: anywhere; }
-/* 칩 줄·로그인 링크·설치 상자가 붙어 보이지 않게 세로 간격 */
-.chat-modes + :not(.chat-lb), .chat-link + .chat-svc, .chat-svc + .chat-svc { margin-top: 8px; }
 .chat-svc-n { width: 100%; padding: 0 10px 6px; font-size: 11.5px; color: var(--sub); }
 .chat-folders, .chat-modes, .chat-cats { display: flex; gap: 6px; flex-wrap: wrap; }
 .chat-cats { max-height: 132px; overflow-y: auto; }
 /* 새 대화: 고양이 미리보기(가운데, 돌아가는 고양이) + 좌우 캐러셀 */
-.chat-catpv { position: relative; height: 190px; margin: 2px 0 8px; border-radius: 16px; background: #ece9fc; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+.chat-catpv { position: relative; height: 190px; margin: 0 0 var(--gap-xs); border-radius: 16px; background: #ece9fc; overflow: hidden; display: flex; align-items: center; justify-content: center; }
 .chat-catpv-c { height: 100%; aspect-ratio: 1; }
 .chat-catpv { cursor: grab; touch-action: none; user-select: none; }
 .chat-catpv.drag { cursor: grabbing; }
@@ -183,13 +188,22 @@ select.chat-in { padding: 6px 8px; }
 .chat-car-i small { font: 600 10.5px/1 var(--font); color: #8a90a0; }
 .chat-car-i.on { border-color: var(--pri); background: var(--pri); color: #fff; transform: scale(1.04); }
 .chat-car-i.on small { color: rgba(255, 255, 255, 0.85); }
-.chat-more { display: block; margin-top: 12px; } /* 품종 16가지 + 아무나 */
+.chat-more { display: block; margin-top: var(--gap-m); padding-left: 0; } /* 품종 16가지 + 아무나 */
 .chat-fold, .chat-mode { border: 1px solid var(--line); background: #fff; border-radius: 10px; padding: 6px 10px; font: 600 12px/1.2 var(--font); color: var(--ink); cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-fold.on, .chat-mode.on { background: var(--pri); border-color: var(--pri); color: #fff; }
-.chat-cwd { margin-top: 6px; font-size: 11.5px; color: var(--sub); overflow-wrap: anywhere; }
-.chat-modal .chat-ban { margin-top: 10px; padding-right: 10px; }
+.chat-cwd { font-size: 11.5px; color: var(--sub); overflow-wrap: anywhere; }
+.chat-modal .chat-ban { margin-top: var(--gap-s); padding-right: 10px; }
 .chat-modal .chat-ban[hidden] { display: none; }
-.chat-modal-a { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.chat-modal-a { display: flex; justify-content: flex-end; gap: 8px; margin-top: var(--gap-l); }
+/* 창의 단추 줄은 바닥에 붙어 있다: 내용이 길어 스크롤돼도 [취소]·[시작]이 늘 보인다(카드 안쪽 여백 22·20px 을 제 여백으로 되받아 바닥까지 흰 띠) */
+.chat-modal-c > .chat-modal-a { position: sticky; bottom: 0; z-index: 1; margin: calc(var(--gap-l) - 12px) -22px -20px; padding: 12px 22px 20px; background: #fff; }
+.chat-btn.danger { background: #d0392f; color: #fff; } /* 지우는 동작(돌려보내기·삭제) */
+.chat-btn.danger:hover { background: #b93027; }
+/* 로그인 안내 한 줄: 이유 + [로그인] */
+.chat-need { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; font-size: 12px; color: #4a5162; }
+.chat-need .chat-link { padding-left: 0; padding-right: 0; }
+/* 포지션 칩 9개: 3×3 격자(긴 이름은 칸 안에서 말줄임, 전체 이름은 툴팁) */
+.chat-pos { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .chat-modal .chat-btn { padding: 8px 14px; }
 /* 위쪽 막대 '＋ 새 대화' 단추 */
 /* 새 대화 단추: 화면 왼쪽 위, 브랜드 색(#8b6dff → #5b8cff) 알약. 위쪽 막대와 같은 높이(42px)·같은 줄 */
@@ -266,4 +280,5 @@ select.chat-in { padding: 6px 8px; }
 .team-row .team-ck { width: 16px; height: 16px; border-radius: 5px; border: 1.5px solid #b9bdd0; flex: none; display: grid; place-items: center; font-size: 11px; color: #fff; }
 .team-row.on .team-ck { background: var(--pri); border-color: var(--pri); }
 .team-how { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; width: 100%; padding-left: 24px; font-size: 11.5px; color: #7a5412; }
-.chat-ask { margin: 4px 0 0; font-size: 13px; line-height: 1.6; color: var(--ink); white-space: pre-line; }
+.chat-ask { margin: 4px 0 0; font-size: 14px; font-weight: 600; line-height: 1.6; color: var(--ink); white-space: pre-line; }
+.chat-modal-c.chat-ask-c { box-sizing: border-box; width: min(360px, calc(100% - 40px)); }

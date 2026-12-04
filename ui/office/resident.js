@@ -60,13 +60,13 @@ const OfficeResident = (() => {
     const nm = el('input', 'chat-ta chat-in'); nm.maxLength = 40; nm.value = d.name;
     w.appendChild(nm);
     w.appendChild(el('div', 'chat-lb', tr('resident.position')));
-    const ps = el('div', 'chat-modes');
+    const ps = el('div', 'chat-modes chat-pos');
     for (const p of ['office', 'marketing', 'planning', 'designer', 'support', 'finance', 'hr', 'legal', 'management']) {
       const b = btn('chat-mode' + (d.position === p ? ' on' : ''), tr('resident.pos.' + p), () => {
         if (sel.value === RES_SKILL[d.position] && RES_SKILL[p]) { sel.value = RES_SKILL[p]; cu.hidden = true; } // 예전 포지션 기본 스킬 그대로였을 때만 새 기본값으로(직접 고른 스킬은 둠)
         d.position = p; for (const x of ps.children) x.classList.toggle('on', x === b);
       });
-      ps.appendChild(b);
+      b.title = b.textContent; ps.appendChild(b);
     }
     w.appendChild(ps);
     w.appendChild(el('div', 'chat-lb', tr('resident.skill')));

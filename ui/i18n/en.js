@@ -351,6 +351,8 @@ I18N.add('en', {
   'chat.new.cancel': 'Cancel',
   'chat.new.install': 'Install guide',
   'chat.new.login': 'Sign in',
+  'chat.new.login_need': 'You need to sign in.',
+  'chat.new.login_maybe': 'Sign-in status is unknown. If this is your first time:',
   'chat.new.folder_default': 'With no folder chosen, it works in your Documents folder.',
   'chat.new.no_desk': 'Desks are full, so you chat without a cat.',
   'chat.new.fail': 'Could not start the chat.',

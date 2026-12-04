@@ -215,7 +215,7 @@ const OfficePanel = (() => {
     // 위쪽 막대: 연결 상태 점 · 시각 · 기존 HUD 단추들
     const top = document.createElement('div');
     top.className = 'topbar';
-    top.innerHTML = `<div class="pill live"><i data-i18n-title="panel.conn.off" title="${t('panel.conn.off')}"></i><span class="clock"></span><span class="dayph"></span><span class="wx" hidden></span></div>`;
+    top.innerHTML = `<div class="pill live"><i data-i18n-title="panel.conn.off" title="${t('panel.conn.off')}"></i><span class="conn-t" data-i18n="panel.conn.lost">${t('panel.conn.lost')}</span><span class="clock"></span><span class="dayph"></span><span class="wx" hidden></span></div>`;
     clockEl = top.querySelector('.clock');
     for (const id of ['hud', 'fsBtn']) { const el = document.getElementById(id); if (el) top.appendChild(el); }
     bellBtn = document.createElement('button');
@@ -243,9 +243,10 @@ const OfficePanel = (() => {
     window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !wOver.hidden) setOver(false); });
     // 서비스 로고에 마우스를 올리면 한도 근거를 툴팁으로 (로고는 곳곳에서 다시 그려지므로 문서에서 한 번만 듣는다)
     document.addEventListener('mouseover', (e) => {
-      const el = e.target.closest && e.target.closest('.pv-logo');
+      const box = e.target.closest && e.target.closest('.pv-logo, .coin-logo, .al-svc'); // 둥근 바탕(링 자리)에 올려도 같은 툴팁
+      const el = box && (box.matches('.pv-logo') ? box : box.querySelector('.pv-logo'));
       const k = el && Object.keys(use).find((n) => el.classList.contains('pv-' + n));
-      if (el) { if (k) el.title = use[k].tip; else el.removeAttribute('title'); }
+      if (k) box.title = use[k].tip; else if (el && box === el) el.removeAttribute('title');
     });
     wCats = card('cats', 'panel.card.cats', '🐾');
     wAlerts = card('alerts', 'panel.card.alerts', '🔔');
@@ -886,7 +887,9 @@ const OfficePanel = (() => {
    * @param {number} p 사용 %
    * @returns {string} 색 코드
    */
-  const sevColor = (p) => (p >= 85 ? '#e5534b' : p >= 60 ? '#e3a43a' : '#8b6dff'); // 여유 = 기본 색(문어AI)
+  const sevColor = (p) => (p >= 85 ? '#e5534b' : p >= 60 ? '#c47f0a' : '#8b6dff'); // 여유 = 기본 색(문어AI). 주의 색은 회색 바탕 띠 위에서 읽히게 진한 노랑
+  /** 사용률 → 글자색 클래스(office.css .use-lo/.use-mid/.use-hi — 작은 글씨라 sevColor 보다 진한 색). @param {number} p 사용률 @returns {string} */
+  const useCls = (p) => (p >= 85 ? 'use-hi' : p >= 60 ? 'use-mid' : 'use-lo');
 
   /**
    * 서비스별 한도 사용률을 로고 링·상태 바 단추·연결 점에 반영한다(값이 바뀔 때만 DOM 을 건드린다).
@@ -913,7 +916,7 @@ const OfficePanel = (() => {
       else { st.removeProperty('--use-' + k); st.removeProperty('--use-c-' + k); }
     }
     const tips = Object.values(use).map((u) => u.tip);
-    ovBtn.innerHTML = `<span>📁 ${esc(label)}</span>` + Object.entries(use).map(([k, u]) => `<span class="sb-u">${logo(k)}<b style="color:${sevColor(u.p)}">${Math.round(u.p)}%</b></span>`).join('');
+    ovBtn.innerHTML = `<span>📁 ${esc(label)}</span>` + Object.entries(use).map(([k, u]) => `<span class="sb-u">${logo(k)}<b class="${useCls(u.p)}">${Math.round(u.p)}%</b></span>`).join('') + '<span class="sb-car" aria-hidden="true">▴</span>';
     ovBtn.title = tips.join('\n') || label;
     ovBtn.setAttribute('aria-label', [label, ...tips].join('. '));
     const dot = root.querySelector('.pill.live');
@@ -971,7 +974,7 @@ const OfficePanel = (() => {
       // 서비스마다 한 줄: 세션 수 · 5시간 한도
       mid = Object.entries(PROVIDER).map(([k, [nm, col]]) => {
         const { pl, s5 } = limitsOf(k);
-        const right = s5 ? `<b style="color:${sevColor(s5.percent)}">${Math.round(s5.percent)}%</b>` : `<span class="ov-na">${pl ? '-' : t('panel.ov.notLinked')}</span>`;
+        const right = s5 ? `<b class="${useCls(s5.percent)}">${Math.round(s5.percent)}%</b>` : `<span class="ov-na">${pl ? '-' : t('panel.ov.notLinked')}</span>`;
         return `<div class="svc" data-tab="${k}">${logo(k)}<span>${nm}</span><small>${t('panel.ov.sessions', { n: count(k) })}</small>${right}</div>`;
       }).join('');
     } else {

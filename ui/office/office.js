@@ -914,7 +914,8 @@
       if (!el) { el = document.createElement('div'); el.className = 'nametag res-tag'; bubbleLayer.appendChild(el); resTags.set(cat.id, el); }
       const txt = (r.jobs_on ? '⏰ ' : '') + r.name + ' · ' + t('resident.pos.' + r.position);
       if (el.textContent !== txt) el.textContent = txt;
-      const p = BABYLON.Vector3.Project(cat.root.position, BABYLON.Matrix.Identity(), tm, vp);
+      const at = cat.prop === 'laptop' ? cat.root.position.add(new BABYLON.Vector3(0, -0.16, 0)) : cat.root.position; // 접은 노트북을 들고 걸을 땐 이름표를 발밑으로 더 내려 노트북을 가리지 않게
+      const p = BABYLON.Vector3.Project(at, BABYLON.Matrix.Identity(), tm, vp);
       el.style.left = (p.x * scale).toFixed(1) + 'px';
       el.style.top = (p.y * scale).toFixed(1) + 'px';
     }
@@ -1516,6 +1517,20 @@
   // ── 화면들: 책상 모니터 · 회의실 벽걸이 TV ─────────────────
   // 내용: 이미지(data URL) 또는 CONSOLE(픽셀 콘솔 애니메이션: 글자는 안 보이는 줄들이 흘러가고 커서가 깜박임)
   const CONSOLE = 'console';
+  // 카페 노트북(디자이너 자리) 화면: 코드 줄 대신 디자인 도구 그림 한 장. 캔버스에 한 번 그려 data URL 로 두고, 받은 이미지와 같은 길(setScreen 의 이미지 재질)로 띄운다
+  const DESIGN = (() => {
+    const c = document.createElement('canvas'); c.width = 256; c.height = 136; // 노트북 화면 판 비율(0.47 : 0.25)
+    const g = c.getContext('2d');
+    g.fillStyle = '#2b2d36'; g.fillRect(0, 0, 256, 136); // 도구 바탕
+    g.fillStyle = '#3a3d49'; g.fillRect(0, 0, 256, 12); g.fillRect(0, 12, 22, 124); g.fillRect(206, 12, 50, 124); // 위 막대 · 왼쪽 도구 · 오른쪽 속성
+    ['#8b6dff', '#ffb454', '#3fb87a', '#e5534b'].forEach((col, i) => { g.fillStyle = col; g.fillRect(6, 20 + i * 16, 10, 10); }); // 색 견본
+    g.fillStyle = '#c9ccd6'; for (let i = 0; i < 6; i++) g.fillRect(212, 22 + i * 14, 36 - (i % 2) * 10, 5); // 속성 줄
+    g.fillStyle = '#f6f4ef'; g.fillRect(40, 24, 148, 100); // 아트보드
+    g.fillStyle = '#8b6dff'; g.beginPath(); g.arc(82, 62, 22, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#ffb454'; g.fillRect(112, 44, 58, 36);
+    g.fillStyle = '#3fb87a'; g.beginPath(); g.moveTo(70, 112); g.lineTo(100, 84); g.lineTo(130, 112); g.fill();
+    return c.toDataURL('image/png');
+  })();
   /**
    * 픽셀 콘솔 애니메이션 텍스처 (작업 중인 모니터·TV 에 쓰는 화면).
    * 96×56 칸을 3배 확대(NEAREST)해 픽셀 느낌을 낸다. 글자는 안 보이는 색 막대 줄들이 위로 흐르고 마지막 줄 끝에서 커서가 깜박인다.
@@ -1708,7 +1723,7 @@
       if (a.desk.laptop) { // 카페 노트북: 제 자리에 앉아 있을 때만 펼쳐져 있다(오가는 동안은 고양이가 들고 다님)
         const seated = a.at === a.desk || a.moveSpot === a.desk; // 앉는 중·일어서는 중에도 탁자 위에 (들고 걷는 동안만 손에)
         a.desk.laptop.setEnabled(seated);
-        setScreen(a.desk.id, seated ? want : null, laptopPlace(a.desk));
+        setScreen(a.desk.id, seated ? (want === CONSOLE ? DESIGN : want) : null, laptopPlace(a.desk)); // 디자이너 노트북은 콘솔 대신 디자인 화면
       } else setScreen(a.desk.id, want, deskPlace(a.desk));
       if (a.img && (!latest || (a.imgAt || '') > (latest.imgAt || ''))) latest = a;
     }

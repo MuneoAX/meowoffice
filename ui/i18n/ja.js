@@ -353,6 +353,8 @@ I18N.add('ja', {
   'chat.new.cancel': 'キャンセル',
   'chat.new.install': 'インストール案内',
   'chat.new.login': 'ログイン',
+  'chat.new.login_need': 'ログインが必要です。',
+  'chat.new.login_maybe': 'ログイン状態を確認できません。初めての場合は',
   'chat.new.folder_default': 'フォルダーを選ばないと、ドキュメントフォルダーで作業します。',
   'chat.new.no_desk': 'デスクが満席のため、猫なしで会話します。',
   'chat.new.fail': '会話を作成できませんでした。',

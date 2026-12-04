@@ -353,6 +353,8 @@ I18N.add('ko', {
   'chat.new.cancel': '취소',
   'chat.new.install': '설치 안내',
   'chat.new.login': '로그인',
+  'chat.new.login_need': '로그인이 필요해요.',
+  'chat.new.login_maybe': '로그인했는지 확인할 수 없어요. 처음이라면',
   'chat.new.folder_default': '폴더를 고르지 않으면 내 문서 폴더에서 일해요.',
   'chat.new.no_desk': '책상이 꽉 차 고양이 없이 대화합니다.',
   'chat.new.fail': '대화를 만들지 못했어요.',
