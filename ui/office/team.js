@@ -868,7 +868,7 @@ const OfficeTeam = (() => {
       try {
         for (const s of svcs) {
           if (!st.fresh[s.id]) continue;
-          const r = await o.invoke('chat_new', { service: s.id, cwd: st.cwd, mode: st.mode, trustAck: true, trustDir: s.id === 'claude' && !!st.trustIt });
+          const r = await o.invoke('chat_new', { service: s.id, cwd: st.cwd, mode: st.mode, trustAck: true, trustDir: s.id === 'claude' && st.trustIt === st.cwd });
           if (!r || !r.key) throw new Error('no_key');
           made.push(r.key); out.push({ key: r.key, service: s.id });
         }

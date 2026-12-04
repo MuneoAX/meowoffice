@@ -242,7 +242,7 @@ pub fn run_turn(rt: Arc<Runner>, p: Plan) {
         return;
     }
     let mut cmd = Command::new(&exe);
-    cmd.args(args_for(&p)).current_dir(&p.cwd).env(provider_hook::AGY_CHAT_ENV, &p.ctl.gate);
+    cmd.args(args_for(&p)).current_dir(&p.cwd).env(provider_hook::AGY_CHAT_ENV, &p.ctl.gate).env(provider_hook::AGY_PORT_ENV, crate::permit::PORT.load(std::sync::atomic::Ordering::SeqCst).to_string());
     let input = json!({ "event": "user", "message": { "content": p.text } }).to_string() + "\n";
     let mut parser = LineParser::new(&p.turn);
     let mut halted = false;
@@ -665,7 +665,7 @@ mod tests {
         let h = LiveHost(Arc::new(LiveInner { token: cfg.hook_token.clone(), ..Default::default() }));
         {
             let h = h.clone();
-            std::thread::spawn(move || permit::serve(cfg.hook_port, h));
+            std::thread::spawn(move || permit::serve(cfg.hook_port, h, || {}));
         }
         {
             let h = h.clone(); // 카드가 뜨면 정해 둔 답으로

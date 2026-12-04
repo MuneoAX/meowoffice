@@ -3928,10 +3928,7 @@ fn main() {
             // 권한 요청 수신 서버(127.0.0.1). 연동 꺼져 있으면 요청을 결정 없이 돌려보냄.
             let host = PermitHost(app.handle().clone());
             let handle = app.handle().clone();
-            std::thread::spawn(move || {
-                permit::serve(hook_port, host);
-                port_busy_alert(&handle, hook_port); // serve 가 돌아왔다 = 포트를 못 잡음
-            });
+            std::thread::spawn(move || permit::serve(hook_port, host, || port_busy_alert(&handle, hook_port)));
 
             // 업데이트 확인(기동 10초 후, 이후 1시간마다). 실패(네트워크 준비 전·오프라인 등)는 RETRY 뒤 다시(연속 RETRY_MAX 번까지), 그래도 안 되면 다음 주기에.
             let handle = app.handle().clone();

@@ -17,7 +17,7 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -38,8 +38,9 @@ const MAX_CONN: usize = 64;
 /// 카드 본문 상한(글자). 넘으면 잘렸다는 표시를 붙인다(카드 상자는 스크롤된다).
 pub const DETAIL_MAX: usize = 8000;
 
-/// 권한 서버가 포트를 잡았는지. 못 잡았으면 그 포트의 주인이 이 앱이 아닐 수 있어 채팅 훅을 붙이지 않는다(runner_claude).
-pub static BOUND: AtomicBool = AtomicBool::new(false);
+/// 권한 서버가 실제로 잡은 포트(0 = 못 잡음). 앱 채팅 훅은 설정 포트가 아니라 이 포트로 보낸다 —
+/// 설정 포트를 남(다른 Meowffice·다른 프로그램)이 쥐고 있어도 채팅 결재는 이 앱이 받는다. 0 이면 채팅 훅을 붙이지 않는다(runner_claude).
+pub static PORT: AtomicU16 = AtomicU16::new(0);
 
 /// 질문형 도구 이름 — 이 도구의 요청은 `question` 형식 카드로 띄움.
 const QUESTION_TOOL: &str = "AskUserQuestion";
@@ -266,16 +267,25 @@ pub fn wait_decision<H: Host>(host: &H, permit: Permit, wait: Duration, cancelle
     wait_outcome(host, permit, wait, cancelled).0
 }
 
-/// 권한 요청 서버. 포트를 잡으면 `BOUND` 를 켜고 끝없이 받는다 — 돌아오면 포트를 못 잡은 것(호출한 쪽이 사용자에게 알림).
-pub fn serve<H: Host + Clone>(port: u16, host: H) {
+/// 권한 요청 서버. 설정 포트를 못 잡으면 `busy` 를 부르고 아무 빈 포트로 다시 잡는다(앱 채팅 전용이 됨).
+/// 잡으면 `PORT` 에 적고 끝없이 받는다 — 돌아오면 둘 다 못 잡은 것.
+pub fn serve<H: Host + Clone>(port: u16, host: H, busy: impl FnOnce()) {
     let listener = match TcpListener::bind(("127.0.0.1", port)) {
         Ok(l) => l,
         Err(e) => {
-            log::error!("권한 요청 서버 시작 실패(127.0.0.1:{port}): {e} — 다른 프로그램이 포트를 쓰는 중일 수 있음, 채팅 훅 사용 중단");
-            return;
+            log::error!("권한 요청 서버: 설정 포트 127.0.0.1:{port} 사용 불가({e}) — 다른 Meowffice·다른 프로그램·시스템 예약일 수 있음, 빈 포트로 다시 시도");
+            busy();
+            match TcpListener::bind(("127.0.0.1", 0)) {
+                Ok(l) => l,
+                Err(e) => {
+                    log::error!("권한 요청 서버 시작 실패(빈 포트): {e} — 채팅 훅 사용 중단");
+                    return;
+                }
+            }
         }
     };
-    BOUND.store(true, Ordering::SeqCst);
+    let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+    PORT.store(port, Ordering::SeqCst);
     log::info!("권한 요청 서버 시작: 127.0.0.1:{port}");
     let live = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming().flatten() {
@@ -287,9 +297,18 @@ pub fn serve<H: Host + Clone>(port: u16, host: H) {
         live.fetch_add(1, Ordering::SeqCst);
         let (host, live) = (host.clone(), live.clone());
         std::thread::spawn(move || {
+            let _live = Live(live); // 처리 중 패닉이 나도 수를 되돌린다
             let _ = handle(stream, &host);
-            live.fetch_sub(1, Ordering::SeqCst);
         });
+    }
+}
+
+/// 동시 연결 수 하나를 쥐고 있다가 놓을 때 줄인다.
+struct Live(Arc<AtomicUsize>);
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -632,7 +651,8 @@ pub fn clip_detail(s: &str) -> String {
     }
     log::debug!("권한 카드 본문 잘림: {n}자 → {DETAIL_MAX}자");
     let head: String = s.chars().take(DETAIL_MAX).collect();
-    format!("{head}\n\n{}", i18n::tf("permit.detail.cut", &[("n", &n.to_string()), ("max", &DETAIL_MAX.to_string())]))
+    let cut = i18n::tf("permit.detail.cut", &[("n", &n.to_string()), ("max", &DETAIL_MAX.to_string())]);
+    format!("{cut}\n{head}\n\n{cut}") // 작은 상자에서도 바로 보이게 앞에도
 }
 
 fn allowed_body(input: Option<Value>) -> String {
@@ -1194,7 +1214,7 @@ mod tests {
     fn detail_clips_and_shows_write_content() {
         let long = "x".repeat(DETAIL_MAX + 5);
         let d = clip_detail(&long);
-        assert!(d.starts_with(&long[..DETAIL_MAX]) && !d.starts_with(&long) && d.contains(&(DETAIL_MAX + 5).to_string()));
+        assert!(d.contains(&long[..DETAIL_MAX]) && !d.contains(&long) && d.starts_with('[') && d.contains(&(DETAIL_MAX + 5).to_string()));
         assert_eq!(clip_detail("ls"), "ls");
         let w = to_permit(&json!({"tool_name": "Write", "tool_input": {"file_path": "C:/p/a.txt", "content": "hello"}}));
         assert_eq!(w.detail, "C:/p/a.txt\n\nhello");

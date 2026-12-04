@@ -53,9 +53,9 @@ pub fn claude_exe() -> Option<PathBuf> {
     }
 }
 
-/// 채팅 전용 훅 설정 파일 경로(앱 데이터 폴더).
-pub fn hooks_path() -> PathBuf {
-    crate::applog::dir().with_file_name("chat-hooks.json")
+/// 채팅 전용 훅 설정 파일 경로(앱 데이터 폴더). 데이터 폴더를 같이 쓰는 개발 빌드·설치본이 서로 다른 포트를 덮어쓰지 않게 포트별 파일.
+pub fn hooks_path(port: u16) -> PathBuf {
+    crate::applog::dir().with_file_name(format!("chat-hooks-{port}.json"))
 }
 
 /// `claude -p` 인자 목록(설계서 3.4). 프롬프트는 포함하지 않는다(stdin).
@@ -312,26 +312,30 @@ pub fn parse_line(line: &str) -> Vec<AgentEvent> {
 /// # 인자
 /// - `rt`: 실행기
 /// - `p`: 턴 계획
-pub fn run_turn(rt: Arc<Runner>, p: Plan) {
+pub fn run_turn(rt: Arc<Runner>, mut p: Plan) {
     let Some(exe) = claude_exe() else {
         rt.fail_start(&p.key, ErrCode::NoCli);
         return;
     };
-    // 포트를 못 잡았으면 그 포트에서 결재에 답하는 쪽이 이 앱이 아닐 수 있다 — 훅을 붙이지 않고 멈춘다
-    let bound = crate::permit::BOUND.load(Ordering::SeqCst);
-    log::debug!("claude 턴 시작 판정: 권한 서버 포트 잡음 {bound}");
-    if !bound {
+    // 결재 훅은 이 앱의 권한 서버가 실제로 잡은 포트로만 — 못 잡았으면 훅을 붙이지 않고 멈춘다
+    let port = crate::permit::PORT.load(Ordering::SeqCst);
+    log::debug!("claude 턴 시작 판정: 권한 서버 포트 {port} → {}", if port == 0 { "멈춤" } else { "진행" });
+    if port == 0 {
         rt.fail_start(&p.key, ErrCode::HookPort);
         return;
     }
     let cfg = config::load().config;
+    // 대화를 만든 뒤에 폴더를 신뢰했으면(이 폴더 신뢰 체크·상시근로자 기본 폴더) 그 뒤 턴부터 폴더 설정을 불러온다
+    let folder = !p.trusted && crate::runner::folder_trusted(&p.cwd, &cfg);
+    log::debug!("claude 턴 신뢰 판정: 대화 {} · 지금 폴더 신뢰 {folder}", p.trusted);
+    p.trusted |= folder;
     let token = ensure_token();
-    let hooks = hooks_path();
-    if token.is_empty() || write_chat_hooks(&hooks, cfg.hook_port, &token).is_err() {
+    let hooks = hooks_path(port);
+    if token.is_empty() || write_chat_hooks(&hooks, port, &token).is_err() {
         rt.fail_start(&p.key, ErrCode::Spawn);
         return;
     }
-    let mut cmd = Command::new(&exe);
+    let mut cmd = launcher(&exe);
     cmd.args(args_for(&p, &hooks)).current_dir(&p.cwd);
     if !cfg.claude_dir.trim().is_empty() {
         cmd.env("CLAUDE_CONFIG_DIR", cfg.claude_dir.trim());
@@ -341,6 +345,52 @@ pub fn run_turn(rt: Arc<Runner>, p: Plan) {
         let ev = parser.feed(line);
         (ev, parser.init_session.take())
     });
+}
+
+/// claude 실행 명령(인자 전). npm 설치본(claude.cmd)은 shim 을 풀어 node + cli.js(또는 실행 파일)를 바로 띄운다 —
+/// cmd.exe 를 거치면 작업 폴더의 node.exe·node.cmd 가 먼저 잡힐 수 있어서. 풀 수 없는 shim 만 cmd.exe 로 돌리되,
+/// 그때는 NoDefaultCurrentDirectoryInExePath=1 로 막는다(자손 프로세스까지 물려받는 부작용은 이 경우에만).
+fn launcher(exe: &Path) -> Command {
+    #[cfg(windows)]
+    if exe.extension().is_some_and(|e| e.eq_ignore_ascii_case("cmd")) {
+        let shim = unwrap_npm_shim(exe, &std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect::<Vec<_>>()).unwrap_or_default());
+        log::debug!("claude 실행 방식: npm shim → {}", if shim.is_some() { "직접 실행" } else { "cmd.exe(현재 폴더 검색 끔)" });
+        return match shim {
+            Some((prog, script)) => {
+                let mut c = Command::new(prog);
+                c.args(script);
+                c
+            }
+            None => {
+                let mut c = Command::new(exe);
+                c.env("NoDefaultCurrentDirectoryInExePath", "1");
+                c
+            }
+        };
+    }
+    Command::new(exe)
+}
+
+/// npm(cmd-shim) 이 만든 .cmd 를 풀어 (실행할 프로그램, 앞에 붙일 인자) 를 돌려준다.
+/// 대상이 .js 면 (node.exe, [cli.js]) — node 는 shim 옆, 없으면 PATH 의 절대 경로 폴더에서만 찾는다(현재 폴더 제외). .exe 면 (그 파일, []).
+#[cfg(windows)]
+fn unwrap_npm_shim(cmd: &Path, path_dirs: &[PathBuf]) -> Option<(PathBuf, Vec<PathBuf>)> {
+    let text = std::fs::read_to_string(cmd).ok()?;
+    let dir = cmd.parent()?;
+    // 형식: ... "%_prog%"  "%dp0%\node_modules\<패키지>\cli.js" %*
+    let rel = text.split("\"%dp0%\\").skip(1).filter_map(|s| s.split('"').next()).find(|s| {
+        let s = s.to_ascii_lowercase();
+        s.starts_with("node_modules\\") && (s.ends_with(".js") || s.ends_with(".exe"))
+    })?;
+    let target = dir.join(rel);
+    if !target.is_file() {
+        return None;
+    }
+    if rel.to_ascii_lowercase().ends_with(".exe") {
+        return Some((target, vec![]));
+    }
+    let node = std::iter::once(dir.to_path_buf()).chain(path_dirs.iter().filter(|d| d.is_absolute()).cloned()).map(|d| d.join("node.exe")).find(|p| p.is_file())?;
+    Some((node, vec![target]))
 }
 
 /// 자식 프로세스로 턴 하나를 끝까지 돌린다(Claude·Antigravity 공용). 시작 실패는 `Runner::fail_start`, 그 밖의 결과는 이벤트로 올린다.
@@ -369,8 +419,6 @@ pub fn drive(
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        // npm 설치본(claude.cmd)은 cmd.exe 가 node 를 찾는다 — 작업 폴더의 node.exe·node.cmd 가 먼저 잡히지 않게
-        cmd.env("NoDefaultCurrentDirectoryInExePath", "1");
     }
     crate::runner::own_process_group(&mut cmd);
     let mut child = match cmd.spawn() {
@@ -620,7 +668,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// `drive` 가 주는 NoDefaultCurrentDirectoryInExePath 가 있으면 .cmd 안에서 작업 폴더의 같은 이름 프로그램을 찾지 않는다(Windows).
+    /// `launcher` 의 cmd.exe 대체 경로가 주는 NoDefaultCurrentDirectoryInExePath 가 있으면 .cmd 안에서 작업 폴더의 같은 이름 프로그램을 찾지 않는다(Windows).
     #[cfg(windows)]
     #[test]
     fn cmd_wrapper_skips_programs_in_cwd() {
@@ -643,6 +691,28 @@ mod tests {
         };
         assert!(planted(false));
         assert!(!planted(true));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// npm shim 풀기: node 는 shim 옆 → PATH 의 절대 경로 폴더 순, 상대 경로(현재 폴더) 는 보지 않음, 형식이 다르면 None.
+    #[cfg(windows)]
+    #[test]
+    fn unwrap_npm_shim_finds_node_and_script() {
+        let base = std::env::temp_dir().join(format!("meow-shim-{}", std::process::id()));
+        let (bin, other) = (base.join("npm"), base.join("nodejs"));
+        let js = bin.join("node_modules").join("@x").join("cc").join("cli.js");
+        std::fs::create_dir_all(js.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(&js, "").unwrap();
+        std::fs::write(other.join("node.exe"), "").unwrap();
+        let shim = bin.join("claude.cmd");
+        std::fs::write(&shim, "@ECHO off\r\nIF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n)\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%\\node_modules\\@x\\cc\\cli.js\" %*\r\n").unwrap();
+        assert_eq!(unwrap_npm_shim(&shim, &[PathBuf::from("."), other.clone()]), Some((other.join("node.exe"), vec![js.clone()])));
+        assert_eq!(unwrap_npm_shim(&shim, &[PathBuf::from(".")]), None); // 현재 폴더의 node 는 찾지 않음
+        std::fs::write(bin.join("node.exe"), "").unwrap();
+        assert_eq!(unwrap_npm_shim(&shim, &[other.clone()]).unwrap().0, bin.join("node.exe")); // shim 옆이 먼저
+        std::fs::write(&shim, "@echo off\r\nsomething else %*\r\n").unwrap();
+        assert_eq!(unwrap_npm_shim(&shim, &[other]), None);
         let _ = std::fs::remove_dir_all(&base);
     }
 

@@ -30,6 +30,8 @@ const AGY_NAME: &str = "meowffice";
 const AGY_CHAT_NAME: &str = "meowffice-chat";
 /// 앱이 띄운 agy 턴에만 넣는 환경변수(값 = 턴 토큰). 이 값이 없으면 채팅 훅은 아무것도 하지 않고 끝난다(사용자 터미널·IDE 의 agy).
 pub const AGY_CHAT_ENV: &str = "MEOWFFICE_AGY_CHAT";
+/// 앱이 띄운 agy 턴에 넣는 이 앱 권한 서버의 실제 포트(설정 포트를 다른 인스턴스가 쥐었을 때도 채팅 결재가 이 앱으로 오게).
+pub const AGY_PORT_ENV: &str = "MEOWFFICE_AGY_PORT";
 /// 채팅 결재 훅 timeout(초) — 앱의 결재 대기(`permit::CHAT_WAIT` 29분)보다 길어야 앱이 먼저 거절로 답한다.
 const CHAT_HOOK_TIMEOUT: u64 = 1800;
 /// 채팅 핑(PreInvocation) 훅 timeout(초) — 앱이 바로 답한다.

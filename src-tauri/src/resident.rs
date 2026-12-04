@@ -243,9 +243,14 @@ fn start(rt: &Arc<Runner>, st: Start) {
         } else {
             let v = rt.chat_new(st.service, &st.cwd, st.mode, true, false, None)?;
             let k = v["key"].as_str().unwrap_or_default().to_string();
-            if let Some(s) = rt.sessions.lock().unwrap().get_mut(&k) {
+            let mut g = rt.sessions.lock().unwrap();
+            let owner = g.get(&st.owner).is_some_and(|o| o.trusted); // 임시 대화는 본 대화의 신뢰를 물려받는다(사본과 같은 규칙)
+            if let Some(s) = g.get_mut(&k) {
                 s.job_of = Some(st.rid.clone());
+                s.trusted |= owner;
+                log::debug!("예약 임시 대화 신뢰: 본 대화 {owner} → {}", s.trusted);
             }
+            drop(g);
             rt.persist(&k);
             k
         };

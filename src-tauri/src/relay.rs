@@ -61,7 +61,12 @@ pub fn run(args: &[String]) -> i32 {
     let gate = std::env::var(AGY_CHAT_ENV).ok().filter(|g| !g.is_empty());
     let mut input = String::new();
     let _ = std::io::stdin().lock().take(MAX_STDIN).read_to_string(&mut input);
-    let out = relay(p, e, &input, crate::config::load_readonly().as_ref(), gate.as_deref());
+    let mut cfg = crate::config::load_readonly();
+    // 앱이 띄운 agy 턴이면 그 앱이 실제로 잡은 포트로(설정 포트는 다른 인스턴스가 쥐고 있을 수 있음)
+    if let (Some(c), Some(port), true) = (cfg.as_mut(), std::env::var(crate::provider_hook::AGY_PORT_ENV).ok().and_then(|v| v.parse::<u16>().ok()).filter(|p| *p != 0), gate.is_some()) {
+        c.hook_port = port;
+    }
+    let out = relay(p, e, &input, cfg.as_ref(), gate.as_deref());
     let mut so = std::io::stdout().lock();
     let _ = so.write_all(out.as_bytes());
     let _ = so.flush();

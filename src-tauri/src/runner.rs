@@ -635,10 +635,17 @@ fn dir_trusted(cwd: &Path, mine: &[String], claude_json: &Value) -> bool {
     mine.iter().map(String::as_str).chain(accepted).any(|d| is_under(&n, &norm(Path::new(d))))
 }
 
-/// 이 PC 의 설정·.claude.json 으로 `dir_trusted` 를 판정한다.
-fn folder_trusted(cwd: &Path, cfg: &config::Config) -> bool {
+/// 상시근로자 기본 작업 폴더들의 부모(`문서/Meowffice`). 앱이 만드는 곳이라 신뢰한다(`folder_trusted`).
+fn resident_base() -> Option<PathBuf> {
+    directories::UserDirs::new().and_then(|u| u.document_dir().map(|d| d.join("Meowffice")))
+}
+
+/// 이 PC 의 설정·.claude.json·상시근로자 기본 폴더로 `dir_trusted` 를 판정한다.
+pub(crate) fn folder_trusted(cwd: &Path, cfg: &config::Config) -> bool {
     let claude_json = std::fs::read_to_string(crate::mcpreg::path(cfg)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
-    dir_trusted(cwd, &cfg.trusted_dirs, &claude_json)
+    let mut mine = cfg.trusted_dirs.clone();
+    mine.extend(resident_base().map(|b| std::fs::canonicalize(&b).unwrap_or(b).display().to_string()));
+    dir_trusted(cwd, &mine, &claude_json)
 }
 
 // ── 턴 제어·세션 ────────────────────────────────────────────────────────────
@@ -977,8 +984,7 @@ pub fn check_profile(r: Resident) -> Result<Resident, String> {
 
 /// 상시근로자의 기본 작업 폴더 `문서/Meowffice/<이름>` 을 만들고 경로를 돌려준다(앱 데이터 폴더는 작업 폴더로 거부되므로 문서 폴더).
 fn resident_dir(name: &str) -> Result<String, String> {
-    let docs = directories::UserDirs::new().and_then(|u| u.document_dir().map(Path::to_path_buf)).ok_or("bad_cwd")?;
-    let d = docs.join("Meowffice").join(chatstore::safe_name(name));
+    let d = resident_base().ok_or("bad_cwd")?.join(chatstore::safe_name(name));
     std::fs::create_dir_all(&d).map_err(|e| {
         log::warn!("상시근로자 폴더 만들기 실패: {}", e.kind());
         "bad_cwd".to_string()

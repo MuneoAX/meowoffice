@@ -1170,7 +1170,7 @@ const OfficeChat = (() => {
         if (!full && !st.cwd) return fail('chat.new.no_folder');
         st.busy = true; go.disabled = true;
         try {
-          const args = { service: st.svc, cwd: full ? st.cwdR : st.cwd, mode: st.mode, trustAck: true, trustDir: !!st.trustIt };
+          const args = { service: st.svc, cwd: full ? st.cwdR : st.cwd, mode: st.mode, trustAck: true, trustDir: st.trustIt === (full ? st.cwdR : st.cwd) };
           if (full) args.resident = { name: st.name.trim(), breed: st.breed, position: st.pos, skill: st.skill === 'custom' ? { custom: st.custom } : st.skill === 'none' ? {} : { preset: st.skill } };
           const making = o.invoke('chat_new', args);
           const r = await (LOAD ? LOAD.wrap(making, card, tr('chat.new.calling'), { delay: 120 }) : making); // 고양이를 부르는 동안 창을 덮는다
@@ -1290,7 +1290,7 @@ const OfficeChat = (() => {
 
   /** 항목 그리기 공통 도구 (팀 채팅방 team.js 가 같은 말풍선·마크다운·도구·결재 줄을 쓴다). */
   /**
-   * 새 대화 창의 폴더 신뢰 안내: 신뢰하지 않은 폴더면 안내 + '이 폴더 신뢰' 체크(st.trustIt → chat_new 의 trustDir, 앱이 기억).
+   * 새 대화 창의 폴더 신뢰 안내: 신뢰하지 않은 폴더면 안내 + '이 폴더 신뢰' 체크(st.trustIt = 체크한 폴더 경로 — 지금 폴더와 같을 때만 chat_new 의 trustDir, 앱이 기억).
    * 폴더별 판정은 st.trusted 에 기억하고, 처음 보는 폴더는 물어본 뒤 다시 그린다.
    * @param {HTMLElement} card 그릴 곳
    * @param {string} cwd 작업 폴더(비면 아무것도 안 함)
@@ -1309,8 +1309,8 @@ const OfficeChat = (() => {
     }
     if (v !== false) return;
     card.appendChild(el('div', 'chat-ban note', tr('chat.trust')));
-    const l = el('label', 'res-chk'); const c = el('input'); c.type = 'checkbox'; c.checked = !!st.trustIt;
-    c.addEventListener('change', () => { st.trustIt = c.checked; });
+    const l = el('label', 'res-chk'); const c = el('input'); c.type = 'checkbox'; c.checked = st.trustIt === cwd;
+    c.addEventListener('change', () => { st.trustIt = c.checked ? cwd : ''; });
     l.append(c, el('span', '', tr('chat.trust.ok')));
     card.appendChild(l);
   }

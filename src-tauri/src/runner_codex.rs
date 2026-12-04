@@ -592,7 +592,7 @@ mod tests {
         // 본문은 DETAIL_MAX 자 상한 + 잘림 표시
         let long = json!({"command": "x".repeat(crate::permit::DETAIL_MAX + 1), "threadId": "t"});
         let d = permit_from_command(&long, "p").detail;
-        assert!(d.starts_with(&"x".repeat(crate::permit::DETAIL_MAX)) && !d.ends_with('x'));
+        assert!(d.contains(&"x".repeat(crate::permit::DETAIL_MAX)) && !d.contains(&"x".repeat(crate::permit::DETAIL_MAX + 1)));
         // cwd 가 없으면 세션 프로젝트로
         assert_eq!(permit_from_command(&json!({"command": "ls", "threadId": "t"}), "fallback").project, "fallback");
     }
