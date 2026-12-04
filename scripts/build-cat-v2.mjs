@@ -93,14 +93,14 @@ const CELL = {
  * whisker: [뿌리 x, y, z, 끝 x, y, z] 세 개
  */
 const G = {
-  head: { cy: 0.622, cz: 0.003, rx: 0.317, ryU: 0.254, ryD: 0.25, rzF: 0.263, rzB: 0.288, eN: 0.9875, eND: 0.8188, eE: 0.75, eEB: 1, cheek: -0.0025, tilt: 0.1013, plan: 0.35 },
-  ear: { bx: 0.154, by: 0.745, bz: -0.008, tx: 0.26, ty: 0.99, tz: 0.036, w: 0.186, t: 0.205, pow: 0.5125, flat: 0.4625, powT: 0.4437, bend: [-0.012, 0, -0.012], yaw: 0.3 },
+  head: { cy: 0.622, cz: 0.004, rx: 0.317, ryU: 0.254, ryD: 0.25, rzF: 0.262, rzB: 0.29, eN: 0.9875, eND: 0.8188, eE: 0.75, eEB: 1, cheek: -0.0025, tilt: 0.1013, plan: 0.35 },
+  ear: { bx: 0.154, by: 0.746, bz: -0.008, tx: 0.261, ty: 0.99, tz: 0.036, w: 0.186, t: 0.205, pow: 0.5125, flat: 0.475, powT: 0.4437, bend: [-0.013, 0, -0.013], yaw: 0.3 },
   eye: { x: 0.155, y: -0.044, rx: 0.089, ry: 0.0955 },
   face: { noseY: -0.11, noseOut: 0.001, noseR: [0.03, 0.015, 0.02], muzX: 0.016, muzY: -0.137, muzOut: 0.004, muzR: [0.019, 0.018, 0.02] },
   whisker: [[0.2375, 0.514, 0.13, 0.346, 0.518, 0.037], [0.22, 0.492, 0.137, 0.32, 0.46, 0.05], [0.201, 0.473, 0.141, 0.275, 0.4255, 0.073]], whiskerR: 0.011,
-  body: { cy: 0.227, cz: 0.008, rx: 0.15, ryU: 0.188, bottom: 0.105, rzF: 0.129, rzB: 0.111, eN: 1.1375, eE: 1.2625, taper: 0.0125, eND: 0.45, eEL: 0.742 },
-  arm: { a: [0.056, 0.383, 0.006], b: [0.165, 0.23, 0.001], rA: 0.044, rB: 0.056, kA: 1.4125, kB: 1.2 },
-  leg: { x: 0.077, top: 0.017, az: 0.007, bz: 0.002, rA: 0.071, rB: 0.068, c: 0.064, rzK: 1.15, sq: 0.75, flare: 0.144 },
+  body: { cy: 0.227, cz: 0.008, rx: 0.15, ryU: 0.189, bottom: 0.125, rzF: 0.128, rzB: 0.111, eN: 1.225, eE: 1.275, taper: -0.0625, eND: 0.5, eEL: 0.742 },
+  arm: { a: [0.095, 0.355, 0.024], b: [0.166, 0.23, 0], rA: 0.032, rB: 0.055, kA: 1.7, kB: 1.2188 },
+  leg: { x: 0.076, top: 0.03, az: 0, bz: 0.007, rA: 0.068, rB: 0.066, c: 0.064, rzK: 1.18, sq: 0.8, flare: 0.45 },
   tail: { y: 0.052, z: -0.118, r: 0.059 },
 };
 
@@ -185,8 +185,8 @@ function build(v) {
   // 몸: 아래가 조금 넓은 콩(taper). 윗부분은 머리 속에 묻힌다
   const SPINE = ["mixamorig:Hips", "mixamorig:Spine", "mixamorig:Spine1", "mixamorig:Spine2", "mixamorig:Neck"], spineY = [0.2, 0.265, 0.325, 0.385].map((y) => y + dy);
   const B = g.body, bc = up([0, B.cy, B.cz]);
-  // 아래쪽은 좌우로만 모나게(eND): 옆 벽이 곧게 내려가 몸통이 다리 바깥선으로 이어진다(앞뒤는 둥글게 다리 쪽으로 말려 들어간다). 아래쪽 가로 단면도 모나게(eEL) 해서 다리 윗동이 몸 앞으로 튀어나오지 않게
-  const bodyP = (a, b) => { const eP = B.eE + (B.eEL - B.eE) * smooth(0.5, 0.2, b), d = sdir(a, b, B.eN, eP), dx = b > 0.5 ? d : sdir(a, b, B.eND, eP), // 가로 단면 모남은 가운데 높이에서 아래로 서서히 바뀐다(갑자기 바뀌면 턱이 생긴다)
+  // 아래쪽은 모나게(eND): 옆·앞 벽이 곧게 내려가 몸통이 다리로 이어진다(다리 윗동은 이 벽 바로 안쪽에 맞춘다 — leg.flare). 아래쪽 가로 단면도 모나게(eEL) 해서 다리 윗동이 몸 앞으로 튀어나오지 않게
+  const bodyP = (a, b) => { const eP = B.eE + (B.eEL - B.eE) * smooth(0.5, 0.2, b), d = sdir(a, b, b > 0.5 ? B.eN : B.eND, eP), dx = d, // 가로 단면 모남은 가운데 높이에서 아래로 서서히 바뀐다(갑자기 바뀌면 턱이 생긴다)
       k = 1 - B.taper * d[1]; return add(bc, [dx[0] * B.rx * fat * k, d[1] * (d[1] > 0 ? B.ryU : B.cy - B.bottom), d[2] * (d[2] > 0 ? B.rzF : B.rzB) * fat * k]); };
   part("body", "fur", 40, 24, bodyP, (p) => chain(SPINE, spineY, p[1], 0.025), bc);
 
@@ -313,9 +313,11 @@ function color(C, part, a, b) {
   if (part.kind === "ear") {
     // 귓속 분홍: 납작한 앞면 가운데의 세모(끝으로 갈수록 좁아짐)
     const sn = Math.sin(a * TAU), cs = Math.abs(Math.cos(a * TAU)), s = b * (2 - b);
-    return mix(fur(C, "ear", null, a, b), hex("#f6a9bc"), smooth(0.1, 0.4, sn) * smooth(0.74 - s * 0.3, 0.62 - s * 0.3, cs) * smooth(0.9, 0.8, s));
+    return mix(fur(C, "ear", null, a, b), hex("#f6a9bc"), smooth(0.1, 0.4, sn) * smooth(0.6 - s * 0.3, 0.48 - s * 0.3, cs) * smooth(0.84, 0.74, s));
   }
-  const d = part.kind === "limb" ? null : sphDir(a, b), c = fur(C, name, d, a, b);
+  const d = part.kind === "limb" ? null : sphDir(a, b); let c = fur(C, name, d, a, b);
+  if (name === "head") c = mul(c, 1 - 0.28 * smooth(-0.35, -0.95, d[1])); // 턱 밑으로 갈수록 어둡게: 둥근 공으로 읽힌다
+  if (name === "body") c = mul(c, 1 - 0.25 * smooth(0.55, 0.95, d[1])); // 머리에 가린 어깨 위쪽 그늘
   if (name !== "head" || d[2] <= 0) return c;
   // 눈구멍 둘레 그늘: 눈 가장자리 바로 밖을 어둡게(위쪽일수록 진하게) — 눈이 얼굴에 파묻혀 보인다
   const p = sub(part.P(a, b), part.origin), v = (p[1] - G.eye.y) / G.eye.ry, q = Math.hypot((Math.abs(p[0]) - G.eye.x) / G.eye.rx, v);
@@ -447,7 +449,7 @@ function anims(file, old) {
 /**
  * 옮긴 동작의 팔을 큰 머리·짧은 팔에 맞게 손본다(동작 파일의 키를 고쳐 쓴다).
  * - 앞발 들고 앉기(sit_up): 팔이 머리 속으로 파고든다 → 팔만 앉기(sit) 첫 자세로.
- * - 마시기·그루밍: 손이 입에 닿게, 손들기: 손이 머리 옆 바깥에 오게 — 손이 올라간 만큼(w) 팔을 곧게 펴 그쪽을 가리키고 모자라면 만화처럼 늘인다(최대 1.6배).
+ * - 마시기·그루밍: 손이 입에 닿게, 손들기: 손이 머리 옆 바깥에 오게 — 손이 올라간 만큼(w) 팔을 그쪽으로 보내고 모자라면 만화처럼 늘인다(최대 1.6배, 입까지는 2배). 마시기에서 손이 거의 안 올라가는 체형은 그루밍처럼 왼손을 입에 댄다.
  * - 손들기·네 발 걷기: 손목·아래팔이 머리 속(머리 덩이 + 손 두께)에 들어가는 키는 머리 밖으로 밀어낸다.
  * 늘이기는 아래팔·손목 뼈의 자리(이동)를 길이 방향으로 옮기는 것이라 굵기는 그대로다. 동작을 바꿀 때 길이가 남지 않게 모든 동작에 두 뼈의 이동 채널을 둔다.
  */
@@ -484,13 +486,13 @@ async function fitArms(file) {
       // w = 손을 목표로 보내는 정도. 그루밍은 손이 거의 안 움직인다(고개를 숙여 핥음) → 왼손을 입에 대고 있게
       frames.forEach((f, k) => {
         let D = f.Wp;
-        if (target) { const w = name === "groom" ? +(sx > 0) : hi - lo < 0.02 ? 0 : smooth(lo + 0.25 * (hi - lo), lo + 0.8 * (hi - lo), up[k]); D = lerp(f.Wp, add(f.H.p, qrot(f.H.q, target)), w); }
+        if (target) { const w = name === "groom" || (name === "drink" && hi - lo < 0.04) ? +(sx > 0) : hi - lo < 0.02 ? 0 : smooth(lo + 0.25 * (hi - lo), lo + 0.8 * (hi - lo), up[k]); D = lerp(f.Wp, add(f.H.p, qrot(f.H.q, target)), w); }
         if (name === "raise_hand" || name === "walk4") { // 머리 관통이 있던 동작만(누운 동작은 머리에 닿는 것이 자연스럽다)
           const out = (p) => add(f.H.p, qrot(f.H.q, outOfHead(qrot(qinv(f.H.q), sub(p, f.H.p)))));
           D = out(D);
           const mid = lerp(f.S.p, D, 0.6); D = add(D, mul(sub(out(mid), mid), 1.7)); // 아래팔 가운데가 머리에 묻히면 그만큼 손목을 더 민다
         }
-        const move = Math.hypot(...sub(D, f.Wp)), b = clamp01(move / 0.03), to = sub(D, f.S.p), dist = Math.hypot(...to), bend = name === "drink" || name === "groom", s = 1 + (Math.max(0.6, Math.min(1.6, dist * (bend ? 1.2 : 1) / len)) - 1) * b;
+        const move = Math.hypot(...sub(D, f.Wp)), b = clamp01(move / 0.03), to = sub(D, f.S.p), dist = Math.hypot(...to), bend = name === "drink" || name === "groom", s = 1 + (Math.max(0.6, Math.min(bend ? 2 : 1.6, dist * (bend ? 1.2 : 1) / len)) - 1) * b; // 입까지는 팔이 짧아 2배까지
         if (b > 0) {
           let qa = fromTo(restDir, norm(to)), qf = [0, 0, 0, 1];
           if (bend) { // 입으로 가는 팔은 팔꿈치를 아래·앞으로 굽혀 턱 밑을 돌아간다(곧게 뻗으면 턱 속을 지난다)
