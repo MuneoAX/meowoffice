@@ -314,7 +314,9 @@ fn handle<H: Host>(mut stream: TcpStream, host: &H) -> std::io::Result<()> {
     }
     // 명령 본문(detail)은 비밀이 섞일 수 있어 기록하지 않음.
     let what = format!("{} · {}", permit.tool, permit.project);
-    if host.auto_allow() && !CHOICE_TOOLS.contains(&permit.tool.as_str()) {
+    let auto = host.auto_allow() && !CHOICE_TOOLS.contains(&permit.tool.as_str());
+    log::debug!("claude 권한 요청 판정: 도구 {} · 자동 수락 설정 {} → {}", permit.tool, host.auto_allow(), if auto { "자동 수락" } else { "카드" });
+    if auto {
         log::info!("권한 요청 자동 수락: {what}");
         host.auto_allowed(&permit);
         return respond(&mut stream, 200, &allowed_body(None));
@@ -379,7 +381,9 @@ fn handle_provider<H: Host>(stream: &mut TcpStream, host: &H, rest: &str, token:
     if p == Provider::Agy {
         // PreToolUse 훅은 Antigravity 가 직접 물을 설정(Card)일 때만 등록된다. 설정이 바뀌어 남은 훅이면 관여하지 않고
         // ask(Antigravity 판단) — allow 는 Antigravity 자체 거부 목록을 건너뛰므로 절대 내보내지 않는다.
-        if provider_hook::agy_policy(provider_hook::read_agy_config().as_ref()) != AgyPolicy::Card {
+        let policy = provider_hook::agy_policy(provider_hook::read_agy_config().as_ref());
+        if policy != AgyPolicy::Card {
+            log::debug!("antigravity 권한 요청 판정: Antigravity 설정 {policy:?} → 관여 안 함(ask)");
             return respond(stream, 200, provider_hook::fail_open(p, e));
         }
     }
@@ -390,7 +394,9 @@ fn handle_provider<H: Host>(stream: &mut TcpStream, host: &H, rest: &str, token:
         return respond(stream, 200, "");
     }
     let what = format!("{} · {} · {}", p.key(), permit.tool, permit.project);
-    if host.provider_auto_allow(p) {
+    let auto = host.provider_auto_allow(p);
+    log::debug!("{} 권한 요청 판정: 도구 {} · 자동 수락 설정 {auto} → {}", p.key(), permit.tool, if auto { "자동 수락" } else { "카드" });
+    if auto {
         log::info!("권한 요청 자동 수락: {what}");
         host.auto_allowed(&permit);
         return respond(stream, 200, &provider_hook::allow_body(p, e));

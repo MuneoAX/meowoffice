@@ -630,7 +630,7 @@ const MeowSettings = (() => {
       return new Promise((resolve) => {
         const ov = document.createElement("div");
         ov.className = "overlay";
-        ov.style.cssText = "position:fixed;z-index:60";
+        ov.style.cssText = "position:fixed;z-index:60;pointer-events:auto"; // 오피스의 그림자 호스트는 pointer-events:none 이라 켜 주지 않으면 클릭이 창을 통과한다
         ov.innerHTML = `<div class="modal" role="alertdialog" aria-modal="true"><b style="font-size:14px"></b><p style="margin:10px 0 16px;font-size:12px;line-height:1.6;color:var(--text2);white-space:pre-line"></p><div style="display:flex;justify-content:flex-end;gap:8px"><button class="btn btn-soft" data-k="0">${escapeHtml(t("settings.confirm.cancel"))}</button><button class="btn btn-ghost" data-k="1">${escapeHtml(t("settings.confirm.on"))}</button></div></div>`;
         ov.querySelector("b").textContent = title;
         ov.querySelector("p").textContent = body;
