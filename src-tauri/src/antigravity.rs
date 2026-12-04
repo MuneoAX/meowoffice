@@ -1,7 +1,7 @@
 //! Google Antigravity 상태 → providers::Snapshot.
 //! 자료:
-//!   - ~/.gemini/antigravity            (daemon/hub_<포트>.json, conversation_summaries.db, conversations, brain)
-//!   - %LOCALAPPDATA%\Programs\Antigravity, macOS 는 (~)/Applications/Antigravity.app (설치 여부)
+//!   - ~/.gemini/antigravity            (daemon/hub_<포트>.json, conversation_summaries.db, conversations, brain) — 없으면 CLI 전용 ~/.gemini/antigravity-cli
+//!   - %LOCALAPPDATA%\Programs\Antigravity IDE (예전 Antigravity), macOS 는 (~)/Applications/Antigravity IDE.app (예전 Antigravity.app) (설치 여부)
 //!   - %APPDATA%\Antigravity\app_storage.json (마지막 로그인 계정 이름)
 //!   - 윈도우 자격 증명 관리자 항목 `gemini:antigravity` (로그인 여부 — 존재만 확인, 내용은 읽지 않음)
 //!   - 실행 중인 language server 의 로컬 HTTP(Connect JSON) API: GetUserStatus(계정·요금제·모델별 쿼터),
@@ -41,34 +41,37 @@ fn msg_not_logged_in() -> &'static str {
 
 // ── 위치 ────────────────────────────────────────────────────────────────────
 
-/// Antigravity 데이터 폴더(~/.gemini/antigravity) 위치를 구한다.
+/// Antigravity 데이터 폴더 후보: IDE(예전 앱·새 Antigravity IDE 모두 `--app_data_dir=antigravity`, hub 파일도 여기) → CLI 전용 설치(`antigravity-cli`, hub 파일 없음).
+const DATA_DIRS: [&str; 2] = ["antigravity", "antigravity-cli"];
+
+/// Antigravity 데이터 폴더 위치를 구한다: `DATA_DIRS` 중 ~/.gemini 아래에 있는 첫 폴더, 하나도 없으면 첫 후보(~/.gemini/antigravity).
 ///
 /// # 반환
-/// 폴더 경로. 홈 폴더를 알 수 없으면 None (실제로 있는지는 확인하지 않음).
+/// 폴더 경로. 홈 폴더를 알 수 없으면 None (없는 후보를 돌려줄 수 있으니 쓰는 쪽이 `is_dir` 로 확인).
 ///
 /// # 참조
 /// `token_report`·`last_image`·`probe_health`·`snapshot` 이 호출.
 fn data_dir() -> Option<PathBuf> {
-    directories::BaseDirs::new().map(|b| b.home_dir().join(".gemini").join("antigravity"))
+    let g = directories::BaseDirs::new()?.home_dir().join(".gemini");
+    Some(DATA_DIRS.iter().map(|n| g.join(n)).find(|d| d.is_dir()).unwrap_or_else(|| g.join(DATA_DIRS[0])))
 }
 
-/// Antigravity 설치 폴더 위치를 구한다. Windows 는 %LOCALAPPDATA%/Programs/Antigravity, macOS 는 /Applications 또는 ~/Applications 의 Antigravity.app.
+/// 설치 폴더 이름 후보: 새 앱 "Antigravity IDE" → 예전 앱 "Antigravity".
+const APP_NAMES: [&str; 2] = ["Antigravity IDE", "Antigravity"];
+
+/// Antigravity 설치 폴더 위치를 구한다. Windows 는 %LOCALAPPDATA%/Programs/<`APP_NAMES`>, macOS 는 /Applications 또는 ~/Applications 의 <`APP_NAMES`>.app.
 ///
 /// # 반환
-/// 폴더 경로. 알 수 없으면 None (macOS 는 있는 쪽, 둘 다 없으면 None).
+/// 실제로 있는 첫 폴더. 하나도 없으면 None.
 ///
 /// # 참조
 /// `snapshot` 이 설치 여부 판정에 사용.
 fn app_dir() -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
-    {
-        let home = directories::BaseDirs::new().map(|b| b.home_dir().join("Applications"));
-        [Some(PathBuf::from("/Applications")), home].into_iter().flatten().map(|d| d.join("Antigravity.app")).find(|p| p.is_dir())
-    }
+    let (roots, ext) = ([Some(PathBuf::from("/Applications")), directories::BaseDirs::new().map(|b| b.home_dir().join("Applications"))], ".app");
     #[cfg(not(target_os = "macos"))]
-    {
-        directories::BaseDirs::new().map(|b| b.data_local_dir().join("Programs").join("Antigravity"))
-    }
+    let (roots, ext) = ([directories::BaseDirs::new().map(|b| b.data_local_dir().join("Programs"))], "");
+    roots.into_iter().flatten().flat_map(|r| APP_NAMES.map(|n| r.join(format!("{n}{ext}")))).find(|p| p.is_dir())
 }
 
 /// app_storage.json(%APPDATA%/Antigravity) 위치를 구한다.
@@ -360,6 +363,9 @@ fn fetch_remote(dir: &Path) -> Remote {
 fn fetch_remote_uncached(dir: &Path) -> (Remote, Duration) {
     let mut r = Remote::default();
     let hubs = find_hubs(dir);
+    // 폴더 이름만 남긴다(전체 경로엔 사용자 이름이 들어 있음)
+    let folder = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    log::debug!("agy 원격 조회: 폴더 ~/.gemini/{folder}, 살아 있는 hub {}개", hubs.len());
     if hubs.is_empty() {
         r.error = i18n::t("agy.err.not_running").into();
         return (r, FAIL_TTL);
@@ -402,6 +408,7 @@ fn fetch_remote_uncached(dir: &Path) -> (Remote, Duration) {
         r.error =
             if status.is_err() { i18n::t("agy.err.no_response") } else { i18n::t("agy.err.no_limits") }.into();
     }
+    log::debug!("agy 원격 조회 결과: 상태 응답 {}, 로그인 {}, 요금제 '{}', 한도 {}개", status.is_ok(), r.signed_in, r.plan, r.limits.len());
     (r, if status.is_err() { FAIL_TTL } else { OK_TTL })
 }
 
@@ -1520,6 +1527,7 @@ pub fn snapshot() -> Snapshot {
     let dir = data_dir().filter(|d| d.is_dir());
     s.installed = dir.is_some() || app_dir().is_some_and(|d| d.is_dir());
     let Some(dir) = dir else {
+        log::debug!("agy 스냅샷: 데이터 폴더 없음(~/.gemini/{{{}}}), 설치 폴더 {}", DATA_DIRS.join(","), if s.installed { "있음" } else { "없음 → 미설치" });
         if !s.installed {
             s.error = i18n::t("agy.err.not_installed").into();
         }
