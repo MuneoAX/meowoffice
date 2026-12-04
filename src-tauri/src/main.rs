@@ -393,6 +393,7 @@ fn local_session_event(app: &AppHandle, v: &serde_json::Value) {
                 }
             } else if event == "Notification" && state.alerts.lock().unwrap().has_local(&id) {
                 // 턴 종료 알림이 이미 떠 있으면 뒤따르는 대기 알림은 중복.
+                log::debug!("Notification 건너뜀(이미 카드 있음): {id} · {}", s("notification_type"));
                 return;
             }
             let transcript = Some(s("transcript_path")).filter(|p| !p.is_empty()).map(std::path::Path::new);
@@ -413,7 +414,9 @@ fn local_session_event(app: &AppHandle, v: &serde_json::Value) {
                         &[("tool", &message.split("permission to use ").nth(1).map(|tool| format!(" ({})", tool.trim())).unwrap_or_default())],
                     ),
                 ),
-                _ if message.is_empty() || message.contains("waiting for your input") => ("need_input", i18n::t("alert.waiting").into()),
+                // 쉬는 중 알림(idle_prompt)은 질문이 아니라 '끝나고 대기' — 완료처럼 저절로 숨게 done 으로
+                _ if s("notification_type") == "idle_prompt" || message.contains("waiting for your input") => ("done", i18n::t("alert.waiting").into()),
+                _ if message.is_empty() => ("need_input", i18n::t("alert.waiting").into()),
                 _ => ("need_input", message.to_string()),
             };
             let now = Utc::now();
@@ -1440,7 +1443,7 @@ fn get_permits(app: AppHandle) -> Vec<permit::Permit> {
     app.state::<AppState>().permits.lock().unwrap().visible()
 }
 
-/// 권한 요청 카드의 수락/거절(question 형식은 answers 동봉). 수락 시 설정이 켜져 있으면 데스크톱 앱을 띄움(미리보기 카드 포함).
+/// 권한 요청 카드의 수락/거절(question 형식은 answers 동봉). 답은 훅으로 전달되므로 다른 앱을 띄우지 않는다.
 ///
 /// 권한 목록 잠금을 잡고 답을 전달하고 곧바로 잠금을 푼다. 이미 끝난 요청이면 알림 창을 다시 맞추고 오류를 돌려준다.
 ///
@@ -1454,7 +1457,7 @@ fn get_permits(app: AppHandle) -> Vec<permit::Permit> {
 /// 전달됐으면 `Ok(())`. 이미 처리됐거나 시간이 지난 요청이면 `Err("이미 처리되었거나 시간이 지난 요청입니다")`.
 ///
 /// # 참조
-/// `permit::Permits::answer`, `show_desktop_app`, `sync_notify`. UI 의 `invoke('answer_permit')`(notify.js, office/office.js) 가 호출.
+/// `permit::Permits::answer`, `sync_notify`. UI 의 `invoke('answer_permit')`(notify.js, office/office.js) 가 호출.
 #[tauri::command]
 fn answer_permit(app: AppHandle, id: String, allow: bool, answers: Option<serde_json::Value>, source: Option<String>) -> Result<(), String> {
     let state = app.state::<AppState>();
@@ -1462,9 +1465,6 @@ fn answer_permit(app: AppHandle, id: String, allow: bool, answers: Option<serde_
     let ok = permits.answer(&id, allow, answers);
     drop(permits);
     log::info!("권한 요청 {id}: 카드에서 {} ({})", if allow { "수락" } else { "거절" }, if ok { "전달됨" } else { "이미 끝난 요청" });
-    if allow && (ok || id.starts_with("preview")) {
-        show_desktop_app();
-    }
     // 알림 카드에서 수락한 건은 오피스 결재 연출을 거치지 않으므로 간식 몫으로 모은다 (오피스에서 수락한 건은 오피스가 직접 줌)
     if allow && ok && source.as_deref() == Some("card") {
         add_treat(&app, "알림 카드 수락");
@@ -3201,7 +3201,7 @@ fn plain_link_allowed(url: &str) -> bool {
 /// 프로세스 시작에 성공하면 `Ok(())`, 실패는 오류 문자열.
 ///
 /// # 참조
-/// `open_url`·`open_alert`·`open_log_dir`·`provider_login`·`show_desktop_app` 등에서 호출.
+/// `open_url`·`open_alert`·`open_log_dir`·`provider_login` 등에서 호출.
 fn open_link(target: &str) -> Result<(), String> {
     #[cfg(windows)]
     std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", target]).spawn().map_err(|e| e.to_string())?;
@@ -3450,18 +3450,6 @@ fn desktop_session_for(cli_id: &str) -> Option<String> {
     None
 }
 
-/// 데스크톱 앱 띄우기(설정 켜짐 + 설치 시): 꺼져 있으면 실행, 트레이에 숨었거나 최소화면 창을 앞으로.
-/// claude://hotkey 는 앱이 화면 이동 없이 받아들이는 링크 — 두 번째 실행 시 앱이 창만 복원함.
-///
-/// # 참조
-/// `desktop_app_installed`, `open_link`. `answer_permit` 에서 호출.
-fn show_desktop_app() {
-    if !config::load().config.open_in_desktop || !desktop_app_installed() {
-        return;
-    }
-    let _ = open_link("claude://hotkey");
-}
-
 /// Claude 데스크톱 앱 설치 여부: claude:// 프로토콜 핸들러 등록(HKCR\claude) 확인.
 /// macOS: /Applications 또는 ~/Applications 의 Claude.app.
 ///
@@ -3469,7 +3457,7 @@ fn show_desktop_app() {
 /// 설치돼 있으면 true. Windows·macOS 외 OS 는 항상 false.
 ///
 /// # 참조
-/// `get_config`, `open_url`, `open_alert`, `open_local_session`, `show_desktop_app`
+/// `get_config`, `open_url`, `open_alert`, `open_local_session`
 fn desktop_app_installed() -> bool {
     #[cfg(windows)]
     {
