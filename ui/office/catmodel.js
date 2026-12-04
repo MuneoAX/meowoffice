@@ -1671,7 +1671,7 @@ positionUpdated += normalUpdated * ${OUTLINE_W.toFixed(4)};
       if (cat.act === 'groom') mk = 0.4 + 0.6 * Math.max(0, Math.sin(tt * 3.4)) ** 0.6;
       else if (cat.act === 'eat') mk = 0.25 + 0.55 * Math.max(0, Math.sin(tt * 7));
       else if (cat.act === 'talk' || cat.act === 'present' || cat.act === 'sign' || cat.act === 'highfive' || m.anim === 'raise_hand') mk = 0.45 * Math.max(0, Math.sin(tt * 5.5)) ** 0.8;
-      else if (m.mouthMorph && (cat.act === 'doze' || cat.pose === 'sleep' || cat.signal === 'waiting')) {
+      else if (cat.act === 'doze' || cat.pose === 'sleep' || cat.signal === 'waiting') { // v2 는 모양 변형 없이 입속만 커진다
         // 하품: 졸거나 기다릴 때 9초마다 한 번(고양이마다 때가 다르게) 2.6초 동안 크게 벌렸다 닫음
         const ph = (tt + (cat.id ? [...String(cat.id)].reduce((a, ch) => a + ch.charCodeAt(0), 0) % 9 : 0)) % 9;
         if (ph < 2.6) mk = Math.sin((Math.PI * ph) / 2.6) ** 0.7;
