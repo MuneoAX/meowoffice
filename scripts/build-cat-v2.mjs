@@ -55,14 +55,14 @@ const capsule = (A, B, rA, rB, kA = 1, kB = 1, e = 1) => {
 };
 /** 귀: 뿌리 B0 → 끝 T 로 가늘어지는 뿔. 앞면(귓속)은 납작하게, 뒷면은 둥글게. bend 는 끝으로 갈수록 더해지는 휨(접힌 귀) */
 const earAxis = (B0, T, bend) => (s) => add(lerp(B0, T, s), mul(bend, s * s));
-/** 귓속 세모의 가장자리(둘레 cos 값): 윤곽에서 테 두께(귀 뿌리 반너비의 0.3)만큼 안쪽. s 길이 방향, pow 귀 너비가 줄어드는 지수 */
-const earEdge = (s, pow) => 1 - 0.3 / Math.max(1e-3, Math.pow(1 - s, pow));
+/** 귓속 세모의 가장자리(둘레 cos 값). 반너비가 뿌리 0.85 에서 높이 0.9 의 꼭짓점까지 (1 - s / 0.9)^1.35 로 줄어 두 옆변이 안쪽으로 오목하게 휜다 — 위로 갈수록 가늘고 뾰족해지고 털색 테가 두꺼워진다. pow = 귀 너비가 줄어드는 지수 */
+const earEdge = (s, pow) => 0.85 * Math.pow(Math.max(0, 1 - s / 0.9), 1.35) / Math.max(1e-3, Math.pow(1 - s, pow));
 const ear = (B0, T, w0, t0, bend, pow = 0.6, flat = 0.45, powT = pow, yaw = 0) => {
   const A = norm(sub(T, B0)), W0 = norm(cross(A, [0, 0, 1])), N0 = cross(W0, A), axis = earAxis(B0, T, bend); // N0 은 거의 정면(+Z)
   const W = add(mul(W0, Math.cos(yaw)), mul(N0, -Math.sin(yaw))), N = add(mul(N0, Math.cos(yaw)), mul(W0, Math.sin(yaw))); // yaw: 귓속(납작한 면)을 바깥쪽으로 돌린다
   return (a, b) => {
     const s = b * (2 - b), k = Math.pow(1 - s, pow), kt = Math.pow(1 - s, powT), cs = Math.cos(a * TAU), sn = Math.sin(a * TAU); // 끝 쪽에 격자를 촘촘히(둥근 끝)
-    const edge = earEdge(s, pow), bowl = sn > 0 ? 1 - 0.9 * smooth(0.05, 0.35, s) * smooth(edge + 0.2, edge - 0.4, Math.abs(cs)) : 1; // 귓속은 테보다 깊이 파인 그릇: 가운데를 축 평면 가까이까지 내린다(1 을 넘기면 축 뒤로 넘어가 법선 방향 판정이 뒤집힌다)
+    const edge = earEdge(s, pow), bowl = sn > 0 ? 1 - 0.8 * smooth(0.3, 0.7, s) * smooth(edge + 0.2, edge - 0.4, Math.abs(cs)) : 1; // 귓속은 테보다 파인 그릇. 밑단 쪽은 얕게 풀어 머리와 만나는 구석에 틈이 생기지 않게 한다(깊이가 1 을 넘으면 축 뒤로 넘어가 법선 방향 판정이 뒤집힌다)
     return add(axis(s), add(mul(W, w0 * k * cs), mul(N, t0 * kt * sn * (sn > 0 ? flat : 1) * bowl)));
   };
 };
@@ -102,8 +102,8 @@ const G = {
   face: { noseY: -0.11, noseOut: 0.001, noseR: [0.03, 0.015, 0.02], muzX: 0.016, muzY: -0.137, muzOut: 0.004, muzR: [0.019, 0.018, 0.02] },
   whisker: [[0.2375, 0.514, 0.13, 0.346, 0.518, 0.037], [0.22, 0.492, 0.137, 0.32, 0.46, 0.05], [0.201, 0.473, 0.141, 0.275, 0.4255, 0.073]], whiskerR: 0.014,
   body: { cy: 0.225, cz: 0.008, rx: 0.15, ryU: 0.19, bottom: 0.14, rzF: 0.128, rzB: 0.111, eN: 1.225, eE: 1.2812, taper: -0.0875, eND: 0.5, eEL: 0.742 },
-  arm: { a: [0.092, 0.365, 0.024], b: [0.166, 0.23, 0], rA: 0.02, rB: 0.055, kA: 1.7, kB: 1.2188, e: 0.5 },
-  leg: { x: 0.074, top: 0.03, az: 0.006, bz: 0.003, rA: 0.07, rB: 0.07, c: 0.066, rzK: 1.0737, sq: 0.8, flare: 0.3, spread: 0.013 },
+  arm: { a: [0.092, 0.365, 0.024], b: [0.168, 0.224, 0], rA: 0.02, rB: 0.05, kA: 1.7, kB: 1.2188, e: 0.4 },
+  leg: { x: 0.073, top: 0.03, az: 0.006, bz: 0.003, rA: 0.072, rB: 0.072, c: 0.066, rzK: 1.0737, sq: 0.8, flare: 0.3, spread: 0.013 },
   tail: { y: 0.052, z: -0.118, r: 0.059 },
 };
 
