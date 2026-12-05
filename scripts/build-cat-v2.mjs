@@ -41,26 +41,29 @@ const sphDir = (a, b) => { const lon = (a * 2 - 1) * Math.PI, lat = (b - 0.5) * 
 const spow = (v, e) => Math.sign(v) * Math.abs(v) ** e;
 const sdir = (a, b, eN, eE) => { const lon = (a * 2 - 1) * Math.PI, lat = (b - 0.5) * Math.PI, cl = spow(Math.cos(lat), eN); return [cl * spow(Math.sin(lon), eE), spow(Math.sin(lat), eN), cl * spow(Math.cos(lon), eE)]; };
 const ell = (c, r, warp) => (a, b) => { const d = sphDir(a, b), p = [d[0] * r[0], d[1] * r[1], d[2] * r[2]]; if (warp) warp(p, d); return add(c, p); };
-/** 캡슐: A → B, 반지름 rA → rB. a = 둘레, b = 길이(양 끝 CAP 만큼은 반구). kA·kB = 단면을 앞뒤(v)로 늘이는 배율(납작한 팔) */
+/** 캡슐: A → B, 반지름 rA → rB. a = 둘레, b = 길이(양 끝 CAP 만큼은 반구). kA·kB = 단면을 앞뒤(v)로 늘이는 배율(납작한 팔). e < 1 이면 반지름이 위에서 빨리 늘어 옆선이 곧은 뿔 대신 물방울 같은 호가 된다 */
 const CAP = 0.25;
-const capsule = (A, B, rA, rB, kA = 1, kB = 1) => {
+const capsule = (A, B, rA, rB, kA = 1, kB = 1, e = 1) => {
   const ax = norm(sub(B, A)), u = norm(cross(ax, [0, 0, 1])), v = cross(ax, u);
   return (a, b) => {
     let c, r, off = 0, k = b < CAP ? kA : b > 1 - CAP ? kB : kA + (kB - kA) * (b - CAP) / (1 - 2 * CAP);
     if (b < CAP) { const th = (b / CAP) * Math.PI / 2; c = A; off = -Math.cos(th) * rA; r = Math.sin(th) * rA; }
     else if (b > 1 - CAP) { const th = ((1 - b) / CAP) * Math.PI / 2; c = B; off = Math.cos(th) * rB; r = Math.sin(th) * rB; }
-    else { const t = (b - CAP) / (1 - 2 * CAP); c = lerp(A, B, t); r = rA + (rB - rA) * t; }
+    else { const t = (b - CAP) / (1 - 2 * CAP); c = lerp(A, B, t); r = rA + (rB - rA) * Math.pow(t, e); }
     return add(add(c, mul(ax, off)), add(mul(u, Math.cos(a * TAU) * r), mul(v, Math.sin(a * TAU) * r * k)));
   };
 };
 /** 귀: 뿌리 B0 → 끝 T 로 가늘어지는 뿔. 앞면(귓속)은 납작하게, 뒷면은 둥글게. bend 는 끝으로 갈수록 더해지는 휨(접힌 귀) */
 const earAxis = (B0, T, bend) => (s) => add(lerp(B0, T, s), mul(bend, s * s));
+/** 귓속 세모의 가장자리(둘레 cos 값): 윤곽에서 테 두께(귀 뿌리 반너비의 0.3)만큼 안쪽. s 길이 방향, pow 귀 너비가 줄어드는 지수 */
+const earEdge = (s, pow) => 1 - 0.3 / Math.max(1e-3, Math.pow(1 - s, pow));
 const ear = (B0, T, w0, t0, bend, pow = 0.6, flat = 0.45, powT = pow, yaw = 0) => {
   const A = norm(sub(T, B0)), W0 = norm(cross(A, [0, 0, 1])), N0 = cross(W0, A), axis = earAxis(B0, T, bend); // N0 은 거의 정면(+Z)
   const W = add(mul(W0, Math.cos(yaw)), mul(N0, -Math.sin(yaw))), N = add(mul(N0, Math.cos(yaw)), mul(W0, Math.sin(yaw))); // yaw: 귓속(납작한 면)을 바깥쪽으로 돌린다
   return (a, b) => {
     const s = b * (2 - b), k = Math.pow(1 - s, pow), kt = Math.pow(1 - s, powT), cs = Math.cos(a * TAU), sn = Math.sin(a * TAU); // 끝 쪽에 격자를 촘촘히(둥근 끝)
-    return add(axis(s), add(mul(W, w0 * k * cs), mul(N, t0 * kt * sn * (sn > 0 ? flat : 1))));
+    const edge = earEdge(s, pow), bowl = sn > 0 ? 1 - 0.45 * smooth(edge + 0.12, edge - 0.3, Math.abs(cs)) : 1; // 귓속은 테보다 살짝 들어간다
+    return add(axis(s), add(mul(W, w0 * k * cs), mul(N, t0 * kt * sn * (sn > 0 ? flat : 1) * bowl)));
   };
 };
 
@@ -99,8 +102,8 @@ const G = {
   face: { noseY: -0.11, noseOut: 0.001, noseR: [0.03, 0.015, 0.02], muzX: 0.016, muzY: -0.137, muzOut: 0.004, muzR: [0.019, 0.018, 0.02] },
   whisker: [[0.2375, 0.514, 0.13, 0.346, 0.518, 0.037], [0.22, 0.492, 0.137, 0.32, 0.46, 0.05], [0.201, 0.473, 0.141, 0.275, 0.4255, 0.073]], whiskerR: 0.014,
   body: { cy: 0.225, cz: 0.008, rx: 0.15, ryU: 0.19, bottom: 0.14, rzF: 0.128, rzB: 0.111, eN: 1.225, eE: 1.2812, taper: -0.0875, eND: 0.5, eEL: 0.742 },
-  arm: { a: [0.095, 0.355, 0.024], b: [0.166, 0.23, 0], rA: 0.032, rB: 0.055, kA: 1.7, kB: 1.2188 },
-  leg: { x: 0.074, top: 0.03, az: 0.006, bz: 0.003, rA: 0.07, rB: 0.07, c: 0.066, rzK: 1.0737, sq: 0.8, flare: 0.3 },
+  arm: { a: [0.092, 0.365, 0.024], b: [0.166, 0.23, 0], rA: 0.02, rB: 0.055, kA: 1.7, kB: 1.2188, e: 0.5 },
+  leg: { x: 0.074, top: 0.03, az: 0.006, bz: 0.003, rA: 0.07, rB: 0.07, c: 0.066, rzK: 1.0737, sq: 0.8, flare: 0.3, spread: 0.013 },
   tail: { y: 0.052, z: -0.118, r: 0.059 },
 };
 
@@ -153,29 +156,33 @@ function build(v) {
   const e = g.ear;
   const [eb, et, bend, ew, eth] = v.fold ? [up([0.165, 0.75, 0]), up([0.275, 0.905, 0.05]), [0, -0.075, 0.14], 0.15, 0.13] : [up([e.bx, e.by, e.bz]), up([e.tx, e.ty, e.tz]), e.bend, e.w, e.t];
   const earRaw = ear(eb, et, ew, eth, bend, e.pow, e.flat, e.powT, v.fold ? 0 : e.yaw), eAxis = earAxis(eb, et, bend);
-  // 머리 겉면 찾기: 방향마다 겉면까지 거리와 법선(성긴 격자에서 가장 가까운 방향) — 귀 밑단을 겉면에 녹여 붙일 때 쓴다
-  const shell = [];
-  for (let i = 0; i < 64; i++) for (let j = 1; j < 48; j++) { const a = i / 64, b = j / 48, q = sub(headP(a, b), hc), l = Math.hypot(...q); let n = norm(cross(sub(headP(a + 1e-3, b), headP(a - 1e-3, b)), sub(headP(a, b + 1e-3), headP(a, b - 1e-3)))); if (dot(n, q) < 0) n = mul(n, -1); shell.push([q[0] / l, q[1] / l, q[2] / l, l, n, [a, b]]); }
-  /** 점 p 가 머리 겉면에서 떨어진 높이(안쪽이면 음수)와 그 자리 머리 법선 */
-  const headAt = (p) => {
-    const q = sub(p, hc), l = Math.hypot(...q) || 1e-9, u = mul(q, 1 / l); let best = -2, hit = shell[0];
-    for (const sh of shell) { const d = u[0] * sh[0] + u[1] * sh[1] + u[2] * sh[2]; if (d > best) { best = d; hit = sh; } }
-    // 격자 간격만큼의 방향 오차를 없앤다: 겉면 점 S(a, b) 가 방향 u 위에 오도록 (a, b) 를 세 번 다듬는다
-    let [a, b] = hit[5], S = sub(headP(a, b), hc);
-    for (let it = 0; it < 3; it++) {
-      const Sa = mul(sub(sub(headP(a + 1e-3, b), hc), S), 1e3), Sb = mul(sub(sub(headP(a, b + 1e-3), hc), S), 1e3), e = sub(mul(u, Math.hypot(...S)), S);
-      const aa = dot(Sa, Sa), ab = dot(Sa, Sb), bb = dot(Sb, Sb), det = aa * bb - ab * ab || 1e-12, ea = dot(Sa, e), eb = dot(Sb, e);
-      a += (ea * bb - eb * ab) / det; b = Math.min(0.98, Math.max(0.02, b + (eb * aa - ea * ab) / det)); S = sub(headP(a, b), hc);
-    }
-    let n = norm(cross(sub(headP(a + 1e-3, b), headP(a - 1e-3, b)), sub(headP(a, b + 1e-3), headP(a, b - 1e-3)))); if (dot(n, S) < 0) n = mul(n, -1);
-    return { up: (l - Math.hypot(...S)) * dot(n, u), n }; // 반지름 방향 차이를 법선 방향 높이로
+  /** 덩이(P = 겉면 식, c = 가운데)의 겉면 찾기: 점 p 가 겉면에서 떨어진 높이(안쪽이면 음수)와 그 자리 법선을 내는 함수 — 다른 조각의 밑단을 겉면에 녹여 붙일 때 쓴다 */
+  const surfAt = (P, c) => {
+    const shell = []; // 방향마다 겉면까지 거리와 법선(성긴 격자)
+    for (let i = 0; i < 64; i++) for (let j = 1; j < 48; j++) { const a = i / 64, b = j / 48, q = sub(P(a, b), c), l = Math.hypot(...q); let n = norm(cross(sub(P(a + 1e-3, b), P(a - 1e-3, b)), sub(P(a, b + 1e-3), P(a, b - 1e-3)))); if (dot(n, q) < 0) n = mul(n, -1); shell.push([q[0] / l, q[1] / l, q[2] / l, l, n, [a, b]]); }
+    return (p) => {
+      const q = sub(p, c), l = Math.hypot(...q) || 1e-9, u = mul(q, 1 / l); let best = -2, hit = shell[0];
+      for (const sh of shell) { const d = u[0] * sh[0] + u[1] * sh[1] + u[2] * sh[2]; if (d > best) { best = d; hit = sh; } }
+      // 격자 간격만큼의 방향 오차를 없앤다: 겉면 점 S(a, b) 가 방향 u 위에 오도록 (a, b) 를 세 번 다듬는다
+      let [a, b] = hit[5], S = sub(P(a, b), c);
+      for (let it = 0; it < 3; it++) {
+        const Sa = mul(sub(sub(P(a + 1e-3, b), c), S), 1e3), Sb = mul(sub(sub(P(a, b + 1e-3), c), S), 1e3), e = sub(mul(u, Math.hypot(...S)), S);
+        const aa = dot(Sa, Sa), ab = dot(Sa, Sb), bb = dot(Sb, Sb), det = aa * bb - ab * ab || 1e-12, ea = dot(Sa, e), eb = dot(Sb, e);
+        a += (ea * bb - eb * ab) / det; b = Math.min(0.98, Math.max(0.02, b + (eb * aa - ea * ab) / det)); S = sub(P(a, b), c);
+      }
+      let n = norm(cross(sub(P(a + 1e-3, b), P(a - 1e-3, b)), sub(P(a, b + 1e-3), P(a, b - 1e-3)))); if (dot(n, S) < 0) n = mul(n, -1);
+      return { up: (l - Math.hypot(...S)) * dot(n, u), n }; // 반지름 방향 차이를 법선 방향 높이로
+    };
   };
+  const headAt = surfAt(headP, hc);
+  /** 플레어: 겉면에서 R 안쪽 높이의 살을 겉면을 따라 바깥(축 반대쪽)으로 벌려(4분원 필렛) 겉면에 접하게 한다. axis = 조각 축 위의 가까운 점 */
+  const flare = (p, { up: hh, n }, axis, R) => { if (hh >= R) return p; let dir = sub(p, axis); dir = sub(dir, mul(n, dot(dir, n))); const t = R - Math.max(0, hh); return add(p, mul(norm(dir), R - Math.sqrt(Math.max(0, R * R - t * t)))); };
   // 귀 밑단 플레어: 겉면에서 FL 안쪽 높이는 귀 살을 머리 겉면을 따라 바깥으로 벌려(4분원 필렛) 겉면에 접하게 붙인다 — 이음선에 꺾인 그늘이 생기지 않는다
   const FL = 0.04;
   // 밑단 내리기: 귀 뿌리 둘레(b = 0)가 머리 옆·뒤에서는 겉면 위에 뜬다(머리가 둥글게 내려가서). 뜬 만큼 + 3mm 를 머리 법선 반대로 내리고, 위로 갈수록(b 0.25 까지) 덜 내린다
   const drops = new Map(), drop = (a) => { if (!drops.has(a)) { const at = headAt(earRaw(a, 0)); drops.set(a, mul(at.n, -Math.max(0, at.up + 0.003))); } return drops.get(a); };
-  const earP = (a, b) => { const p = add(earRaw(a, b), mul(drop(a), smooth(0.25, 0, b))), { up: hh, n } = headAt(p); if (hh >= FL) return p; let dir = sub(p, eAxis(b * (2 - b))); dir = sub(dir, mul(n, dot(dir, n))); const t = FL - Math.max(0, hh); return add(p, mul(norm(dir), FL - Math.sqrt(Math.max(0, FL * FL - t * t)))); };
-  pair("ear", "ear", 24, 20, earP, onHead, (a, b) => eAxis(Math.min(b * (2 - b), 0.9)));
+  const earP = (a, b) => { const p = add(earRaw(a, b), mul(drop(a), smooth(0.25, 0, b))); return flare(p, headAt(p), eAxis(b * (2 - b)), FL); };
+  pair("ear", "ear", 48, 24, earP, onHead, (a, b) => eAxis(Math.min(b * (2 - b), 0.9)));
 
   // 눈: 정면에서 본 타원을 머리 겉면에 그대로 얹어(얼굴 곡면을 따라 감김) 가운데만 살짝 볼록하게. 파묻힌 느낌은 눈구멍 둘레 그늘(color)로 낸다
   const { x: ex, y: ey, rx: erx, ry: ery } = g.eye;
@@ -215,7 +222,10 @@ function build(v) {
   // 팔: 어깨에서 몸 옆으로 늘어뜨린 캡슐. 어깨에 핀으로 꽂은 인형 팔처럼 위팔 뼈에만 묶는다
   const aA = up(g.arm.a), aB = up(g.arm.b), aAx = norm(sub(aB, aA)), aLen = Math.hypot(...sub(aB, aA));
   const ARM = ["mixamorig:LeftArm", "mixamorig:LeftForeArm"]; // 짧은 인형 팔: 팔꿈치 하나만 넓게 섞어 굽힌다(손목 뼈는 소품·IK 자리로만 쓴다)
-  pair("arm", "limb", 24, 24, capsule(aA, aB, g.arm.rA, g.arm.rB, g.arm.kA, g.arm.kB), (p) => chain(ARM, [0.5], dot(sub(p, aA), aAx) / aLen, 0.3), lerp(aA, aB, 0.5));
+  // 어깨: 팔 윗동(CAP 구간)을 몸통 어깨 곡면에 접하게 벌리고 법선도 몸통에 맞춘다 — 어깨에서 꺾이지 않고 몸통 윗선이 팔로 이어진다. 아래로 갈수록 풀어 팔은 몸 옆에 따로 늘어진다
+  const bodyAt = surfAt(bodyP, bc), FLA = 0.02, armRaw = capsule(aA, aB, g.arm.rA, g.arm.rB, g.arm.kA, g.arm.kB, g.arm.e), armTop = (p) => smooth(0.45, 0.15, dot(sub(p, aA), aAx) / aLen);
+  const armP = (a, b) => { const p = armRaw(a, b), w = armTop(p); return w ? lerp(p, flare(p, bodyAt(p), add(aA, mul(aAx, dot(sub(p, aA), aAx))), FLA), w) : p; };
+  pair("arm", "limb", 24, 24, armP, (p) => chain(ARM, [0.5], dot(sub(p, aA), aAx) / aLen, 0.3), lerp(aA, aB, 0.5));
 
   // 다리: 짧은 기둥
   const L = g.leg, lx = L.x, lA = [lx, legH + L.top, L.az], lB = [lx, 0, L.bz];
@@ -227,8 +237,8 @@ function build(v) {
     else if (b < 0.4) { const t = (b - 0.25) / 0.15; r = L.rA + (L.rB - L.rA) * t; y = lA[1] + (L.c - lA[1]) * t; }
     else if (b < 0.9) { const th = (b - 0.4) / 0.5 * Math.PI / 2; r = L.rB - L.c + L.c * Math.cos(th); y = L.c - L.c * Math.sin(th); }
     else { r = (L.rB - L.c) * (1 - b) / 0.1; y = 0; }
-    const t = clamp01(1 - y / lA[1]);
-    return [lx + r * spow(Math.cos(a * TAU), L.sq), y, L.az + (L.bz - L.az) * t + r * L.rzK * (1 + L.flare * (1 - t)) * spow(Math.sin(a * TAU), L.sq)]; // 단면을 모나게(sq): 두 다리 앞면이 평평하게 맞닿아 가운데로 몸 밑이 들여다보이지 않는다. 위로 갈수록 앞뒤로 두꺼워(flare) 배 앞면과 턱 없이 이어진다
+    const t = clamp01(1 - y / lA[1]), d = L.spread * clamp01(1 - y / (0.75 * lA[1])) / 2; // A자: 가랑이(다리 높이의 3/4)부터 아래로 갈수록 안쪽 선만 바깥으로 물러난다(바깥 선은 몸통 옆선에서 곧게)
+    return [lx + d + r * (1 - d / L.rB) * spow(Math.cos(a * TAU), L.sq), y, L.az + (L.bz - L.az) * t + r * L.rzK * (1 + L.flare * (1 - t)) * spow(Math.sin(a * TAU), L.sq)]; // 단면을 모나게(sq): 두 다리 앞면이 평평하게 맞닿아 가운데로 몸 밑이 들여다보이지 않는다. 위로 갈수록 앞뒤로 두꺼워(flare) 배 앞면과 턱 없이 이어진다
   };
   const LEG = ["mixamorig:LeftLeg", "mixamorig:LeftUpLeg"], legY = [legH * 0.22, legH * 0.55]; // 짧은 다리: 무릎 하나만 넓게 섞는다(발목 뼈엔 살을 묶지 않음 — 좁게 섞으면 앉을 때 사탕 포장지처럼 꼬인다)
   pair("leg", "limb", 28, 22, legP, (p) => chain(LEG, [legY[1]], p[1], legH * 0.4), lerp(lA, lB, 0.5));
@@ -256,6 +266,7 @@ function build(v) {
   // 귀 뿌리: 플레어 구간의 법선을 머리 법선으로 맞춰 이음선의 명암이 끊기지 않게 한다(조각은 그대로)
   const earN = (p) => { const { up: hh, n } = headAt(p); return [n, smooth(FL, 0, hh)]; };
   for (const p of parts) if (/^ear/.test(p.name)) p.blendN = earN;
+  for (const p of parts) if (/^arm/.test(p.name)) p.blendN = (q) => { const m = /R$/.test(p.name) ? mirror(q) : q, { up: hh, n } = bodyAt(m); return [/R$/.test(p.name) ? mirror(n) : n, smooth(FLA, 0, hh) * armTop(m)]; };
   for (const p of parts) if (/^(ear|nose|muzzle|whisker|cheek)/.test(p.name)) p.inHead = true; // 머리 뼈에 같이 묶인 조각: 머리 속에 묻힌 면은 뺀다(mesh)
   return { parts, bones, face, headZ };
 }
@@ -336,15 +347,15 @@ function color(C, part, a, b) {
   if (part.kind === "muzzle") return hex("#fdfbf8");
   if (part.kind === "whisker") return hex("#8a5a34");
   if (part.kind === "ear") {
-    // 귓속 분홍: 납작한 앞면 가운데의 세모(끝으로 갈수록 좁아짐)
-    const sn = Math.sin(a * TAU), cs = Math.abs(Math.cos(a * TAU)), s = b * (2 - b);
-    return mix(fur(C, "ear", null, a, b), hex("#f6a9bc"), smooth(0.1, 0.4, sn) * smooth(0.68 - s * 0.3, 0.56 - s * 0.3, cs) * smooth(0.86, 0.76, s));
+    // 귓속 분홍: 귀 앞면에서 윤곽과 나란한 세모 — 둘레에 털색 테를 고르게 남긴다. 밑단 플레어 구간은 살이 늘어나 있어 그리지 않는다
+    const sn = Math.sin(a * TAU), cs = Math.abs(Math.cos(a * TAU)), s = b * (2 - b), edge = earEdge(s, G.ear.pow);
+    return mix(fur(C, "ear", null, a, b), hex("#f6a9bc"), sn > 0 ? smooth(edge, edge - 0.04, cs) * smooth(0.97, 0.9, part.blendN(part.P(a, b))[1]) : 0);
   }
   const d = part.kind === "limb" ? null : sphDir(a, b); let c = fur(C, name, d, a, b);
   // 그려 넣는 그늘(앱 조명은 고르게 밝아 조각 사이 그늘이 안 생긴다): 턱 밑, 머리에 가린 어깨, 팔에 가린 옆구리, 팔 안쪽, 다리 안쪽·윗동
   if (name === "head") c = mul(c, 1 - 0.34 * smooth(-0.3, -0.95, d[1]));
   if (name === "body") c = mul(c, (1 - 0.3 * smooth(0.5, 0.95, d[1])) * (1 - 0.22 * smooth(0.55, 0.95, Math.abs(d[0])) * smooth(-0.6, 0, d[1])));
-  if (part.kind === "limb") { const p = part.P(a, b), x = Math.abs(p[0]); c = mul(c, name === "arm" ? 1 - 0.3 * smooth(0.16, 0.09, x) : (1 - 0.3 * smooth(0.035, 0.005, x)) * (1 - 0.2 * smooth(0.09, 0.14, p[1]))); }
+  if (part.kind === "limb") { const p = part.P(a, b), x = Math.abs(p[0]); c = mul(c, name === "arm" ? 1 - 0.3 * smooth(0.16, 0.09, x) * smooth(0.15, 0.4, b) : (1 - 0.3 * smooth(0.035, 0.005, x)) * (1 - 0.2 * smooth(0.09, 0.14, p[1]))); }
   if (name !== "head" || d[2] <= 0) return c;
   // 눈구멍 둘레 그늘: 눈 가장자리 바로 밖을 어둡게(위쪽일수록 진하게) — 눈이 얼굴에 파묻혀 보인다
   const p = sub(part.P(a, b), part.origin), u = (Math.abs(p[0]) - G.eye.x) / G.eye.rx, v = (p[1] - G.eye.y) / G.eye.ry, q = Math.hypot(u, v);
