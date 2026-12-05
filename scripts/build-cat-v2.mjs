@@ -62,7 +62,7 @@ const ear = (B0, T, w0, t0, bend, pow = 0.6, flat = 0.45, powT = pow, yaw = 0) =
   const W = add(mul(W0, Math.cos(yaw)), mul(N0, -Math.sin(yaw))), N = add(mul(N0, Math.cos(yaw)), mul(W0, Math.sin(yaw))); // yaw: 귓속(납작한 면)을 바깥쪽으로 돌린다
   return (a, b) => {
     const s = b * (2 - b), k = Math.pow(1 - s, pow), kt = Math.pow(1 - s, powT), cs = Math.cos(a * TAU), sn = Math.sin(a * TAU); // 끝 쪽에 격자를 촘촘히(둥근 끝)
-    const edge = earEdge(s, pow), bowl = sn > 0 ? 1 - 0.45 * smooth(edge + 0.12, edge - 0.3, Math.abs(cs)) : 1; // 귓속은 테보다 살짝 들어간다
+    const edge = earEdge(s, pow), bowl = sn > 0 ? 1 - 0.9 * smooth(0.05, 0.35, s) * smooth(edge + 0.2, edge - 0.4, Math.abs(cs)) : 1; // 귓속은 테보다 깊이 파인 그릇: 가운데를 축 평면 가까이까지 내린다(1 을 넘기면 축 뒤로 넘어가 법선 방향 판정이 뒤집힌다)
     return add(axis(s), add(mul(W, w0 * k * cs), mul(N, t0 * kt * sn * (sn > 0 ? flat : 1) * bowl)));
   };
 };
@@ -241,7 +241,9 @@ function build(v) {
     return [lx + d + r * (1 - d / L.rB) * spow(Math.cos(a * TAU), L.sq), y, L.az + (L.bz - L.az) * t + r * L.rzK * (1 + L.flare * (1 - t)) * spow(Math.sin(a * TAU), L.sq)]; // 단면을 모나게(sq): 두 다리 앞면이 평평하게 맞닿아 가운데로 몸 밑이 들여다보이지 않는다. 위로 갈수록 앞뒤로 두꺼워(flare) 배 앞면과 턱 없이 이어진다
   };
   const LEG = ["mixamorig:LeftLeg", "mixamorig:LeftUpLeg"], legY = [legH * 0.22, legH * 0.55]; // 짧은 다리: 무릎 하나만 넓게 섞는다(발목 뼈엔 살을 묶지 않음 — 좁게 섞으면 앉을 때 사탕 포장지처럼 꼬인다)
-  pair("leg", "limb", 28, 22, legP, (p) => chain(LEG, [legY[1]], p[1], legH * 0.4), lerp(lA, lB, 0.5));
+  // 몸통 이음: 다리 윗동을 몸통 겉면에 접하게 벌리고 법선도 몸통에 맞춘다 — 몸통 벽이 턱 없이 다리로 이어진다
+  const FLL = 0.03, legJoin = (a, b) => { const p = legP(a, b), q = flare(p, bodyAt(p), [lx, p[1], lerp(lA, lB, 0.5)[2]], FLL); q[0] = Math.max(q[0], p[0]); return q; }; // 안쪽(가랑이)으로는 벌리지 않는다: 두 다리 사이 틈이 메워지고 가운데선을 넘는다
+  pair("leg", "limb", 28, 22, legJoin, (p) => chain(LEG, [legY[1]], p[1], legH * 0.4), lerp(lA, lB, 0.5));
 
   // 꼬리: 방울(장모는 크고 길쭉). 마디 네 개에 뒤로 가며 나눠 묶어 흔들면 살짝 휜다
   const T = g.tail, ty = legH + (v.fluff ? 0.06 : T.y), tz = v.fluff ? -0.185 : T.z, tr = v.fluff ? [0.075, 0.085, 0.1] : [T.r, T.r, T.r];
@@ -265,7 +267,8 @@ function build(v) {
   TAIL.forEach((n, i) => bones.push([n, i ? TAIL[i - 1] : "tail_root", [0, ty, TAILZ[i]]]));
   // 귀 뿌리: 플레어 구간의 법선을 머리 법선으로 맞춰 이음선의 명암이 끊기지 않게 한다(조각은 그대로)
   const earN = (p) => { const { up: hh, n } = headAt(p); return [n, smooth(FL, 0, hh)]; };
-  for (const p of parts) if (/^ear/.test(p.name)) p.blendN = earN;
+  for (const p of parts) if (/^ear/.test(p.name)) { p.blendN = earN; p.bowl = true; }
+  for (const p of parts) if (/^leg/.test(p.name)) p.blendN = (q) => { const { up: hh, n } = bodyAt(q); return [n, smooth(FLL, 0, hh)]; };
   for (const p of parts) if (/^arm/.test(p.name)) p.blendN = (q) => { const m = /R$/.test(p.name) ? mirror(q) : q, { up: hh, n } = bodyAt(m); return [/R$/.test(p.name) ? mirror(n) : n, smooth(FLA, 0, hh) * armTop(m)]; };
   for (const p of parts) if (/^(ear|nose|muzzle|whisker|cheek)/.test(p.name)) p.inHead = true; // 머리 뼈에 같이 묶인 조각: 머리 속에 묻힌 면은 뺀다(mesh)
   return { parts, bones, face, headZ };
@@ -355,7 +358,7 @@ function color(C, part, a, b) {
   // 그려 넣는 그늘(앱 조명은 고르게 밝아 조각 사이 그늘이 안 생긴다): 턱 밑, 머리에 가린 어깨, 팔에 가린 옆구리, 팔 안쪽, 다리 안쪽·윗동
   if (name === "head") c = mul(c, 1 - 0.34 * smooth(-0.3, -0.95, d[1]));
   if (name === "body") c = mul(c, (1 - 0.3 * smooth(0.5, 0.95, d[1])) * (1 - 0.22 * smooth(0.55, 0.95, Math.abs(d[0])) * smooth(-0.6, 0, d[1])));
-  if (part.kind === "limb") { const p = part.P(a, b), x = Math.abs(p[0]); c = mul(c, name === "arm" ? 1 - 0.3 * smooth(0.16, 0.09, x) * smooth(0.15, 0.4, b) : (1 - 0.3 * smooth(0.035, 0.005, x)) * (1 - 0.2 * smooth(0.09, 0.14, p[1]))); }
+  if (part.kind === "limb") { const p = part.P(a, b), x = Math.abs(p[0]); c = mul(c, name === "arm" ? 1 - 0.3 * smooth(0.16, 0.09, x) * smooth(0.15, 0.4, b) : 1 - 0.3 * smooth(0.035, 0.005, x)); }
   if (name !== "head" || d[2] <= 0) return c;
   // 눈구멍 둘레 그늘: 눈 가장자리 바로 밖을 어둡게(위쪽일수록 진하게) — 눈이 얼굴에 파묻혀 보인다
   const p = sub(part.P(a, b), part.origin), u = (Math.abs(p[0]) - G.eye.x) / G.eye.rx, v = (p[1] - G.eye.y) / G.eye.ry, q = Math.hypot(u, v);
@@ -405,10 +408,13 @@ function mesh(parts, boneIndex) {
       }
       memo.set(k, n % 2 === 1); return n % 2 === 1;
     };
+    const rawN = (a, bb) => norm(cross(sub(P(a + E, bb), P(a - E, bb)), sub(P(a, bb + E), P(a, bb - E)))), out = (n, a, bb) => dot(n, sub(P(a, bb), part.inside(a, bb)));
+    // 오목한 면이 있는 조각(귓속 그릇)은 안쪽 점 판정이 그 면에서 뒤집힌다 → 볼록한 뒷면 한 곳에서 정한 방향을 조각 전체에 쓴다
+    const flip = part.bowl ? out(rawN(0.75, 0.3), 0.75, 0.3) : 0;
     for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) {
       const a = i / nu, b = j / nv, p = P(a, b), bb = Math.min(1 - 0.02, Math.max(0.02, b)); // 극점에선 둘레 기울기가 0 이라 조금 안쪽에서 잰다
-      let n = norm(cross(sub(P(a + E, bb), P(a - E, bb)), sub(P(a, bb + E), P(a, bb - E))));
-      if (dot(n, sub(P(a, bb), part.inside(a, bb))) < 0) n = mul(n, -1);
+      let n = rawN(a, bb);
+      if ((flip || out(n, a, bb)) < 0) n = mul(n, -1);
       if (part.blendN) { const [n2, w] = part.blendN(p); n = norm(lerp(n, n2, w)); }
       pos.push(...p); nor.push(...n);
       uv.push((x0 + PAD + a * (w - 2 * PAD)) / TEX, (y0 + PAD + (1 - b) * (h - 2 * PAD)) / TEX);
