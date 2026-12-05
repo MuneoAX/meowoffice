@@ -95,6 +95,10 @@ const NOTICE = { key: "notify.state.notice", cls: "pill-purple" };
 
 let alerts = [];
 let permits = [];
+/** 포인터를 누르고 있는 중인지 · 그 사이 미룬 render 가 있는지 */
+let pressing = false, renderLater = false;
+/** 직전에 그린 알림·권한 목록(JSON) — 같은 목록이면 render 를 건너뛴다 */
+let alertsKey = "", permitsKey = "";
 // [자세히]만 있는 일반 상태 알림 자동 숨김(초, 0 = 끔). 마우스를 올려 둔 동안은 멈추고, 떼면 처음부터 다시.
 // 카운트는 알림 창이 실제로 보이는 동안만 — 패널이 열려 창이 숨어 있을 때 받은 카드는 창이 뜰 때부터 셈.
 // 숨겨도 Rust 쪽에선 읽지 않은 알림으로 남음(트레이 배지·패널 알림 탭).
@@ -336,6 +340,8 @@ function permitCard(p) {
  * @see permitCard, svcBadge, sourceBadges, projectTag, fit, syncHideTimers
  */
 function render() {
+  // 누르는 사이 다시 그리면 단추가 바뀌어 click 이 사라진다(맥: 카드를 누르면 오피스 창 포커스가 빠지며 목록 이벤트가 다시 옴) → 뗀 뒤로 미룸
+  if (pressing) { renderLater = true; return; }
   // 재렌더로 '기타' 입력 포커스가 사라지지 않게 위치 기억 후 복원.
   const a = document.activeElement;
   const focus = a?.classList.contains("q-other")
@@ -379,7 +385,8 @@ function render() {
 function setAlerts(list) {
   alerts = list || [];
   syncHideTimers();
-  render();
+  const key = JSON.stringify(alerts);
+  if (key !== alertsKey) { alertsKey = key; render(); } // 같은 목록이 다시 오면(포커스 변화의 sync_notify 등) 다시 그리지 않음
 }
 /**
  * 권한 요청 목록 교체(permits 이벤트·get_permits).
@@ -391,7 +398,8 @@ function setAlerts(list) {
 function setPermits(list) {
   permits = list || [];
   for (const id of Object.keys(picks)) if (!permits.some((p) => p.id === id)) delete picks[id];
-  render();
+  const key = JSON.stringify(permits);
+  if (key !== permitsKey) { permitsKey = key; render(); }
 }
 
 /**
@@ -509,6 +517,16 @@ listEl.addEventListener("input", (e) => e.target.classList.contains("q-other") &
 window.addEventListener("meow-lang", () => render());
 // "n분 전" 표기 갱신.
 setInterval(() => alerts.length + permits.length && render(), 60e3);
+
+// 누르는 동안 미룬 render 는 뗀 뒤 click 처리가 끝나면(setTimeout) 한 번 그린다. 창 밖에서 떼거나 취소돼도 풀리게 blur·pointercancel 도 받는다.
+const release = () => {
+  pressing = false;
+  if (renderLater) { renderLater = false; setTimeout(render); }
+};
+document.addEventListener("pointerdown", () => { pressing = true; }, true);
+document.addEventListener("pointerup", release, true);
+document.addEventListener("pointercancel", release, true);
+window.addEventListener("blur", release);
 
 /**
  * 창 시작 초기화.
