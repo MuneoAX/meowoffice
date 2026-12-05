@@ -55,14 +55,14 @@ const capsule = (A, B, rA, rB, kA = 1, kB = 1, e = 1) => {
 };
 /** 귀: 뿌리 B0 → 끝 T 로 가늘어지는 뿔. 앞면(귓속)은 납작하게, 뒷면은 둥글게. bend 는 끝으로 갈수록 더해지는 휨(접힌 귀) */
 const earAxis = (B0, T, bend) => (s) => add(lerp(B0, T, s), mul(bend, s * s));
-/** 귓속 세모의 가장자리(둘레 cos 값): 귀 윤곽에서 테 두께만큼 안쪽(윤곽과 나란해 옆변이 바깥으로 둥글다). 테 두께 = rim[0] + rim[1] * s (귀 뿌리 반너비 단위, s 길이 방향), pow = 귀 너비가 줄어드는 지수 */
-const earEdge = (s, pow) => 1 - (G.ear.rim[0] + G.ear.rim[1] * s) / Math.max(1e-3, Math.pow(1 - s, pow));
+/** 귓속 분홍의 가장자리(둘레 cos 값, 그 안쪽이 분홍): 참고 앞 그림의 분홍을 귀 앞면 좌표로 옮겨 잰 달걀 모양. rim = [가장 넓은 곳의 반너비, 그 높이 s, 꼭짓점 높이 s, 위쪽 둥글기, 밑단 플레어에서 분홍을 끊는 자리(0 플레어 시작 … 1 머리 겉면), 밑변 높이 s, 밑변 기울기(안쪽이 높다)] — 위는 둥근 꼭짓점으로 모이고 아래는 둥글게 닫힌다 */
+const earEdge = (s) => { const [hw, mid, top, p] = G.ear.rim, t = s > mid ? (s - mid) / (top - mid) : (mid - s) / (mid + 0.05); return t >= 1 ? 0 : hw * Math.pow(1 - t * t, s > mid ? p : 0.5); };
 const ear = (B0, T, w0, t0, bend, pow = 0.6, flat = 0.45, powT = pow, yaw = 0) => {
   const A = norm(sub(T, B0)), W0 = norm(cross(A, [0, 0, 1])), N0 = cross(W0, A), axis = earAxis(B0, T, bend); // N0 은 거의 정면(+Z)
   const W = add(mul(W0, Math.cos(yaw)), mul(N0, -Math.sin(yaw))), N = add(mul(N0, Math.cos(yaw)), mul(W0, Math.sin(yaw))); // yaw: 귓속(납작한 면)을 바깥쪽으로 돌린다
   return (a, b) => {
     const s = b * (2 - b), k = Math.pow(1 - s, pow), kt = Math.pow(1 - s, powT), cs = Math.cos(a * TAU), sn = Math.sin(a * TAU); // 끝 쪽에 격자를 촘촘히(둥근 끝)
-    const edge = earEdge(s, pow), bowl = sn > 0 ? 1 - G.ear.bowl * smooth(0.3, 0.7, s) * smooth(edge + 0.2, edge - 0.4, Math.abs(cs)) : 1; // 귓속은 테보다 파인 그릇. 밑단 쪽은 얕게 풀어 머리와 만나는 구석에 틈이 생기지 않게 한다(깊이가 1 을 넘으면 축 뒤로 넘어가 법선 방향 판정이 뒤집힌다)
+    const edge = earEdge(s), bowl = sn > 0 ? 1 - G.ear.bowl * smooth(0.3, 0.7, s) * smooth(edge + 0.2, edge - 0.4, Math.abs(cs)) : 1; // 귓속은 테보다 파인 그릇. 밑단 쪽은 얕게 풀어 머리와 만나는 구석에 틈이 생기지 않게 한다(깊이가 1 을 넘으면 축 뒤로 넘어가 법선 방향 판정이 뒤집힌다)
     return add(axis(s), add(mul(W, w0 * k * cs), mul(N, t0 * kt * sn * (sn > 0 ? flat : 1) * bowl)));
   };
 };
@@ -97,7 +97,7 @@ const CELL = {
  */
 const G = {
   head: { cy: 0.622, cz: 0.004, rx: 0.317, ryU: 0.247, ryD: 0.25, rzF: 0.26, rzB: 0.289, eN: 0.925, eND: 0.8188, eE: 0.75, eEB: 1, cheek: -0.0025, tilt: 0.1013, plan: 0.35 },
-  ear: { bx: 0.156, by: 0.736, bz: -0.004, tx: 0.261, ty: 0.99, tz: 0.044, w: 0.189, t: 0.218, pow: 0.5187, flat: 0.2438, powT: 0.4437, bend: [-0.015, 0, -0.01], yaw: 0.36, rim: [0.36, 0, 0.1], bowl: 0.8 },
+  ear: { bx: 0.156, by: 0.74, bz: -0.003, tx: 0.263, ty: 0.99, tz: 0.039, w: 0.189, t: 0.212, pow: 0.525, flat: 0.2438, powT: 0.4249, bend: [-0.015, 0, -0.006], yaw: 0.36, rim: [0.5, 0.45, 0.8375, 0.95, 0.97, 0.29, 0.084], bowl: 0.95 },
   eye: { x: 0.155, y: -0.044, rx: 0.089, ry: 0.0955 },
   face: { noseY: -0.11, noseOut: 0.001, noseR: [0.03, 0.015, 0.02], muzX: 0.016, muzY: -0.137, muzOut: 0.004, muzR: [0.019, 0.018, 0.02] },
   whisker: [[0.2375, 0.514, 0.13, 0.346, 0.518, 0.037], [0.22, 0.492, 0.137, 0.32, 0.46, 0.05], [0.201, 0.473, 0.141, 0.275, 0.4255, 0.073]], whiskerR: 0.014,
@@ -343,8 +343,8 @@ function eyeColor(C, ex, ey) {
   return mix(c, [255, 255, 255], smooth(0.27, 0.23, glintAt(ex, ey)));
 }
 /** 조각의 (a, b) 자리 색 0~255 */
-/** 귓속 분홍의 짙기 0~1: 귀 앞면에서 윤곽과 나란한 세모. 밑변은 rim[2] 높이에서 끊고, 밑단 플레어 구간(살이 늘어난 곳)에도 그리지 않는다 */
-const earPink = (part, a, b) => { const sn = Math.sin(a * TAU), cs = Math.abs(Math.cos(a * TAU)), s = b * (2 - b), edge = earEdge(s, G.ear.pow); return sn > 0 ? smooth(edge, edge - 0.04, cs) * smooth(G.ear.rim[2], G.ear.rim[2] + 0.03, s) * smooth(0.97, 0.9, part.blendN(part.P(a, b))[1]) : 0; };
+/** 귓속 분홍의 짙기 0~1: 귀 앞면의 달걀 모양(earEdge). 밑단 플레어 구간(살이 늘어난 곳)에는 그리지 않는다 */
+const earPink = (part, a, b) => { const sn = Math.sin(a * TAU), cs = Math.abs(Math.cos(a * TAU)), s = b * (2 - b), edge = earEdge(s); return sn > 0 ? smooth(edge, edge - 0.04, cs) * smooth(G.ear.rim[5], G.ear.rim[5] + 0.03, s + G.ear.rim[6] * Math.cos(a * TAU)) * smooth(G.ear.rim[4] + 0.03, G.ear.rim[4], part.blendN(part.P(a, b))[1]) : 0; };
 function color(C, part, a, b) {
   const name = part.name.replace(/[LR]$|\d+[LR]$/, "");
   if (part.kind === "eye") return eyeColor(C, b * Math.cos(a * TAU), b * Math.sin(a * TAU));
