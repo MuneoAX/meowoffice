@@ -41,13 +41,13 @@ const sphDir = (a, b) => { const lon = (a * 2 - 1) * Math.PI, lat = (b - 0.5) * 
 const spow = (v, e) => Math.sign(v) * Math.abs(v) ** e;
 const sdir = (a, b, eN, eE) => { const lon = (a * 2 - 1) * Math.PI, lat = (b - 0.5) * Math.PI, cl = spow(Math.cos(lat), eN); return [cl * spow(Math.sin(lon), eE), spow(Math.sin(lat), eN), cl * spow(Math.cos(lon), eE)]; };
 const ell = (c, r, warp) => (a, b) => { const d = sphDir(a, b), p = [d[0] * r[0], d[1] * r[1], d[2] * r[2]]; if (warp) warp(p, d); return add(c, p); };
-/** 캡슐: A → B, 반지름 rA → rB. a = 둘레, b = 길이(양 끝 CAP 만큼은 반구). kA·kB = 단면을 앞뒤(v)로 늘이는 배율(납작한 팔). e < 1 이면 반지름이 위에서 빨리 늘어 옆선이 곧은 뿔 대신 물방울 같은 호가 된다 */
+/** 캡슐: A → B, 반지름 rA → rB. a = 둘레, b = 길이(양 끝 CAP 만큼은 반구). kA·kB = 단면을 앞뒤(v)로 늘이는 배율(납작한 팔). e < 1 이면 반지름이 위에서 빨리 늘어 옆선이 곧은 뿔 대신 물방울 같은 호가 된다. capA < 1 이면 A 쪽 끝이 납작하다(반구가 혹처럼 튀어나오지 않게) */
 const CAP = 0.25;
-const capsule = (A, B, rA, rB, kA = 1, kB = 1, e = 1) => {
+const capsule = (A, B, rA, rB, kA = 1, kB = 1, e = 1, capA = 1) => {
   const ax = norm(sub(B, A)), u = norm(cross(ax, [0, 0, 1])), v = cross(ax, u);
   return (a, b) => {
-    let c, r, off = 0, k = b < CAP ? kA : b > 1 - CAP ? kB : kA + (kB - kA) * (b - CAP) / (1 - 2 * CAP);
-    if (b < CAP) { const th = (b / CAP) * Math.PI / 2; c = A; off = -Math.cos(th) * rA; r = Math.sin(th) * rA; }
+    let c, r, off = 0, k = b < CAP ? 1 + (kA - 1) * b / CAP : b > 1 - CAP ? kB : kA + (kB - kA) * (b - CAP) / (1 - 2 * CAP); // A 쪽 끝은 꼭대기로 갈수록 앞뒤 늘임을 풀어 둥근 끝이 혹처럼 도드라지지 않게
+    if (b < CAP) { const th = (b / CAP) * Math.PI / 2; c = A; off = -Math.cos(th) * rA * capA; r = Math.sin(th) * rA; }
     else if (b > 1 - CAP) { const th = ((1 - b) / CAP) * Math.PI / 2; c = B; off = Math.cos(th) * rB; r = Math.sin(th) * rB; }
     else { const t = (b - CAP) / (1 - 2 * CAP); c = lerp(A, B, t); r = rA + (rB - rA) * Math.pow(t, e); }
     return add(add(c, mul(ax, off)), add(mul(u, Math.cos(a * TAU) * r), mul(v, Math.sin(a * TAU) * r * k)));
@@ -103,14 +103,14 @@ const CELL = {
  * whisker: [뿌리 x, y, z, 끝 x, y, z] 세 개
  */
 const G = {
-  head: { cy: 0.622, cz: 0.004, rx: 0.317, ryU: 0.245, ryD: 0.25, rzF: 0.262, rzB: 0.289, eN: 0.95, eND: 0.8188, eE: 0.75, eEB: 1, cheek: 0.0025, tilt: 0.0638, plan: 0.35, sh: 0.06, shY: 0.42 },
-  ear: { bx: 0.156, by: 0.733, bz: -0.0065, tx: 0.265, ty: 0.99, tz: 0.0335, w: 0.193, t: 0.214, pow: 0.5375, flat: 0.2838, powT: 0.3849, bend: [-0.018, 0, -0.006], yaw: 0.38, rim: [0.5525, 0.38, 0.8, 0.65, 0, -0.365], bowl: 1.3625, lip: 0.13 },
+  head: { cy: 0.622, cz: 0.0055, rx: 0.317, ryU: 0.245, ryD: 0.25, rzF: 0.262, rzB: 0.289, eN: 0.95, eND: 0.8288, eE: 0.75, eEB: 1, cheek: 0.0025, tilt: 0.0638, plan: 0.35, sh: 0.06, shY: 0.4, crown: -0.0045 },
+  ear: { bx: 0.156, by: 0.733, bz: -0.0065, tx: 0.265, ty: 0.99, tz: 0.035, w: 0.193, t: 0.214, pow: 0.5375, flat: 0.2838, powT: 0.3849, bend: [-0.0165, 0, -0.006], yaw: 0.38, rim: [0.5525, 0.38, 0.8, 0.65, 0, -0.365], bowl: 1.3625, lip: 0.13 },
   eye: { x: 0.155, y: -0.044, rx: 0.089, ry: 0.0955 },
   face: { noseY: -0.11, noseOut: 0.001, noseR: [0.03, 0.015, 0.02], muzX: 0.016, muzY: -0.137, muzOut: 0.004, muzR: [0.019, 0.018, 0.02] },
-  whisker: [[0.2375, 0.517, 0.13, 0.346, 0.518, 0.037], [0.2275, 0.495, 0.1355, 0.32, 0.457, 0.05], [0.186, 0.4805, 0.135, 0.275, 0.418, 0.073]], whiskerR: 0.014,
+  whisker: [[0.2375, 0.52, 0.13, 0.346, 0.518, 0.037], [0.2275, 0.495, 0.1355, 0.32, 0.457, 0.05], [0.1905, 0.4805, 0.147, 0.275, 0.418, 0.073]], whiskerR: 0.014,
   body: { cy: 0.2295, cz: 0.008, rx: 0.138, ryU: 0.19, bottom: 0.14, rzF: 0.128, rzB: 0.111, eN: 1.225, eE: 1.2812, taper: -0.0875, eND: 0.5, eEL: 0.742 },
-  arm: { a: [0.092, 0.362, 0.024], b: [0.171, 0.224, 0.009], rA: 0.02, rB: 0.05, kA: 2.2, kB: 1.2188, e: 0.32 },
-  leg: { x: 0.073, top: 0.03, az: 0.006, bz: 0.003, rA: 0.072, rB: 0.0705, c: 0.066, rzK: 1.0737, sq: 0.8, flare: 0.3, spread: 0.007 },
+  arm: { a: [0.092, 0.362, 0.024], b: [0.171, 0.224, 0.009], rA: 0.02, rB: 0.05, kA: 2.2, kB: 1.2188, e: 0.32, capA: 0.96 },
+  leg: { x: 0.073, top: 0.03, az: 0.006, bz: 0.003, rA: 0.072, rB: 0.0705, c: 0.0645, rzK: 1.0737, sq: 0.8, flare: 0.3, spread: 0.008, cIn: 0.058 },
   tail: { y: 0.052, z: -0.118, r: 0.059 },
 };
 
@@ -143,7 +143,7 @@ function build(v) {
   const h = g.head, hc = up([0, h.cy, h.cz]);
   const headP = (a, b) => {
     const d = sdir(a, b, b > 0.5 ? h.eN : h.eND, Math.abs(a - 0.5) < 0.25 ? h.eE : h.eEB);
-    return add(hc, [d[0] * h.rx * (1 - h.cheek * d[1]) * (1 - h.sh * smooth(h.shY, h.shY + 0.18, d[1])), d[1] * (d[1] > 0 ? h.ryU : h.ryD), d[2] * (d[2] > 0 ? h.rzF * (1 - h.tilt * d[1]) * (1 - h.plan * d[0] * d[0]) : h.rzB)]);
+    return add(hc, [d[0] * h.rx * (1 - h.cheek * d[1]) * (1 - h.sh * smooth(h.shY, h.shY + 0.18, d[1])), d[1] * (d[1] > 0 ? h.ryU : h.ryD) + h.crown * smooth(0.8, 1, d[1]), d[2] * (d[2] > 0 ? h.rzF * (1 - h.tilt * d[1]) * (1 - h.plan * d[0] * d[0]) : h.rzB)]);
   };
   part("head", "fur", 72, 44, headP, onHead, hc);
   parts[0].origin = hc; // 눈구멍 그늘을 그릴 때 머리 가운데 기준 자리를 쓴다
@@ -231,19 +231,19 @@ function build(v) {
   // 팔: 어깨에서 몸 옆으로 늘어뜨린 캡슐. 어깨에 핀으로 꽂은 인형 팔처럼 위팔 뼈에만 묶는다
   const aA = up(g.arm.a), aB = up(g.arm.b), aAx = norm(sub(aB, aA)), aLen = Math.hypot(...sub(aB, aA));
   const ARM = ["mixamorig:LeftArm", "mixamorig:LeftForeArm"]; // 짧은 인형 팔: 팔꿈치 하나만 넓게 섞어 굽힌다(손목 뼈는 소품·IK 자리로만 쓴다)
-  const bodyAt = surfAt(bodyP, bc), armP = capsule(aA, aB, g.arm.rA, g.arm.rB, g.arm.kA, g.arm.kB, g.arm.e); // bodyAt: 다리 윗동을 몸통에 붙일 때 쓴다
+  const bodyAt = surfAt(bodyP, bc), armP = capsule(aA, aB, g.arm.rA, g.arm.rB, g.arm.kA, g.arm.kB, g.arm.e, g.arm.capA); // bodyAt: 다리 윗동을 몸통에 붙일 때 쓴다
   pair("arm", "limb", 24, 24, armP, (p) => chain(ARM, [0.5], dot(sub(p, aA), aAx) / aLen, 0.3), lerp(aA, aB, 0.5));
 
   // 다리: 짧은 기둥
   const L = g.leg, lx = L.x, lA = [lx, legH + L.top, L.az], lB = [lx, 0, L.bz];
   // 위는 반구, 옆은 곧게, 바닥은 모서리만 둥글린(c) 평평한 발바닥. 단면은 앞뒤로 rzK 배
   const legP = (a, b) => {
-    let r, y;
+    let r, y; const cc = L.c + (L.cIn - L.c) * smooth(0.2, -0.6, Math.cos(a * TAU)); // 발바닥 모서리 반지름: 안쪽(가랑이 쪽)은 따로(cIn) — 참고는 안쪽 모서리가 더 각지다
     // 고리는 둥근 곳에 몰아 준다(곧은 옆면은 적게): 위 반구 0~0.25, 옆 0.25~0.4, 바닥 모서리 0.4~0.9, 발바닥 0.9~1
     if (b < 0.25) { const th = b / 0.25 * Math.PI / 2; r = L.rA * Math.sin(th); y = lA[1] + L.rA * 0.5 * Math.cos(th); } // 윗동은 납작하게(몸 속에 묻힘)
-    else if (b < 0.4) { const t = (b - 0.25) / 0.15; r = L.rA + (L.rB - L.rA) * t; y = lA[1] + (L.c - lA[1]) * t; }
-    else if (b < 0.9) { const th = (b - 0.4) / 0.5 * Math.PI / 2; r = L.rB - L.c + L.c * Math.cos(th); y = L.c - L.c * Math.sin(th); }
-    else { r = (L.rB - L.c) * (1 - b) / 0.1; y = 0; }
+    else if (b < 0.4) { const t = (b - 0.25) / 0.15; r = L.rA + (L.rB - L.rA) * t; y = lA[1] + (cc - lA[1]) * t; }
+    else if (b < 0.9) { const th = (b - 0.4) / 0.5 * Math.PI / 2; r = L.rB - cc + cc * Math.cos(th); y = cc - cc * Math.sin(th); }
+    else { r = (L.rB - cc) * (1 - b) / 0.1; y = 0; }
     const t = clamp01(1 - y / lA[1]), d = L.spread * clamp01(1 - y / (0.75 * lA[1])) / 2; // A자: 가랑이(다리 높이의 3/4)부터 아래로 갈수록 안쪽 선만 바깥으로 물러난다(바깥 선은 몸통 옆선에서 곧게)
     return [lx + d + r * (1 - d / L.rB) * spow(Math.cos(a * TAU), L.sq), y, L.az + (L.bz - L.az) * t + r * L.rzK * (1 + L.flare * (1 - t)) * spow(Math.sin(a * TAU), L.sq)]; // 단면을 모나게(sq): 두 다리 앞면이 평평하게 맞닿아 가운데로 몸 밑이 들여다보이지 않는다. 위로 갈수록 앞뒤로 두꺼워(flare) 배 앞면과 턱 없이 이어진다
   };
