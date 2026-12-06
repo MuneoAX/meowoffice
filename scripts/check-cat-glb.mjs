@@ -73,7 +73,7 @@ for (const file of files) {
     // 7) 비다양체·열린 모서리
     problem("7 비다양체 모서리(면 3개 이상이 맞닿음)", [...edges.values()].filter((n) => n > 2).length);
     const openComps = [...comp.values()].filter((c) => c.open).length;
-    problem("7 의도 밖 열린 조각", ext.open != null ? Math.max(0, openComps - ext.open) : openComps, `열린 조각 ${openComps}개[${[...comp.values()].filter((c) => c.open).map((c) => c.tris.length).join(" ")}], 의도 ${ext.open ?? "?"}개(눈 가장자리, 머리 속에서 잘라 낸 뿌리)`);
+    problem("7 의도 밖 열린 조각", ext.open != null ? Math.max(0, openComps - ext.open) : openComps, `열린 조각 ${openComps}개[${[...comp.values()].filter((c) => c.open).map((c) => c.tris.length).join(" ")}], 의도 ${ext.open ?? "?"}개(눈 가장자리, 머리 속에서 잘라 낸 뿌리, 귀 구멍 테와 귓속)`);
     // 리깅
     if (J) {
       let sumBad = 0, zero = 0, cross2 = 0, asym = 0; const byPos = new Map();

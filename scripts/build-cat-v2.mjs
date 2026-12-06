@@ -55,16 +55,23 @@ const capsule = (A, B, rA, rB, kA = 1, kB = 1, e = 1) => {
 };
 /** 귀: 뿌리 B0 → 끝 T 로 가늘어지는 뿔. 앞면(귓속)은 납작하게, 뒷면은 둥글게. bend 는 끝으로 갈수록 더해지는 휨(접힌 귀) */
 const earAxis = (B0, T, bend) => (s) => add(lerp(B0, T, s), mul(bend, s * s));
-/** 귓속 분홍의 가장자리(둘레 cos 값, 그 안쪽이 분홍): 참고 앞 그림의 분홍을 귀 앞면 좌표로 옮겨 잰 달걀 모양. rim = [가장 넓은 곳의 반너비, 그 높이 s, 꼭짓점 높이 s, 위쪽 둥글기, 밑단 플레어에서 분홍을 끊는 자리(0 플레어 시작 … 1 머리 겉면), 밑변 높이 s, 밑변 기울기(안쪽이 높다)] — 위는 둥근 꼭짓점으로 모이고 아래는 둥글게 닫힌다 */
+/** 귓속 구멍의 가장자리(둘레 cos 값, 그 안쪽이 구멍): 참고 앞 그림의 분홍을 귀 앞면 좌표로 옮겨 잰 달걀 모양. rim = [가장 넓은 곳의 반너비, 그 높이 s, 꼭짓점 높이 s, 위쪽 둥글기] — 위는 둥근 꼭짓점으로 모이고 아래는 둥글게 닫힌다 */
 const earEdge = (s) => { const [hw, mid, top, p] = G.ear.rim, t = s > mid ? (s - mid) / (top - mid) : (mid - s) / (mid + 0.05); return t >= 1 ? 0 : hw * Math.pow(1 - t * t, s > mid ? p : 0.5); };
+/** 귀 둘레 a 가운데 구멍이 차지하는 구간: 앞면(a 0~0.5)의 격자 줄 EAR_HOLE[0]·[1] 이 늘 구멍 경계에 놓인다 — 구멍 가장자리가 격자를 따라 매끈하다 */
+const EAR_HOLE = [0.125, 0.375];
 const ear = (B0, T, w0, t0, bend, pow = 0.6, flat = 0.45, powT = pow, yaw = 0) => {
   const A = norm(sub(T, B0)), W0 = norm(cross(A, [0, 0, 1])), N0 = cross(W0, A), axis = earAxis(B0, T, bend); // N0 은 거의 정면(+Z)
   const W = add(mul(W0, Math.cos(yaw)), mul(N0, -Math.sin(yaw))), N = add(mul(N0, Math.cos(yaw)), mul(W0, Math.sin(yaw))); // yaw: 귓속(납작한 면)을 바깥쪽으로 돌린다
-  return (a, b) => {
-    const s = b * (2 - b), k = Math.pow(1 - s, pow), kt = Math.pow(1 - s, powT), cs = Math.cos(a * TAU), sn = Math.sin(a * TAU); // 끝 쪽에 격자를 촘촘히(둥근 끝)
-    const edge = earEdge(s), bowl = sn > 0 ? 1 - G.ear.bowl * smooth(0.3, 0.7, s) * smooth(edge + 0.2, edge - 0.4, Math.abs(cs)) : 1; // 귓속은 테보다 파인 그릇. 밑단 쪽은 얕게 풀어 머리와 만나는 구석에 틈이 생기지 않게 한다(깊이가 1 을 넘으면 축 뒤로 넘어가 법선 방향 판정이 뒤집힌다)
-    return add(axis(s), add(mul(W, w0 * k * cs), mul(N, t0 * kt * sn * (sn > 0 ? flat : 1) * bowl)));
+  const P = (a, b) => {
+    const s = b * (2 - b), k = Math.pow(1 - s, pow), kt = Math.pow(1 - s, powT), [h0, h1] = EAR_HOLE, te = Math.acos(earEdge(s)); // 끝 쪽에 격자를 촘촘히(둥근 끝)
+    // 앞면의 둘레 각: 바깥 테(0 ~ te) · 구멍(te ~ π - te) · 안쪽 테(π - te ~ π) 를 각각 고르게 나눈다. 뒷면은 그대로
+    const th = a >= 0.5 ? a * TAU : a < h0 ? a / h0 * te : a > h1 ? Math.PI - (0.5 - a) / (0.5 - h1) * te : te + (a - h0) / (h1 - h0) * (Math.PI - 2 * te), cs = Math.cos(th), sn = Math.sin(th);
+    // 구멍 안: 가장자리에서 짧은 벽으로 꺾여 내려가 오목한 바닥이 된다. 밑단 쪽은 얕게 풀어 머리 속으로 자연스럽게 사라진다
+    const dip = a > h0 && a < h1 ? G.ear.bowl * smooth(0.25, 0.55, s) * smooth(0, 0.35, Math.cos(te)) * smooth(0, 0.3, 1 - Math.abs(2 * (a - h0) / (h1 - h0) - 1)) : 0; // 구멍이 좁아지는 꼭짓점에서는 깊이도 0 으로(위로는 구멍이 닫혀 면이 포개지지 않는다)
+    return add(axis(s), add(mul(W, w0 * k * cs), mul(N, t0 * kt * sn * (sn > 0 ? flat : 1) * (1 - dip))));
   };
+  P.N = N; // 귓속 조각의 법선 방향 판정에 쓴다(앞을 본다)
+  return P;
 };
 
 // --- 가중치: 한 줄로 이어진 뼈(bones)와 그 사이 경계(bounds, 오름차순)에서 좌표 x 의 가중치. 경계 ±w 안은 이웃 뼈와 섞는다 ---
@@ -85,7 +92,7 @@ const CELL = {
   head: [0, 0, 1024, 416], body: [0, 416, 448, 256], earL: [448, 416, 160, 256], earR: [608, 416, 160, 256],
   eyeL: [768, 416, 128, 128], eyeR: [896, 416, 128, 128], nose: [768, 544, 64, 64], muzzleL: [832, 544, 64, 64], muzzleR: [896, 544, 64, 64], whisker: [960, 544, 64, 64],
   armL: [0, 672, 192, 176], armR: [192, 672, 192, 176], legL: [384, 672, 192, 176], legR: [576, 672, 192, 176], tail: [768, 672, 256, 176],
-  cheekL: [0, 848, 192, 176], cheekR: [192, 848, 192, 176], ruff: [384, 848, 256, 176],
+  cheekL: [0, 848, 192, 176], cheekR: [192, 848, 192, 176], ruff: [384, 848, 256, 176], earInL: [640, 848, 96, 176], earInR: [736, 848, 96, 176],
 };
 
 /**
@@ -97,7 +104,7 @@ const CELL = {
  */
 const G = {
   head: { cy: 0.622, cz: 0.004, rx: 0.317, ryU: 0.247, ryD: 0.25, rzF: 0.262, rzB: 0.289, eN: 0.95, eND: 0.8188, eE: 0.75, eEB: 1, cheek: -0.0025, tilt: 0.0888, plan: 0.35 },
-  ear: { bx: 0.156, by: 0.74, bz: -0.003, tx: 0.263, ty: 0.99, tz: 0.037, w: 0.189, t: 0.212, pow: 0.525, flat: 0.2438, powT: 0.4249, bend: [-0.015, 0, -0.006], yaw: 0.38, rim: [0.5075, 0.46, 0.8075, 0.825, 0.9, 0.29, 0.084], bowl: 1.4 },
+  ear: { bx: 0.156, by: 0.74, bz: -0.003, tx: 0.263, ty: 0.99, tz: 0.037, w: 0.189, t: 0.212, pow: 0.525, flat: 0.2438, powT: 0.4249, bend: [-0.015, 0, -0.006], yaw: 0.38, rim: [0.485, 0.5, 0.7925, 0.9], bowl: 0.95 },
   eye: { x: 0.155, y: -0.044, rx: 0.089, ry: 0.0955 },
   face: { noseY: -0.11, noseOut: 0.001, noseR: [0.03, 0.015, 0.02], muzX: 0.016, muzY: -0.137, muzOut: 0.004, muzR: [0.019, 0.018, 0.02] },
   whisker: [[0.2375, 0.514, 0.13, 0.346, 0.518, 0.037], [0.22, 0.492, 0.137, 0.32, 0.46, 0.05], [0.201, 0.473, 0.141, 0.275, 0.4255, 0.073]], whiskerR: 0.014,
@@ -181,8 +188,10 @@ function build(v) {
   const FL = 0.04;
   // 밑단 내리기: 귀 뿌리 둘레(b = 0)가 머리 옆·뒤에서는 겉면 위에 뜬다(머리가 둥글게 내려가서). 뜬 만큼 + 3mm 를 머리 법선 반대로 내리고, 위로 갈수록(b 0.25 까지) 덜 내린다
   const drops = new Map(), drop = (a) => { if (!drops.has(a)) { const at = headAt(earRaw(a, 0)); drops.set(a, mul(at.n, -Math.max(0, at.up + 0.003))); } return drops.get(a); };
-  const earP = (a, b) => { const p = add(earRaw(a, b), mul(drop(a), smooth(0.25, 0, b))); return flare(p, headAt(p), eAxis(b * (2 - b)), FL); };
+  const earP = (a, b, k = 1) => { const p = add(earRaw(a, b), mul(drop(a), smooth(0.25, 0, b))); return k ? lerp(p, flare(p, headAt(p), eAxis(b * (2 - b)), FL), k) : p; }; // k = 플레어를 얼마나 적용할지
   pair("ear", "ear", 48, 24, earP, onHead, (a, b) => eAxis(Math.min(b * (2 - b), 0.9)));
+  // 귓속: 구멍 구간만 덮는 따로 된 조각(가장자리 자리가 귀의 구멍 경계와 똑같아 틈 없이 맞물린다). 오목한 면이라 안쪽 점은 귀 뒤 멀리에 둔다(법선이 앞을 보게). 바닥은 밑단 플레어로 벌리지 않는다(벌리면 머리 겉면을 따라 번진다) — 가장자리만 귀와 같이 벌린다
+  pair("earIn", "earIn", 16, 24, (a, b) => earP(EAR_HOLE[0] + a * (EAR_HOLE[1] - EAR_HOLE[0]), b, smooth(0.15, 0, 1 - Math.abs(2 * a - 1))), onHead, (a, b) => sub(eAxis(b * (2 - b)), mul(earRaw.N, 0.5)));
 
   // 눈: 정면에서 본 타원을 머리 겉면에 그대로 얹어(얼굴 곡면을 따라 감김) 가운데만 살짝 볼록하게. 파묻힌 느낌은 눈구멍 둘레 그늘(color)로 낸다
   const { x: ex, y: ey, rx: erx, ry: ery } = g.eye;
@@ -267,7 +276,9 @@ function build(v) {
   TAIL.forEach((n, i) => bones.push([n, i ? TAIL[i - 1] : "tail_root", [0, ty, TAILZ[i]]]));
   // 귀 뿌리: 플레어 구간의 법선을 머리 법선으로 맞춰 이음선의 명암이 끊기지 않게 한다(조각은 그대로)
   const earN = (p) => { const { up: hh, n } = headAt(p); return [n, smooth(FL, 0, hh)]; };
-  for (const p of parts) if (/^ear/.test(p.name)) { p.blendN = earN; p.bowl = true; }
+  for (const p of parts) if (/^ear[LR]/.test(p.name)) p.blendN = earN; // 귓속 조각은 빼 둔다: 플레어하지 않는 바닥의 법선을 머리 쪽으로 돌리면 면 방향이 뒤집힌다
+  for (const p of parts) if (/^ear[LR]/.test(p.name)) p.hole = EAR_HOLE; // 구멍 구간의 면은 만들지 않는다(mesh)
+  for (const p of parts) if (/^earIn/.test(p.name)) { p.joined = true; p.oneSign = [0.5, 0.35]; } // 귀와 가장자리를 함께 써 한 덩어리로 이어진다 — 조각 수에 따로 세지 않는다
   for (const p of parts) if (/^leg/.test(p.name)) p.blendN = (q) => { const { up: hh, n } = bodyAt(q); return [n, smooth(FLL, 0, hh)]; };
   for (const p of parts) if (/^arm/.test(p.name)) p.blendN = (q) => { const m = /R$/.test(p.name) ? mirror(q) : q, { up: hh, n } = bodyAt(m); return [/R$/.test(p.name) ? mirror(n) : n, smooth(FLA, 0, hh) * armTop(m)]; };
   for (const p of parts) if (/^(ear|nose|muzzle|whisker|cheek)/.test(p.name)) p.inHead = true; // 머리 뼈에 같이 묶인 조각: 머리 속에 묻힌 면은 뺀다(mesh)
@@ -343,17 +354,14 @@ function eyeColor(C, ex, ey) {
   return mix(c, [255, 255, 255], smooth(0.27, 0.23, glintAt(ex, ey)));
 }
 /** 조각의 (a, b) 자리 색 0~255 */
-/** 귓속 분홍의 짙기 0~1: 귀 앞면의 달걀 모양(earEdge). 밑단 플레어 구간(살이 늘어난 곳)에는 그리지 않는다 */
-const earPink = (part, a, b) => { const sn = Math.sin(a * TAU), cs = Math.abs(Math.cos(a * TAU)), s = b * (2 - b), edge = earEdge(s); return sn > 0 ? smooth(edge, edge - 0.04, cs) * smooth(G.ear.rim[5], G.ear.rim[5] + 0.03, s + G.ear.rim[6] * Math.cos(a * TAU)) * smooth(G.ear.rim[4] + 0.03, G.ear.rim[4], part.blendN(part.P(a, b))[1]) : 0; };
 function color(C, part, a, b) {
   const name = part.name.replace(/[LR]$|\d+[LR]$/, "");
   if (part.kind === "eye") return eyeColor(C, b * Math.cos(a * TAU), b * Math.sin(a * TAU));
   if (part.kind === "nose") return hex("#f39ab0");
   if (part.kind === "muzzle") return hex("#fdfbf8");
   if (part.kind === "whisker") return hex("#8a5a34");
-  if (part.kind === "ear") {
-    return mix(fur(C, "ear", null, a, b), hex("#f6a9bc"), earPink(part, a, b));
-  }
+  if (part.kind === "ear") return fur(C, "ear", null, a, b);
+  if (part.kind === "earIn") return hex("#f6a9bc"); // 귓속은 벽까지 분홍(털색 테는 귀 조각의 구멍 가장자리까지)
   const d = part.kind === "limb" ? null : sphDir(a, b); let c = fur(C, name, d, a, b);
   // 그려 넣는 그늘(앱 조명은 고르게 밝아 조각 사이 그늘이 안 생긴다): 턱 밑, 머리에 가린 어깨, 팔에 가린 옆구리, 팔 안쪽, 다리 안쪽·윗동
   if (name === "head") c = mul(c, 1 - 0.34 * smooth(-0.3, -0.95, d[1]));
@@ -388,7 +396,7 @@ async function paint(C, parts) {
 function mesh(parts, boneIndex) {
   const pos = [], nor = [], uv = [], jnt = [], wgt = [], idx = [];
   const V0 = (k) => pos.slice(k * 3, k * 3 + 3); let headCount = 0;
-  let open = 0; // 닫히지 않은 조각 수(눈 가장자리, 머리 속에서 면을 뺀 조각) — 검사 스크립트가 의도한 것으로 센다
+  let open = 0; // 닫히지 않은 조각 수(눈 가장자리, 머리 속에서 면을 뺀 조각 — 귀는 구멍 테와 귓속이 각각 세어진다) — 검사 스크립트가 의도한 것으로 센다
   const E = 1e-3;
   for (const part of parts) {
     const { nu, nv, P, cell: [x0, y0, w, h] } = part, base = pos.length / 3;
@@ -408,9 +416,11 @@ function mesh(parts, boneIndex) {
       }
       memo.set(k, n % 2 === 1); return n % 2 === 1;
     };
-    const rawN = (a, bb) => norm(cross(sub(P(a + E, bb), P(a - E, bb)), sub(P(a, bb + E), P(a, bb - E)))), out = (n, a, bb) => dot(n, sub(P(a, bb), part.inside(a, bb)));
-    // 오목한 면이 있는 조각(귓속 그릇)은 안쪽 점 판정이 그 면에서 뒤집힌다 → 볼록한 뒷면 한 곳에서 정한 방향을 조각 전체에 쓴다
-    const flip = part.bowl ? out(rawN(0.75, 0.3), 0.75, 0.3) : 0;
+    // 한 점으로 모인 줄(귓속 꼭짓점 위)은 둘레 기울기가 0 이라 법선을 못 낸다 → 조금 아래 줄의 법선을 쓴다
+    const rawN = (a, bb) => { const c = cross(sub(P(a + E, bb), P(a - E, bb)), sub(P(a, bb + E), P(a, bb - E))); return Math.hypot(...c) > 1e-14 || bb < 0.1 ? norm(c) : rawN(a, bb - 0.04); };
+    const out = (n, a, bb) => dot(n, sub(P(a, bb), part.inside(a, bb)));
+    // 오목하고 휘는 조각(귓속): 안쪽 점 판정이 자리에 따라 뒤집힌다 → 믿을 수 있는 한 곳(oneSign)에서 정한 방향을 조각 전체에 쓴다
+    const flip = part.oneSign ? out(rawN(...part.oneSign), ...part.oneSign) : 0;
     for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) {
       const a = i / nu, b = j / nv, p = P(a, b), bb = Math.min(1 - 0.02, Math.max(0.02, b)); // 극점에선 둘레 기울기가 0 이라 조금 안쪽에서 잰다
       let n = rawN(a, bb);
@@ -423,6 +433,7 @@ function mesh(parts, boneIndex) {
     }
     const at = (i, j) => base + j * (nu + 1) + i, V = (k) => pos.slice(k * 3, k * 3 + 3);
     for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+      if (part.hole && i / nu > part.hole[0] - 1e-9 && (i + 1) / nu < part.hole[1] + 1e-9) continue; // 귀 앞면의 구멍
       // 네모를 가르는 대각선을 가운데(a 0.5) 좌우에서 거울로 — 가운데 조각(머리·코·몸)의 삼각형이 좌우 대칭이 된다
       for (const t of i < nu / 2 ? [[at(i, j), at(i + 1, j), at(i + 1, j + 1)], [at(i, j), at(i + 1, j + 1), at(i, j + 1)]] : [[at(i, j), at(i + 1, j), at(i, j + 1)], [at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)]]) {
         const fn = cross(sub(V(t[1]), V(t[0])), sub(V(t[2]), V(t[0])));
@@ -482,7 +493,7 @@ function document(v, tex) {
   const prim = doc.createPrimitive().setMaterial(mat).setIndices(acc("SCALAR", new Uint16Array(m.idx)))
     .setAttribute("POSITION", acc("VEC3", new Float32Array(m.pos))).setAttribute("NORMAL", acc("VEC3", new Float32Array(m.nor))).setAttribute("TEXCOORD_0", acc("VEC2", new Float32Array(m.uv)))
     .setAttribute("JOINTS_0", acc("VEC4", new Uint8Array(m.jnt))).setAttribute("WEIGHTS_0", acc("VEC4", new Float32Array(m.wgt)));
-  const body = doc.createNode("cat_v2").setMesh(doc.createMesh("cat_v2").addPrimitive(prim)).setSkin(skin).setExtras({ meowFace: face, meowMesh: { parts: parts.length, open: m.open } });
+  const body = doc.createNode("cat_v2").setMesh(doc.createMesh("cat_v2").addPrimitive(prim)).setSkin(skin).setExtras({ meowFace: face, meowMesh: { parts: parts.filter((p) => !p.joined).length, open: m.open } });
   doc.createScene("Scene").addChild(doc.createNode("Armature").addChild(body).addChild(nodes.get("Root")));
   let top = -Infinity, bottom = Infinity;
   for (let i = 1; i < m.pos.length; i += 3) { top = Math.max(top, m.pos[i]); bottom = Math.min(bottom, m.pos[i]); }
@@ -570,7 +581,7 @@ async function fitArms(file) {
   await io.write(file, doc);
 }
 
-export { build, VARIANTS, G, earPink }; // 모양을 참고 그림과 수치로 견주는 도구가 가져다 쓴다
+export { build, VARIANTS, G }; // 모양을 참고 그림과 수치로 견주는 도구가 가져다 쓴다
 
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
 const args = process.argv.slice(2);
