@@ -103,8 +103,8 @@ const CELL = {
  * whisker: [뿌리 x, y, z, 끝 x, y, z] 세 개
  */
 const G = {
-  head: { cy: 0.622, cz: 0.004, rx: 0.317, ryU: 0.247, ryD: 0.25, rzF: 0.262, rzB: 0.289, eN: 0.95, eND: 0.8188, eE: 0.75, eEB: 1, cheek: -0.0025, tilt: 0.0888, plan: 0.35 },
-  ear: { bx: 0.156, by: 0.74, bz: -0.003, tx: 0.263, ty: 0.99, tz: 0.037, w: 0.189, t: 0.212, pow: 0.525, flat: 0.2438, powT: 0.4249, bend: [-0.015, 0, -0.006], yaw: 0.38, rim: [0.485, 0.5, 0.7925, 0.9], bowl: 0.95 },
+  head: { cy: 0.622, cz: 0.004, rx: 0.317, ryU: 0.247, ryD: 0.25, rzF: 0.262, rzB: 0.289, eN: 0.95, eND: 0.8188, eE: 0.75, eEB: 1, cheek: 0.0225, tilt: 0.0888, plan: 0.35 },
+  ear: { bx: 0.156, by: 0.736, bz: -0.007, tx: 0.259, ty: 0.99, tz: 0.037, w: 0.193, t: 0.212, pow: 0.5375, flat: 0.2838, powT: 0.4249, bend: [-0.015, 0, -0.006], yaw: 0.38, rim: [0.5675, 0.4, 0.8075, 0.775], bowl: 1.2875, lip: 0.13 },
   eye: { x: 0.155, y: -0.044, rx: 0.089, ry: 0.0955 },
   face: { noseY: -0.11, noseOut: 0.001, noseR: [0.03, 0.015, 0.02], muzX: 0.016, muzY: -0.137, muzOut: 0.004, muzR: [0.019, 0.018, 0.02] },
   whisker: [[0.2375, 0.514, 0.13, 0.346, 0.518, 0.037], [0.22, 0.492, 0.137, 0.32, 0.46, 0.05], [0.201, 0.473, 0.141, 0.275, 0.4255, 0.073]], whiskerR: 0.014,
@@ -278,7 +278,7 @@ function build(v) {
   const earN = (p) => { const { up: hh, n } = headAt(p); return [n, smooth(FL, 0, hh)]; };
   for (const p of parts) if (/^ear[LR]/.test(p.name)) p.blendN = earN; // 귓속 조각은 빼 둔다: 플레어하지 않는 바닥의 법선을 머리 쪽으로 돌리면 면 방향이 뒤집힌다
   for (const p of parts) if (/^ear[LR]/.test(p.name)) p.hole = EAR_HOLE; // 구멍 구간의 면은 만들지 않는다(mesh)
-  for (const p of parts) if (/^earIn/.test(p.name)) { p.joined = true; p.oneSign = [0.5, 0.35]; } // 귀와 가장자리를 함께 써 한 덩어리로 이어진다 — 조각 수에 따로 세지 않는다
+  for (const p of parts) if (/^earIn/.test(p.name)) { p.joined = true; p.oneSign = [0.5, 0.35]; p.lip = v.fold ? 0.03 : G.ear.lip; } // 귀와 가장자리를 함께 써 한 덩어리로 이어진다 — 조각 수에 따로 세지 않는다
   for (const p of parts) if (/^leg/.test(p.name)) p.blendN = (q) => { const { up: hh, n } = bodyAt(q); return [n, smooth(FLL, 0, hh)]; };
   for (const p of parts) if (/^arm/.test(p.name)) p.blendN = (q) => { const m = /R$/.test(p.name) ? mirror(q) : q, { up: hh, n } = bodyAt(m); return [/R$/.test(p.name) ? mirror(n) : n, smooth(FLA, 0, hh) * armTop(m)]; };
   for (const p of parts) if (/^(ear|nose|muzzle|whisker|cheek)/.test(p.name)) p.inHead = true; // 머리 뼈에 같이 묶인 조각: 머리 속에 묻힌 면은 뺀다(mesh)
@@ -361,7 +361,7 @@ function color(C, part, a, b) {
   if (part.kind === "muzzle") return hex("#fdfbf8");
   if (part.kind === "whisker") return hex("#8a5a34");
   if (part.kind === "ear") return fur(C, "ear", null, a, b);
-  if (part.kind === "earIn") return hex("#f6a9bc"); // 귓속은 벽까지 분홍(털색 테는 귀 조각의 구멍 가장자리까지)
+  if (part.kind === "earIn") return mix(mul(fur(C, "ear", null, 0.25, b), 0.8), hex("#f6a9bc"), smooth(part.lip * 0.6, part.lip, 1 - Math.abs(2 * a - 1))); // 가장자리의 짧은 벽(lip)은 그늘진 털색, 바닥은 분홍. 접힌귀는 벽이 밑단에서 넓게 늘어나 띠로 보여 가늘게 둔다
   const d = part.kind === "limb" ? null : sphDir(a, b); let c = fur(C, name, d, a, b);
   // 그려 넣는 그늘(앱 조명은 고르게 밝아 조각 사이 그늘이 안 생긴다): 턱 밑, 머리에 가린 어깨, 팔에 가린 옆구리, 팔 안쪽, 다리 안쪽·윗동
   if (name === "head") c = mul(c, 1 - 0.34 * smooth(-0.3, -0.95, d[1]));
