@@ -103,14 +103,14 @@ const CELL = {
  * whisker: [뿌리 x, y, z, 끝 x, y, z] 세 개
  */
 const G = {
-  head: { cy: 0.622, cz: 0.004, rx: 0.317, ryU: 0.245, ryD: 0.25, rzF: 0.262, rzB: 0.289, eN: 0.95, eND: 0.8188, eE: 0.75, eEB: 1, cheek: 0.0225, tilt: 0.0638, plan: 0.35, sh: 0.06 },
-  ear: { bx: 0.156, by: 0.736, bz: -0.011, tx: 0.259, ty: 0.99, tz: 0.035, w: 0.193, t: 0.208, pow: 0.5375, flat: 0.2838, powT: 0.4249, bend: [-0.015, 0, -0.006], yaw: 0.38, rim: [0.5525, 0.38, 0.8, 0.65, 0, -0.365], bowl: 1.3625, lip: 0.13 },
+  head: { cy: 0.622, cz: 0.004, rx: 0.317, ryU: 0.245, ryD: 0.25, rzF: 0.262, rzB: 0.289, eN: 0.95, eND: 0.8188, eE: 0.75, eEB: 1, cheek: 0.0025, tilt: 0.0638, plan: 0.35, sh: 0.06, shY: 0.42 },
+  ear: { bx: 0.156, by: 0.733, bz: -0.0065, tx: 0.265, ty: 0.99, tz: 0.0335, w: 0.193, t: 0.214, pow: 0.5375, flat: 0.2838, powT: 0.3849, bend: [-0.018, 0, -0.006], yaw: 0.38, rim: [0.5525, 0.38, 0.8, 0.65, 0, -0.365], bowl: 1.3625, lip: 0.13 },
   eye: { x: 0.155, y: -0.044, rx: 0.089, ry: 0.0955 },
   face: { noseY: -0.11, noseOut: 0.001, noseR: [0.03, 0.015, 0.02], muzX: 0.016, muzY: -0.137, muzOut: 0.004, muzR: [0.019, 0.018, 0.02] },
-  whisker: [[0.2375, 0.514, 0.13, 0.346, 0.518, 0.037], [0.22, 0.492, 0.137, 0.32, 0.46, 0.05], [0.201, 0.473, 0.141, 0.275, 0.4255, 0.073]], whiskerR: 0.014,
-  body: { cy: 0.225, cz: 0.008, rx: 0.15, ryU: 0.19, bottom: 0.14, rzF: 0.128, rzB: 0.111, eN: 1.225, eE: 1.2812, taper: -0.0875, eND: 0.5, eEL: 0.742 },
-  arm: { a: [0.092, 0.365, 0.024], b: [0.168, 0.224, 0], rA: 0.02, rB: 0.05, kA: 1.7, kB: 1.2188, e: 0.4 },
-  leg: { x: 0.073, top: 0.03, az: 0.006, bz: 0.003, rA: 0.072, rB: 0.072, c: 0.066, rzK: 1.0737, sq: 0.8, flare: 0.3, spread: 0.013 },
+  whisker: [[0.2375, 0.517, 0.13, 0.346, 0.518, 0.037], [0.2275, 0.495, 0.1355, 0.32, 0.457, 0.05], [0.186, 0.4805, 0.135, 0.275, 0.418, 0.073]], whiskerR: 0.014,
+  body: { cy: 0.2295, cz: 0.008, rx: 0.138, ryU: 0.19, bottom: 0.14, rzF: 0.128, rzB: 0.111, eN: 1.225, eE: 1.2812, taper: -0.0875, eND: 0.5, eEL: 0.742 },
+  arm: { a: [0.092, 0.362, 0.024], b: [0.171, 0.224, 0.009], rA: 0.02, rB: 0.05, kA: 2.2, kB: 1.2188, e: 0.32 },
+  leg: { x: 0.073, top: 0.03, az: 0.006, bz: 0.003, rA: 0.072, rB: 0.0705, c: 0.066, rzK: 1.0737, sq: 0.8, flare: 0.3, spread: 0.007 },
   tail: { y: 0.052, z: -0.118, r: 0.059 },
 };
 
@@ -143,7 +143,7 @@ function build(v) {
   const h = g.head, hc = up([0, h.cy, h.cz]);
   const headP = (a, b) => {
     const d = sdir(a, b, b > 0.5 ? h.eN : h.eND, Math.abs(a - 0.5) < 0.25 ? h.eE : h.eEB);
-    return add(hc, [d[0] * h.rx * (1 - h.cheek * d[1]) * (1 - h.sh * smooth(0.42, 0.6, d[1])), d[1] * (d[1] > 0 ? h.ryU : h.ryD), d[2] * (d[2] > 0 ? h.rzF * (1 - h.tilt * d[1]) * (1 - h.plan * d[0] * d[0]) : h.rzB)]);
+    return add(hc, [d[0] * h.rx * (1 - h.cheek * d[1]) * (1 - h.sh * smooth(h.shY, h.shY + 0.18, d[1])), d[1] * (d[1] > 0 ? h.ryU : h.ryD), d[2] * (d[2] > 0 ? h.rzF * (1 - h.tilt * d[1]) * (1 - h.plan * d[0] * d[0]) : h.rzB)]);
   };
   part("head", "fur", 72, 44, headP, onHead, hc);
   parts[0].origin = hc; // 눈구멍 그늘을 그릴 때 머리 가운데 기준 자리를 쓴다
@@ -231,9 +231,7 @@ function build(v) {
   // 팔: 어깨에서 몸 옆으로 늘어뜨린 캡슐. 어깨에 핀으로 꽂은 인형 팔처럼 위팔 뼈에만 묶는다
   const aA = up(g.arm.a), aB = up(g.arm.b), aAx = norm(sub(aB, aA)), aLen = Math.hypot(...sub(aB, aA));
   const ARM = ["mixamorig:LeftArm", "mixamorig:LeftForeArm"]; // 짧은 인형 팔: 팔꿈치 하나만 넓게 섞어 굽힌다(손목 뼈는 소품·IK 자리로만 쓴다)
-  // 어깨: 팔 윗동(CAP 구간)을 몸통 어깨 곡면에 접하게 벌리고 법선도 몸통에 맞춘다 — 어깨에서 꺾이지 않고 몸통 윗선이 팔로 이어진다. 아래로 갈수록 풀어 팔은 몸 옆에 따로 늘어진다
-  const bodyAt = surfAt(bodyP, bc), FLA = 0.02, armRaw = capsule(aA, aB, g.arm.rA, g.arm.rB, g.arm.kA, g.arm.kB, g.arm.e), armTop = (p) => smooth(0.45, 0.15, dot(sub(p, aA), aAx) / aLen);
-  const armP = (a, b) => { const p = armRaw(a, b), w = armTop(p); return w ? lerp(p, flare(p, bodyAt(p), add(aA, mul(aAx, dot(sub(p, aA), aAx))), FLA), w) : p; };
+  const bodyAt = surfAt(bodyP, bc), armP = capsule(aA, aB, g.arm.rA, g.arm.rB, g.arm.kA, g.arm.kB, g.arm.e); // bodyAt: 다리 윗동을 몸통에 붙일 때 쓴다
   pair("arm", "limb", 24, 24, armP, (p) => chain(ARM, [0.5], dot(sub(p, aA), aAx) / aLen, 0.3), lerp(aA, aB, 0.5));
 
   // 다리: 짧은 기둥
@@ -280,7 +278,6 @@ function build(v) {
   for (const p of parts) if (/^ear[LR]/.test(p.name)) p.hole = EAR_HOLE; // 구멍 구간의 면은 만들지 않는다(mesh)
   for (const p of parts) if (/^earIn/.test(p.name)) { p.joined = true; p.oneSign = [0.5, 0.35]; p.lip = v.fold ? 0.03 : G.ear.lip; } // 귀와 가장자리를 함께 써 한 덩어리로 이어진다 — 조각 수에 따로 세지 않는다
   for (const p of parts) if (/^leg/.test(p.name)) p.blendN = (q) => { const { up: hh, n } = bodyAt(q); return [n, smooth(FLL, 0, hh)]; };
-  for (const p of parts) if (/^arm/.test(p.name)) p.blendN = (q) => { const m = /R$/.test(p.name) ? mirror(q) : q, { up: hh, n } = bodyAt(m); return [/R$/.test(p.name) ? mirror(n) : n, smooth(FLA, 0, hh) * armTop(m)]; };
   for (const p of parts) if (/^(ear|nose|muzzle|whisker|cheek)/.test(p.name)) p.inHead = true; // 머리 뼈에 같이 묶인 조각: 머리 속에 묻힌 면은 뺀다(mesh)
   return { parts, bones, face, headZ };
 }
@@ -366,7 +363,7 @@ function color(C, part, a, b) {
   // 그려 넣는 그늘(앱 조명은 고르게 밝아 조각 사이 그늘이 안 생긴다): 턱 밑, 머리에 가린 어깨, 팔에 가린 옆구리, 팔 안쪽, 다리 안쪽·윗동
   if (name === "head") c = mul(c, 1 - 0.34 * smooth(-0.3, -0.95, d[1]));
   if (name === "body") c = mul(c, (1 - 0.3 * smooth(0.5, 0.95, d[1])) * (1 - 0.22 * smooth(0.55, 0.95, Math.abs(d[0])) * smooth(-0.6, 0, d[1])));
-  if (part.kind === "limb") { const p = part.P(a, b), x = Math.abs(p[0]); c = mul(c, name === "arm" ? 1 - 0.3 * smooth(0.16, 0.09, x) * smooth(0.15, 0.4, b) : 1 - 0.3 * smooth(0.035, 0.005, x)); }
+  if (part.kind === "limb") { const p = part.P(a, b), x = Math.abs(p[0]); c = mul(c, name === "arm" ? 1 - 0.3 * smooth(0.16, 0.09, x) : 1 - 0.3 * smooth(0.035, 0.005, x)); }
   if (name !== "head" || d[2] <= 0) return c;
   // 눈구멍 둘레 그늘: 눈 가장자리 바로 밖을 어둡게(위쪽일수록 진하게) — 눈이 얼굴에 파묻혀 보인다
   const p = sub(part.P(a, b), part.origin), u = (Math.abs(p[0]) - G.eye.x) / G.eye.rx, v = (p[1] - G.eye.y) / G.eye.ry, q = Math.hypot(u, v);
