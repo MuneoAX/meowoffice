@@ -55,19 +55,19 @@ const capsule = (A, B, rA, rB, kA = 1, kB = 1, e = 1) => {
 };
 /** 귀: 뿌리 B0 → 끝 T 로 가늘어지는 뿔. 앞면(귓속)은 납작하게, 뒷면은 둥글게. bend 는 끝으로 갈수록 더해지는 휨(접힌 귀) */
 const earAxis = (B0, T, bend) => (s) => add(lerp(B0, T, s), mul(bend, s * s));
-/** 귓속 구멍의 가장자리(둘레 cos 값, 그 안쪽이 구멍): 참고 앞 그림의 분홍을 귀 앞면 좌표로 옮겨 잰 달걀 모양. rim = [가장 넓은 곳의 반너비, 그 높이 s, 꼭짓점 높이 s, 위쪽 둥글기] — 위는 둥근 꼭짓점으로 모이고 아래는 둥글게 닫힌다 */
-const earEdge = (s) => { const [hw, mid, top, p] = G.ear.rim, t = s > mid ? (s - mid) / (top - mid) : (mid - s) / (mid + 0.05); return t >= 1 ? 0 : hw * Math.pow(1 - t * t, s > mid ? p : 0.5); };
+/** 귓속 구멍의 가장자리(둘레 cos 값, 그 안쪽이 구멍): 참고 앞 그림의 분홍을 귀 앞면 좌표로 옮겨 잰 달걀 모양. rim = [가장 넓은 곳의 반너비, 그 높이 s, 꼭짓점 높이 s, 위쪽 둥글기, 가운데선 치우침(cos 값, + 바깥쪽), 아래가 닫히는 높이 s] — 위는 둥근 꼭짓점으로 모이고 아래는 둥글게 닫힌다 */
+const earEdge = (s) => { const [hw, mid, top, p] = G.ear.rim, t = s > mid ? (s - mid) / (top - mid) : (mid - s) / (mid - G.ear.rim[5]); return t >= 1 ? 0 : hw * Math.pow(1 - t * t, s > mid ? p : 0.5); };
 /** 귀 둘레 a 가운데 구멍이 차지하는 구간: 앞면(a 0~0.5)의 격자 줄 EAR_HOLE[0]·[1] 이 늘 구멍 경계에 놓인다 — 구멍 가장자리가 격자를 따라 매끈하다 */
 const EAR_HOLE = [0.125, 0.375];
 const ear = (B0, T, w0, t0, bend, pow = 0.6, flat = 0.45, powT = pow, yaw = 0) => {
   const A = norm(sub(T, B0)), W0 = norm(cross(A, [0, 0, 1])), N0 = cross(W0, A), axis = earAxis(B0, T, bend); // N0 은 거의 정면(+Z)
   const W = add(mul(W0, Math.cos(yaw)), mul(N0, -Math.sin(yaw))), N = add(mul(N0, Math.cos(yaw)), mul(W0, Math.sin(yaw))); // yaw: 귓속(납작한 면)을 바깥쪽으로 돌린다
   const P = (a, b) => {
-    const s = b * (2 - b), k = Math.pow(1 - s, pow), kt = Math.pow(1 - s, powT), [h0, h1] = EAR_HOLE, te = Math.acos(earEdge(s)); // 끝 쪽에 격자를 촘촘히(둥근 끝)
-    // 앞면의 둘레 각: 바깥 테(0 ~ te) · 구멍(te ~ π - te) · 안쪽 테(π - te ~ π) 를 각각 고르게 나눈다. 뒷면은 그대로
-    const th = a >= 0.5 ? a * TAU : a < h0 ? a / h0 * te : a > h1 ? Math.PI - (0.5 - a) / (0.5 - h1) * te : te + (a - h0) / (h1 - h0) * (Math.PI - 2 * te), cs = Math.cos(th), sn = Math.sin(th);
+    const s = b * (2 - b), k = Math.pow(1 - s, pow), kt = Math.pow(1 - s, powT), [h0, h1] = EAR_HOLE, hw = earEdge(s), t1 = Math.acos(G.ear.rim[4] + hw), t2 = Math.acos(G.ear.rim[4] - hw); // 끝 쪽에 격자를 촘촘히(둥근 끝)
+    // 앞면의 둘레 각: 바깥 테(0 ~ t1) · 구멍(t1 ~ t2) · 안쪽 테(t2 ~ π) 를 각각 고르게 나눈다. 뒷면은 그대로
+    const th = a >= 0.5 ? a * TAU : a < h0 ? a / h0 * t1 : a > h1 ? Math.PI - (0.5 - a) / (0.5 - h1) * (Math.PI - t2) : t1 + (a - h0) / (h1 - h0) * (t2 - t1), cs = Math.cos(th), sn = Math.sin(th);
     // 구멍 안: 가장자리에서 짧은 벽으로 꺾여 내려가 오목한 바닥이 된다. 밑단 쪽은 얕게 풀어 머리 속으로 자연스럽게 사라진다
-    const dip = a > h0 && a < h1 ? G.ear.bowl * smooth(0.25, 0.55, s) * smooth(0, 0.35, Math.cos(te)) * smooth(0, 0.3, 1 - Math.abs(2 * (a - h0) / (h1 - h0) - 1)) : 0; // 구멍이 좁아지는 꼭짓점에서는 깊이도 0 으로(위로는 구멍이 닫혀 면이 포개지지 않는다)
+    const dip = a > h0 && a < h1 ? G.ear.bowl * smooth(0.25, 0.55, s) * smooth(0, 0.35, hw) * smooth(0, 0.3, 1 - Math.abs(2 * (a - h0) / (h1 - h0) - 1)) : 0; // 구멍이 좁아지는 꼭짓점에서는 깊이도 0 으로(위로는 구멍이 닫혀 면이 포개지지 않는다)
     return add(axis(s), add(mul(W, w0 * k * cs), mul(N, t0 * kt * sn * (sn > 0 ? flat : 1) * (1 - dip))));
   };
   P.N = N; // 귓속 조각의 법선 방향 판정에 쓴다(앞을 본다)
@@ -103,8 +103,8 @@ const CELL = {
  * whisker: [뿌리 x, y, z, 끝 x, y, z] 세 개
  */
 const G = {
-  head: { cy: 0.622, cz: 0.004, rx: 0.317, ryU: 0.247, ryD: 0.25, rzF: 0.262, rzB: 0.289, eN: 0.95, eND: 0.8188, eE: 0.75, eEB: 1, cheek: 0.0225, tilt: 0.0888, plan: 0.35 },
-  ear: { bx: 0.156, by: 0.736, bz: -0.007, tx: 0.259, ty: 0.99, tz: 0.037, w: 0.193, t: 0.212, pow: 0.5375, flat: 0.2838, powT: 0.4249, bend: [-0.015, 0, -0.006], yaw: 0.38, rim: [0.5675, 0.4, 0.8075, 0.775], bowl: 1.2875, lip: 0.13 },
+  head: { cy: 0.622, cz: 0.004, rx: 0.317, ryU: 0.245, ryD: 0.25, rzF: 0.262, rzB: 0.289, eN: 0.95, eND: 0.8188, eE: 0.75, eEB: 1, cheek: 0.0225, tilt: 0.0638, plan: 0.35, sh: 0.06 },
+  ear: { bx: 0.156, by: 0.736, bz: -0.011, tx: 0.259, ty: 0.99, tz: 0.035, w: 0.193, t: 0.208, pow: 0.5375, flat: 0.2838, powT: 0.4249, bend: [-0.015, 0, -0.006], yaw: 0.38, rim: [0.5525, 0.38, 0.8, 0.65, 0, -0.365], bowl: 1.3625, lip: 0.13 },
   eye: { x: 0.155, y: -0.044, rx: 0.089, ry: 0.0955 },
   face: { noseY: -0.11, noseOut: 0.001, noseR: [0.03, 0.015, 0.02], muzX: 0.016, muzY: -0.137, muzOut: 0.004, muzR: [0.019, 0.018, 0.02] },
   whisker: [[0.2375, 0.514, 0.13, 0.346, 0.518, 0.037], [0.22, 0.492, 0.137, 0.32, 0.46, 0.05], [0.201, 0.473, 0.141, 0.275, 0.4255, 0.073]], whiskerR: 0.014,
@@ -139,11 +139,11 @@ function build(v) {
   };
   const HEAD = [["mixamorig:Head", 1]], onHead = () => HEAD;
 
-  // 머리: 위·아래, 앞·뒤 반지름이 다른 둥근 덩이. 볼이 넓고(cheek), 얼굴 앞면은 코 높이가 가장 앞·이마는 뒤로 눕고(tilt), 눈 바깥쪽은 옆으로 돌아간다(plan)
+  // 머리: 위·아래, 앞·뒤 반지름이 다른 둥근 덩이. 볼이 넓고(cheek), 얼굴 앞면은 코 높이가 가장 앞·이마는 뒤로 눕고(tilt), 눈 바깥쪽은 옆으로 돌아간다(plan). 귀 뿌리 높이에서는 옆이 살짝 들어간다(sh) — 정면에서 귀 앞쪽 머리 선이 참고처럼 가파르게 내려가 귓속 아래 끝이 맞는다
   const h = g.head, hc = up([0, h.cy, h.cz]);
   const headP = (a, b) => {
     const d = sdir(a, b, b > 0.5 ? h.eN : h.eND, Math.abs(a - 0.5) < 0.25 ? h.eE : h.eEB);
-    return add(hc, [d[0] * h.rx * (1 - h.cheek * d[1]), d[1] * (d[1] > 0 ? h.ryU : h.ryD), d[2] * (d[2] > 0 ? h.rzF * (1 - h.tilt * d[1]) * (1 - h.plan * d[0] * d[0]) : h.rzB)]);
+    return add(hc, [d[0] * h.rx * (1 - h.cheek * d[1]) * (1 - h.sh * smooth(0.42, 0.6, d[1])), d[1] * (d[1] > 0 ? h.ryU : h.ryD), d[2] * (d[2] > 0 ? h.rzF * (1 - h.tilt * d[1]) * (1 - h.plan * d[0] * d[0]) : h.rzB)]);
   };
   part("head", "fur", 72, 44, headP, onHead, hc);
   parts[0].origin = hc; // 눈구멍 그늘을 그릴 때 머리 가운데 기준 자리를 쓴다
