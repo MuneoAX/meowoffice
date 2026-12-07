@@ -156,14 +156,15 @@ const MeowOnboard = (() => {
     if (!r) return null;
     const svc = t('chat.svc.' + id);
     const s = f.phase || stageOf(id);
+    const what = t(id === 'claude' ? 'onboard.link.desc' : 'onboard.link.desc_shown'); // [연동하기] 가 실제로 켜는 것(서비스마다 다르다)
     const v = { stage: s, pill: '', title: '', desc: '', btn: '', busy: false, minor: false, fail: f.fail || '', err: '', detail: f.detail && f.fail === 'install' ? f.detail : '' };
     if (s === 'installing') Object.assign(v, { pill: t('onboard.pill.installing'), title: t('onboard.installing.title', { svc }), desc: t('chat.install.wait'), btn: runText(id), busy: true });
     else if (s === 'not_installed') Object.assign(v, { pill: t('conn.not_installed'), title: t('onboard.install.title', { svc }), desc: t('onboard.install.desc'), btn: t('chat.install.go') });
     else if (s === 'login') Object.assign(v, { pill: t('onboard.pill.login'), title: t('onboard.login.wait.title'), desc: t(f.how === 'app' ? 'onboard.login.wait.app' : 'onboard.login.wait.cli'), btn: t('onboard.login.again') });
     else if (s === 'logged_out') Object.assign(v, { pill: t('conn.logged_out'), title: t('onboard.login.title', { svc }), desc: t('onboard.login.desc'), btn: t('chat.new.login') });
-    else if (s === 'linking') Object.assign(v, { pill: t('onboard.pill.linking'), title: t('onboard.pill.linking'), desc: t('onboard.link.desc'), btn: t('onboard.link.go'), busy: true });
-    else if (s === 'link_off') Object.assign(v, { pill: t('onboard.pill.link_off'), title: t('onboard.link.title', { svc }), desc: t('onboard.link.desc'), btn: t('onboard.link.go') });
-    else if (s === 'user_off') Object.assign(v, { pill: t('onboard.pill.link_off'), title: t('onboard.user_off.title'), desc: t('onboard.user_off.desc'), btn: t('onboard.user_off.go') });
+    else if (s === 'linking') Object.assign(v, { pill: t('onboard.pill.linking'), title: t('onboard.pill.linking'), desc: what, btn: t('onboard.link.go'), busy: true });
+    else if (s === 'link_off') Object.assign(v, { pill: t('onboard.pill.link_off'), title: t('onboard.link.title', { svc }), desc: what, btn: t('onboard.link.go') });
+    else if (s === 'user_off') Object.assign(v, { pill: t('onboard.pill.link_off'), title: t('onboard.user_off.title'), desc: t('onboard.user_off.desc') + ' ' + what, btn: t('onboard.user_off.go') });
     else if (r.logged_in == null) Object.assign(v, { pill: t('onboard.pill.linked'), title: t('onboard.linked.title', { svc }), desc: t('chat.new.login_maybe'), btn: t('chat.new.login'), minor: true });
     else Object.assign(v, { pill: t('onboard.pill.linked'), title: t('onboard.linked.title', { svc }), desc: t('onboard.linked.desc') });
     if (f.fail === 'install') v.err = t('onboard.err.install');

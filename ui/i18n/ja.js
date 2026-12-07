@@ -217,6 +217,7 @@ I18N.add('ja', {
   'onboard.login.again': 'ログイン画面をもう一度開く',
   'onboard.link.title': '{svc} の連携',
   'onboard.link.desc': '権限リクエストと作業完了を Meowffice が受け取れるように連携します。',
+  'onboard.link.desc_shown': 'オフィスへのセッション表示と権限リクエスト連携を両方オンにします（下の 2 つのスイッチ）。',
   'onboard.link.go': '連携する',
   'onboard.user_off.title': '連携がオフです',
   'onboard.user_off.desc': 'ご自身でオフにされたため、自動ではオンにしませんでした。',

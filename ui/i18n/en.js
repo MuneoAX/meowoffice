@@ -215,6 +215,7 @@ I18N.add('en', {
   'onboard.login.again': 'Reopen sign-in window',
   'onboard.link.title': 'Link {svc}',
   'onboard.link.desc': 'Lets Meowffice receive permission requests and task-done events.',
+  'onboard.link.desc_shown': 'Turns on both showing sessions in the office and the permission link (the two switches below).',
   'onboard.link.go': 'Link',
   'onboard.user_off.title': 'Link is turned off',
   'onboard.user_off.desc': 'You turned it off, so it was not turned on automatically.',

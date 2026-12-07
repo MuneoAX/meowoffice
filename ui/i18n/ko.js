@@ -217,6 +217,7 @@ I18N.add('ko', {
   'onboard.login.again': '로그인 창 다시 열기',
   'onboard.link.title': '{svc} 연동',
   'onboard.link.desc': '권한 요청과 작업 완료를 Meowffice 가 받도록 연동해요.',
+  'onboard.link.desc_shown': '사무실에 세션 표시와 권한 요청 연동을 함께 켜요(아래 두 스위치).',
   'onboard.link.go': '연동하기',
   'onboard.user_off.title': '연동이 꺼져 있어요',
   'onboard.user_off.desc': '직접 꺼 두셔서 자동으로 켜지 않았어요.',

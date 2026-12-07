@@ -602,7 +602,7 @@ const MeowSettings = (() => {
         const box = $("ob-" + pane), v = MeowOnboard.view(id);
         box.hidden = !v;
         if (!v) continue;
-        const btn = v.btn ? `<button class="btn ${v.minor ? "btn-soft btn-sm" : "btn-primary"}" data-ob="${id}"${v.busy ? " disabled" : ""}${v.stage === "installing" ? " data-ob-run" : ""}>${escapeHtml(v.btn)}</button>` : "";
+        const btn = v.btn ? `<button class="btn ${v.minor ? "btn-soft btn-sm" : "btn-primary"}" data-ob="${id}" style="white-space:nowrap;flex:none"${v.busy ? " disabled" : ""}${v.stage === "installing" ? " data-ob-run" : ""}>${escapeHtml(v.btn)}</button>` : "";
         const tail = v.detail ? `<br><code style="white-space:pre-wrap">${escapeHtml(v.detail.slice(-600))}</code>` : "";
         box.innerHTML = `<div class="card-top"><span class="state-pill${v.stage === "linked" ? " ok" : ""}"><i class="dot"></i>${escapeHtml(v.pill)}</span></div>
           <div class="set-row"><i class="ic ic-${v.stage === "not_installed" || v.stage === "installing" ? "download" : v.stage === "logged_out" || v.stage === "login" ? "key" : "plug"} row-ic"></i><div class="row-text"><b>${escapeHtml(v.title)}</b><small>${escapeHtml(v.desc)}</small></div>${btn}</div>

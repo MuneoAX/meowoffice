@@ -159,7 +159,7 @@ fn parse_cmdkey(text: &str) -> bool {
 
 /// CLI 로그인 여부(온보딩 단계 판정용). CLI 와 IDE 는 같은 OS 자격 증명 항목을 쓴다.
 ///
-/// Windows 는 자격 증명 관리자 항목 유무(`fresh` 면 캐시 없이 — 로그인 완료를 기다리는 동안). macOS 는 키체인 항목이 보이면 Some(true), 안 보이면 알 수 없음(None).
+/// Windows 는 자격 증명 관리자 항목 유무(`fresh` 면 캐시 없이 — 로그인 완료를 기다리는 동안). macOS 는 키체인 항목(서비스 gemini·계정 antigravity, 실제 맥에서 확인)이 있으면 Some(true), 없으면 Some(false), `security` 가 다른 까닭으로 실패하면 알 수 없음(None).
 ///
 /// # 참조
 /// `runner::chat_services` 가 호출.
@@ -171,10 +171,21 @@ pub fn cli_logged_in(fresh: bool) -> Option<bool> {
     #[cfg(not(windows))]
     {
         let _ = fresh;
-        // shortcut: 키체인 항목 이름(서비스 gemini·계정 antigravity)은 Windows 항목 이름에서 미룬 것 — 없다고 로그아웃으로 단정하지 않는다. 실제 맥에서 이름이 확인되면 Some(false) 도 돌려줄 것
         let (svc, acct) = CRED_TARGET.split_once(':')?;
-        let found = std::process::Command::new("/usr/bin/security").args(["find-generic-password", "-s", svc, "-a", acct]).output().is_ok_and(|o| o.status.success());
-        found.then_some(true)
+        let code = std::process::Command::new("/usr/bin/security").args(["find-generic-password", "-s", svc, "-a", acct]).output().ok().and_then(|o| o.status.code());
+        let r = keychain_login(code);
+        log::debug!("Antigravity 키체인 항목 조회: 종료 코드 {code:?} → 로그인 {r:?}");
+        r
+    }
+}
+
+/// `security find-generic-password` 종료 코드 → 로그인 여부. 0 = 항목 있음, 44 = 항목 없음(errSecItemNotFound), 그 밖(실행 실패·잠긴 키체인 등) = 알 수 없음.
+#[cfg(any(not(windows), test))]
+fn keychain_login(code: Option<i32>) -> Option<bool> {
+    match code {
+        Some(0) => Some(true),
+        Some(44) => Some(false),
+        _ => None,
     }
 }
 
@@ -1933,6 +1944,14 @@ pub fn snapshot(viewing: bool) -> Snapshot {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn keychain_login_codes() {
+        assert_eq!(keychain_login(Some(0)), Some(true));
+        assert_eq!(keychain_login(Some(44)), Some(false)); // 항목 없음 = 로그인 안 됨
+        assert_eq!(keychain_login(Some(1)), None); // 다른 오류
+        assert_eq!(keychain_login(None), None); // 실행 실패·신호로 끝남
+    }
 
     #[test]
     fn hub_parse_requires_alive() {
