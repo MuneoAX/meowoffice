@@ -62,6 +62,7 @@ function fake(opt) {
   window.__TAURI__ = {
     core: { invoke: async (cmd, a) => {
       if (cmd === 'chat_open') return { state: 'idle', can_send: true, why: null, live: [], seq: 0, meta: { key: a.key, service: 'claude', provider: 'claude', id: 'res1', cwd: 'C:/x', project: '나비', title: '', mode: 'ask' } };
+      if (cmd === 'sys_stats') { const w = Date.now() / 400; return { cpu: 20 + 12 * Math.sin(w) * Math.sin(w * 0.37), memUsed: (11.6 + 0.5 * Math.sin(w * 0.6)) * 2 ** 30, memTotal: 16 * 2 ** 30, battery: 100, charging: true }; } // 상태 바의 CPU·메모리·배터리 칸
       return cmd in data ? data[cmd] : null;
     } },
     event: { listen: async () => () => {} },

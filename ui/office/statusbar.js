@@ -1,6 +1,6 @@
 /**
- * 사무실 아래 상태 바 (높이 28px, 창 맨 아래).
- * 왼쪽: 시스템 사용률(CPU·메모리·배터리, 앱 명령 sys_stats 를 2초마다)과 화면 그리기 횟수(fps).
+ * 사무실 아래 상태 바 (높이 32px, 창 맨 아래).
+ * 왼쪽: 시스템 사용률(CPU·메모리는 최근 1분 선 그래프, 배터리는 잔량 그림 + 충전 번개. 앱 명령 sys_stats 를 2초마다)과 화면 그리기 횟수(fps).
  * 오른쪽: 확대 막대 자리(office.js 가 zoomSlot 에 막대를 채운다).
  * 상태 바를 켜면 body 에 has-sb 를 붙여 #stage(3D 화면·위젯)를 그만큼 줄인다 — 위젯·도크·안내가 상태 바와 겹치지 않는다.
  * 공개 API: OfficeStatusBar.init({ scene, onResize }) → { zoomSlot }
@@ -8,38 +8,57 @@
 const OfficeStatusBar = (() => {
   const POLL_MS = 2000;
   const GB = 1024 ** 3;
+  const SPARK_N = 30, SW = 44, SH = 14; // 선 그래프: 최근 30번(1분) 값, 그림 크기(px)
+  const SPARK = '<svg class="sb-sp" viewBox="0 0 44 14" aria-hidden="true"><polygon/><polyline/></svg>';
+  const BAT = '<svg class="sb-bat" viewBox="0 0 25 12" aria-hidden="true"><rect class="o" x="0.6" y="0.6" width="20.8" height="10.8" rx="3"/><rect class="l" x="2.5" y="2.5" height="7" rx="1.2"/><path class="n" d="M23.6 4.2v3.6"/></svg>'
+    + '<svg class="sb-bolt" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M13.5 1.5 4 13.5h6.5l-1 9 9.5-12h-6.5z"/></svg>';
   /**
-   * 사용률 칸 하나: 이름 + 작은 막대 + 숫자.
+   * 사용률 칸 하나: 이름 + 그림(선 그래프·배터리) + 숫자.
    * @param {string} key 칸 이름(data-k)
    * @param {string} label 보이는 이름
+   * @param {string} i18nKey 이름의 번역 키 (없으면 '')
+   * @param {string} gfx 이름과 숫자 사이 그림(SVG)
    * @returns {string} HTML
    */
-  const meter = (key, label, i18nKey) => `<span class="sb-it" data-k="${key}" hidden><em${i18nKey ? ` data-i18n="${i18nKey}"` : ''}>${label}</em><i class="sb-m"><b></b></i><span class="sb-v"></span></span>`;
+  const meter = (key, label, i18nKey, gfx) => `<span class="sb-it" data-k="${key}" hidden><em${i18nKey ? ` data-i18n="${i18nKey}"` : ''}>${label}</em>${gfx}<span class="sb-v"></span></span>`;
 
   /**
    * 칸 값 쓰기. 값이 없으면 칸을 숨긴다.
    * @param {HTMLElement} bar 상태 바
    * @param {string} key 칸 이름
-   * @param {?number} pct 막대 비율(0~100, 막대 없는 칸은 null)
    * @param {?string} text 숫자 문구 (null 이면 칸 숨김)
    * @param {string} [title] 툴팁
+   * @param {string} [lv] 경고 단계('mid'·'hi', 없으면 평소 색)
+   * @returns {?HTMLElement} 보이는 칸 (숨겼으면 null)
+   */
+  function put(bar, key, text, title, lv) {
+    const it = bar.querySelector(`.sb-it[data-k="${key}"]`);
+    if (!it) return null;
+    it.hidden = text == null;
+    if (text == null) return null;
+    it.querySelector('.sb-v').textContent = text;
+    it.dataset.lv = lv || '';
+    it.title = title || '';
+    return it;
+  }
+
+  /**
+   * 선 그래프에 값 하나를 더해 다시 그린다 (세로 0~100 고정, 오른쪽 끝이 지금). 값이 덜 모인 처음 1분은 있는 값을 너비에 맞춰 편다.
+   * @param {?HTMLElement} it 칸 (null 이면 아무것도 안 함)
+   * @param {number[]} hist 그 칸의 최근 값들 (이 함수가 채운다)
+   * @param {number} pct 새 값(0~100)
    * @returns {void}
    */
-  function put(bar, key, pct, text, title) {
-    const it = bar.querySelector(`.sb-it[data-k="${key}"]`);
+  function spark(it, hist, pct) {
     if (!it) return;
-    it.hidden = text == null;
-    if (text == null) return;
-    it.querySelector('.sb-v').textContent = text;
-    const m = it.querySelector('.sb-m');
-    if (m) {
-      m.hidden = pct == null;
-      if (pct != null) {
-        m.firstChild.style.width = Math.max(2, Math.min(100, pct)) + '%';
-        m.dataset.lv = pct >= 92 ? 'hi' : pct >= 80 ? 'mid' : '';
-      }
-    }
-    it.title = title || '';
+    hist.push(Math.max(0, Math.min(100, pct)));
+    if (hist.length === 1) hist.push(hist[0]); // 첫 값: 점 하나로는 선이 안 된다
+    if (hist.length > SPARK_N) hist.shift();
+    const step = SW / (hist.length - 1);
+    const pts = hist.map((p, i) => `${(i * step).toFixed(1)},${(SH - 1 - (p / 100) * (SH - 2)).toFixed(1)}`).join(' ');
+    const g = it.querySelector('.sb-sp');
+    g.lastChild.setAttribute('points', pts);
+    g.firstChild.setAttribute('points', `0,${SH} ${pts} ${SW},${SH}`); // 선 아래 옅은 채움
   }
 
   /**
@@ -50,7 +69,7 @@ const OfficeStatusBar = (() => {
   function init(o) {
     const bar = document.createElement('footer');
     bar.id = 'statusbar';
-    bar.innerHTML = `<div class="sb-sys">${meter('cpu', 'CPU')}${meter('mem', t('status.bar.mem'), 'status.bar.mem')}${meter('bat', t('status.bar.bat'), 'status.bar.bat')}<span class="sb-it" data-k="fps" data-i18n-title="status.bar.fpsTip" title="${t('status.bar.fpsTip')}"><em data-i18n="status.bar.screen">${t('status.bar.screen')}</em><span class="sb-v">–</span></span></div><div class="sb-zoom"></div>`;
+    bar.innerHTML = `<div class="sb-sys">${meter('cpu', 'CPU', '', SPARK)}${meter('mem', t('status.bar.mem'), 'status.bar.mem', SPARK)}${meter('bat', t('status.bar.bat'), 'status.bar.bat', BAT)}<span class="sb-it" data-k="fps" data-i18n-title="status.bar.fpsTip" title="${t('status.bar.fpsTip')}"><span class="sb-v">–</span></span></div><div class="sb-zoom"></div>`;
     document.body.appendChild(bar);
     document.body.classList.add('has-sb');
     if (o.onResize) o.onResize();
@@ -66,13 +85,15 @@ const OfficeStatusBar = (() => {
       const now = performance.now();
       const fps = Math.round((frames * 1000) / Math.max(1, now - since));
       frames = 0; since = now;
-      put(bar, 'fps', null, `${fps} fps`, t('status.bar.fpsTip'));
+      put(bar, 'fps', `${fps} fps`, t('status.bar.fpsTip'));
     };
     setInterval(() => { if (!document.hidden) fpsTick(); }, 1000);
 
     const inv = window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke;
     if (!inv) return { zoomSlot: bar.querySelector('.sb-zoom') }; // 브라우저 시연: 시스템 칸 없음
     let busy = false;
+    const hist = { cpu: [], mem: [] };
+    const lvOf = (p) => (p >= 92 ? 'hi' : p >= 80 ? 'mid' : '');
     /**
      * sys_stats 를 불러 CPU·메모리·배터리 칸을 갱신. 창이 가려졌거나 이전 호출이 안 끝났으면 건너뛴다.
      * @returns {Promise<void>}
@@ -82,19 +103,20 @@ const OfficeStatusBar = (() => {
       busy = true;
       try {
         const s = await inv('sys_stats');
-        put(bar, 'cpu', s.cpu, s.cpu == null ? null : `${Math.round(s.cpu)}%`, t('status.bar.cpuTip'));
+        if (s.cpu != null) spark(put(bar, 'cpu', `${Math.round(s.cpu)}%`, t('status.bar.cpuTip'), lvOf(s.cpu)), hist.cpu, s.cpu);
+        else put(bar, 'cpu', null);
         if (s.memTotal) {
           const p = (100 * s.memUsed) / s.memTotal;
-          put(bar, 'mem', p, `${Math.round(p)}%`, t('status.bar.memTip', { used: (s.memUsed / GB).toFixed(1), total: (s.memTotal / GB).toFixed(1) }));
-        } else put(bar, 'mem', null, null);
+          spark(put(bar, 'mem', `${Math.round(p)}%`, t('status.bar.memTip', { used: (s.memUsed / GB).toFixed(1), total: (s.memTotal / GB).toFixed(1) }), lvOf(p)), hist.mem, p);
+        } else put(bar, 'mem', null);
         if (s.battery != null) {
-          put(bar, 'bat', s.battery, `${s.battery}%${s.charging ? ' ⚡' : ''}`, s.charging ? t('status.bar.batCharging') : t('status.bar.batTip'));
-          const m = bar.querySelector('.sb-it[data-k="bat"] .sb-m');
-          m.dataset.lv = s.battery <= 10 ? 'hi' : s.battery <= 20 ? 'mid' : ''; // 배터리는 낮을수록 경고
-        } else put(bar, 'bat', null, null);
+          const it = put(bar, 'bat', `${s.battery}%`, s.charging ? t('status.bar.batCharging') : t('status.bar.batTip'), s.battery <= 10 ? 'hi' : s.battery <= 20 ? 'mid' : ''); // 배터리는 낮을수록 경고
+          it.querySelector('.sb-bat .l').setAttribute('width', (17 * Math.max(4, Math.min(100, s.battery))) / 100);
+          it.querySelector('.sb-bolt').toggleAttribute('hidden', !s.charging);
+        } else put(bar, 'bat', null);
       } catch (e) {
         // 명령이 없는 옛 앱·일시 실패: 칸만 숨긴다
-        put(bar, 'cpu', null, null); put(bar, 'mem', null, null); put(bar, 'bat', null, null);
+        put(bar, 'cpu', null); put(bar, 'mem', null); put(bar, 'bat', null);
       } finally { busy = false; }
     };
     poll();

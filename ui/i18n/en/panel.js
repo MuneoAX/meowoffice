@@ -66,7 +66,6 @@ I18N.add('en', {
   "status.bar.fpsTip": "Frames drawn per second (lowered on purpose when nothing moves)",
   "status.bar.mem": "Memory",
   "status.bar.memTip": "Memory {used} GB / {total} GB used",
-  "status.bar.screen": "Screen",
   "status.doing.board": "Whiteboard",
   "status.doing.coffee": "Coffee break",
   "status.doing.fish": "Fishing",
