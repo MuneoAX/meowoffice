@@ -2888,7 +2888,7 @@ async fn refresh_update(app: &AppHandle) -> Result<Option<update::Available>, St
                         message: if u.notes.is_empty() {
                             i18n::t("update.card.message").into()
                         } else {
-                            i18n::tf("update.card.message_notes", &[("notes", &u.notes)])
+                            i18n::tf("update.card.message_notes", &[("notes", &plain_notes(&u.notes))])
                         },
                         state: "update".into(),
                         env: "update".into(),
@@ -4131,6 +4131,42 @@ fn main() {
 }
 
 /// 툴팁 조립(`fit_tip`) 단위 테스트.
+/// 업데이트 알림 카드용: 릴리스 노트의 마크다운 기호(줄머리 `#`·`>`·`-`·`*`·`•`, `**`, `` ` ``, `[글](주소)`)를 떼어 ` · ` 로 이은 한 줄 평문으로.
+fn plain_notes(md: &str) -> String {
+    let unlink = |s: &str| {
+        let mut out = String::new();
+        let mut rest = s;
+        while let Some(a) = rest.find('[') {
+            let Some(b) = rest[a..].find("](").map(|i| a + i) else { break };
+            let Some(c) = rest[b..].find(')').map(|i| b + i) else { break };
+            out.push_str(&rest[..a]);
+            out.push_str(&rest[a + 1..b]);
+            rest = &rest[c + 1..];
+        }
+        out + rest
+    };
+    md.lines()
+        .map(|l| {
+            let l = l.trim().trim_start_matches(['#', '>']).trim_start();
+            let l = ["- ", "* ", "• "].iter().find_map(|p| l.strip_prefix(p)).unwrap_or(l);
+            unlink(&l.replace("**", "").replace('`', "")).trim().to_string()
+        })
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+#[cfg(test)]
+mod notes_tests {
+    use super::*;
+
+    #[test]
+    fn plain_notes_strips_markdown() {
+        let md = "## 새 고양이\n- **둥근** 머리와 `큰 눈`\n> [링크](https://x.y) 보기\n\n* 항목";
+        assert_eq!(plain_notes(md), "새 고양이 · 둥근 머리와 큰 눈 · 링크 보기 · 항목");
+    }
+}
+
 #[cfg(test)]
 mod tip_tests {
     use super::*;
