@@ -1370,7 +1370,7 @@ fn sync_notify(app: &AppHandle) {
         if visible {
             log::info!("알림 창 숨김 (카드 {}개, 오피스 앞 {panel_open})", list.len());
         }
-        let _ = nw.hide();
+        hide_notify(&nw);
         let _ = app.emit_to("notify", "notify_visible", false);
     } else if !visible {
         log::info!("알림 창 표시 (알림 {}개, 권한 요청 {}개)", list.len(), permits.len());
@@ -1380,11 +1380,13 @@ fn sync_notify(app: &AppHandle) {
     }
 }
 
-/// 알림 창을 보인다 — macOS 는 키 창을 뺏지 않고 앞에만 올린다.
+/// 알림 창을 보인다 — 입력 중인 창의 포커스를 뺏지 않는다.
 ///
 /// macOS 의 tao `show()` 는 `makeKeyAndOrderFront` 라 오피스 채팅에 입력하던 중 카드가 뜨면 글자가 카드로 간다.
 /// 키 창이 될 수 없게(`canBecomeKeyWindow` = NO) 한 채 올린 뒤 되돌려, 사용자가 카드를 누르면('기타' 입력칸 등) 그때 키 창이 되게 한다.
-/// Windows 는 그대로 `show()`(설정 `focus: false`).
+/// Windows 의 tao 는 창을 만든 뒤 `focus: false` 표시를 지워 `show()` 가 `SW_SHOW`(활성화)가 된다 → `SW_SHOWNOACTIVATE` 로 직접 띄운다.
+/// tao 가 모르는 표시라 숨길 때도 `hide_notify` 로 직접 숨겨야 한다.
+/// shortcut: tao 는 이 창을 숨김으로 알아, 알림 창에 창 플래그를 바꾸는 호출(set_always_on_top 등)을 더하면 창이 숨을 수 있다 — 그때는 tao 에 noactivate show 가 생기면 옮긴다.
 ///
 /// # 인자
 /// - `nw`: 알림(`notify`) 창
@@ -1392,12 +1394,43 @@ fn sync_notify(app: &AppHandle) {
 /// # 참조
 /// `sync_notify`, `preview_alert` 에서 호출.
 fn show_notify(nw: &WebviewWindow) {
+    #[cfg(windows)]
+    if let Ok(h) = nw.hwnd() {
+        win_show(h.0, true);
+        log::debug!("알림 창 show: Windows SW_SHOWNOACTIVATE (포커스 안 뺏음)");
+        return;
+    }
     #[cfg(target_os = "macos")]
     let _ = nw.set_focusable(false);
     let _ = nw.show();
     #[cfg(target_os = "macos")]
     let _ = nw.set_focusable(true);
     log::debug!("알림 창 show: 키 창 유지(macOS {}) → 포커스 {:?}", cfg!(target_os = "macos"), nw.is_focused().ok());
+}
+
+/// 알림 창을 숨긴다. Windows 는 `show_notify` 가 tao 를 거치지 않고 띄워 tao `hide()` 가 아무것도 안 하므로 직접 숨긴다.
+///
+/// # 인자
+/// - `nw`: 알림(`notify`) 창
+///
+/// # 참조
+/// `sync_notify`, 창 닫기(`CloseRequested`) 에서 호출.
+fn hide_notify(nw: &WebviewWindow) {
+    #[cfg(windows)]
+    if let Ok(h) = nw.hwnd() {
+        win_show(h.0, false);
+        return;
+    }
+    let _ = nw.hide();
+}
+
+/// Windows: 창을 활성화 없이 보이거나 숨긴다. 동기 호출이라 바로 뒤 `is_visible` 이 새 상태를 읽는다
+/// (`sync_notify` 는 메인 스레드에서 돌지 않아 메인 루프와 서로 기다리지 않음).
+#[cfg(windows)]
+fn win_show(hwnd: *mut core::ffi::c_void, show: bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE, SW_SHOWNOACTIVATE};
+    // SAFETY: hwnd 는 살아 있는 알림 창 핸들(tauri 가 준 값).
+    unsafe { ShowWindow(hwnd, if show { SW_SHOWNOACTIVATE } else { SW_HIDE }) };
 }
 
 /// macOS: 알림 창이 다른 앱의 전체 화면 공간 위에도 뜨게 한다.
@@ -4127,7 +4160,12 @@ fn main() {
             }
             WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
-                let _ = win.hide();
+                match win.app_handle().get_webview_window("notify").filter(|_| win.label() == "notify") {
+                    Some(nw) => hide_notify(&nw), // Windows 는 tao 밖에서 띄워 tao hide() 로는 안 숨는다
+                    None => {
+                        let _ = win.hide();
+                    }
+                }
                 // 알림 창을 직접 닫음 → 화면에 없으니 자동 숨김 카운트 중지.
                 if win.label() == "notify" {
                     let _ = win.app_handle().emit_to("notify", "notify_visible", false);
