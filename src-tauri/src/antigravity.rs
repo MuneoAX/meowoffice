@@ -597,9 +597,15 @@ fn cli_usage(run: bool) -> Option<CliResult> {
     // agy 는 시작하며 대화 파일을 다시 맞춰(reconcile) 수정 시각을 바꾼다 — 실행 전 시각을 기억해 활동으로 치지 않게
     let before = conv_mtimes();
     let start = SystemTime::now();
+    // 실행 도중에 세션을 훑어도 걸리지 않게 먼저 넉넉한 끝(시간 제한 15초 + 여유)으로 넣고, 끝나면 실제 끝으로 고친다
+    if let Ok(mut g) = CLI_TOUCH.lock() {
+        *g = Some((start, start + Duration::from_secs(60), before));
+    }
     let r = run_cli_usage(&exe).and_then(|(out, err)| parse_cli_usage(&out, &err));
     if let Ok(mut g) = CLI_TOUCH.lock() {
-        *g = Some((start, SystemTime::now() + CLI_TOUCH_GRACE, before));
+        if let Some(t) = g.as_mut() {
+            t.1 = SystemTime::now() + CLI_TOUCH_GRACE;
+        }
     }
     log::debug!(
         "agy usage 대체 경로 실행: {} ({}ms)",
