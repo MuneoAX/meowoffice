@@ -72,6 +72,15 @@ const OfficeStatusBar = (() => {
     bar.innerHTML = `<div class="sb-sys">${meter('cpu', 'CPU', '', SPARK)}${meter('mem', t('status.bar.mem'), 'status.bar.mem', SPARK)}${meter('bat', t('status.bar.bat'), 'status.bar.bat', BAT)}<span class="sb-it" data-k="fps" data-i18n-title="status.bar.fpsTip" title="${t('status.bar.fpsTip')}"><span class="sb-v">–</span></span></div><div class="sb-zoom"></div>`;
     document.body.appendChild(bar);
     document.body.classList.add('has-sb');
+    /**
+     * 창이 좁아 넘치면 덜 중요한 것부터 한 단계씩 줄인다 (data-fit 에 단계 숫자를 이어 쓴다 — office.css 가 [data-fit*="n"] 로 읽는다).
+     * 1 선 그래프 → 2 CPU·메모리·배터리 이름표 → 3 배터리 칸 → 4 확대 막대 길이·오류 제보 글자 → 5 서비스 이름(로고만) → 6 현황 글자. 서비스 칸과 fps 칸은 끝까지 남는다.
+     * @returns {void}
+     */
+    const fit = () => { let n = 0; do { bar.dataset.fit = '123456'.slice(0, n); } while (bar.scrollWidth > bar.clientWidth && ++n <= 6); };
+    const ro = new ResizeObserver(fit); // 창 크기뿐 아니라 칸 내용(서비스 칸·배터리·언어)이 바뀌어도 다시 잰다
+    ro.observe(bar);
+    requestAnimationFrame(() => { for (const c of bar.children) ro.observe(c); }); // office.js 가 현황 단추·서비스 칸을 붙인 뒤
     if (o.onResize) o.onResize();
 
     // 화면 그린 횟수: 렌더 루프가 쉬는 동안(움직임 없음)은 일부러 적게 그리므로 실제 그린 횟수를 센다

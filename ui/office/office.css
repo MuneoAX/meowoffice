@@ -641,24 +641,24 @@ html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; }
 @media (max-width: 1000px) { .wg.free[data-id="cats"], .wg.free[data-id="alerts"] { display: none; } }
 
 /* ── 아래 상태 바 (statusbar.js): 높이 32px. 켜지면 #stage 를 그만큼 줄여 위젯·도크와 겹치지 않는다 ──
-   왼쪽부터 현황 단추 | CPU | 메모리 | 배터리 | fps (칸마다 얇은 세로 줄), 오른쪽에 확대 막대 · 100% · 오류 제보. 이름표는 회색, 값은 진한 색 */
+   왼쪽부터 현황 단추 | 서비스별 사용률 셋 | CPU | 메모리 | 배터리 | fps (칸마다 얇은 세로 줄), 오른쪽에 확대 막대 · 100% · 오류 제보. 이름표는 회색, 값은 진한 색 */
 :root { --sb-h: 32px; }
 body.has-sb #stage { height: calc(100% - var(--sb-h)); }
 #statusbar { position: fixed; left: 0; right: 0; bottom: 0; height: var(--sb-h); box-sizing: border-box; z-index: 10;
-  display: flex; align-items: center; gap: 10px; padding: 0 10px;
+  display: flex; align-items: center; padding: 0 10px; overflow: hidden; white-space: nowrap;
   background: var(--panel); border-top: 1px solid var(--line); color: var(--muted);
   font: 500 11.5px/1 var(--font); font-variant-numeric: tabular-nums; user-select: none;
   --sb-cpu: #17a398; --sb-mem: #ee8a2b; --sb-ctl: 22px; /* 단추 높이: 현황·100%·오류 제보가 같은 줄에 선다 */ }
 #statusbar button:focus-visible, #statusbar .zn-r:focus-visible { outline: 2px solid var(--pri, #8b6dff); outline-offset: 1px; }
-/* 줄바꿈 + 높이 고정: 자리가 모자라면 뒤 칸(fps → 배터리 → 메모리)부터 통째로 다음 줄로 넘어가 안 보인다 — 칸이 중간에 잘리지 않는다 */
-#statusbar .sb-sys { flex: 1 1 0; min-width: 0; height: calc(var(--sb-h) - 1px); display: flex; flex-wrap: wrap; align-content: flex-start; overflow: hidden; white-space: nowrap; }
-#statusbar .sb-ov { flex: none; display: inline-flex; align-items: center; gap: 10px; height: var(--sb-ctl); padding: 0 8px; border: 1px solid var(--line); border-radius: 7px; background: transparent; color: var(--panel-fg); font: 600 11.5px/1 var(--font); cursor: pointer; }
+#statusbar > * { flex: none; } /* 줄어들지 않는다 — 넘치면 statusbar.js fit 이 단계별로 줄인다 */
+#statusbar .sb-sys, #statusbar .sb-svc { display: flex; }
+#statusbar .sb-svc { margin-left: 10px; }
+#statusbar .sb-ov { display: inline-flex; align-items: center; gap: 5px; height: var(--sb-ctl); padding: 0 8px; border: 1px solid var(--line); border-radius: 7px; background: transparent; color: var(--panel-fg); font: 600 11.5px/1 var(--font); cursor: pointer; }
 #statusbar .sb-ov:hover, #statusbar .sb-ov[aria-expanded="true"] { background: color-mix(in srgb, var(--panel-fg) 8%, transparent); }
-#statusbar .sb-ovl { display: inline-flex; align-items: center; gap: 5px; }
-#statusbar .sb-ovl svg { width: 14px; height: 14px; flex: none; color: var(--muted); }
-#statusbar .sb-car { width: 0; height: 0; border: 3.5px solid transparent; border-top: 0; border-bottom: 4.5px solid currentColor; opacity: 0.5; margin-left: -4px; } /* 위로 열린다는 세모 */
-#statusbar .sb-u { display: inline-flex; align-items: center; gap: 5px; }
-#statusbar .sb-u .pv-logo { width: 11px; height: 11px; vertical-align: 0; --ring-out: 4px; margin: 0 4px; }
+#statusbar .sb-ov svg { width: 14px; height: 14px; flex: none; color: var(--muted); }
+#statusbar .sb-u b { font-weight: 600; }
+#statusbar .sb-u .sb-na { color: var(--muted); opacity: 0.7; } /* 연동 안 됨·값 없음 */
+#statusbar .sb-u .pv-logo { width: 11px; height: 11px; vertical-align: 0; --ring-out: 4px; margin: 0 4px 0 5px; }
 @media (prefers-color-scheme: dark) { #statusbar { --ring-track: #454a59; --sb-cpu: #3fd0c2; --sb-mem: #f5a04a; } #statusbar .use-lo { color: #b7a6ff; } #statusbar .use-mid { color: #e3a43a; } #statusbar .use-hi { color: #ff9189; } }
 #statusbar .sb-it { position: relative; display: inline-flex; align-items: center; gap: 6px; height: calc(var(--sb-h) - 1px); padding: 0 11px; }
 #statusbar .sb-it::before { content: ""; position: absolute; left: 0; top: 50%; height: 14px; margin-top: -7px; border-left: 1px solid var(--line); } /* 칸 사이 세로 줄 */
@@ -688,16 +688,21 @@ body.has-sb #stage { height: calc(100% - var(--sb-h)); }
 #statusbar .zn-1:hover { background: var(--line); color: var(--panel-fg); }
 #statusbar .z1 .zn-1 { opacity: 0.45; } /* 이미 1배 */
 /* 오류 제보: 상태 바 맨 오른쪽 (확대 막대 뒤) */
-#statusbar .sb-zoom { flex: none; display: flex; align-items: center; }
+#statusbar .sb-zoom { display: flex; align-items: center; margin-left: auto; padding-left: 10px; }
 #statusbar .sb-rep { display: inline-flex; align-items: center; gap: 5px; height: var(--sb-ctl); margin-left: 8px; padding: 0 9px; border: 1px solid var(--line); border-radius: 11px;
   background: transparent; color: var(--panel-fg); font: 600 11px/1 var(--font); cursor: pointer; white-space: nowrap; }
 #statusbar .sb-rep:hover { background: var(--line); }
 #statusbar .sb-rep svg { width: 13px; height: 13px; color: var(--st-permission); }
 #statusbar [hidden] { display: none; } /* 위 display 규칙들보다 뒤에 둔다. SVG(번개)는 hidden 속성만으로 안 숨는다 */
-/* 좁은 창: 덜 중요한 것부터 접는다 — 선 그래프 → 배터리 이름표(그림이 대신)·오류 제보 글자(벌레 그림 + 툴팁)·짧은 확대 막대. 그래도 모자라면 위 .sb-sys 가 뒤 칸부터 숨긴다 */
-@media (max-width: 1080px) { #statusbar .sb-sp { display: none; } }
-@media (max-width: 900px) { #statusbar .sb-it[data-k="bat"] em, #statusbar .sb-rep span { display: none; } #statusbar .zn-r { width: 64px; } #statusbar .sb-it { padding: 0 9px; } #statusbar .sb-rep { padding: 0 7px; } }
-@media (max-width: 760px) { #statusbar .zn-r { width: 48px; } }
+/* 좁은 창: statusbar.js fit 이 넘칠 때마다 data-fit 에 단계를 하나씩 더한다. 서비스 칸과 fps 칸은 끝까지 남는다 */
+#statusbar[data-fit*="1"] .sb-sp { display: none; }
+#statusbar[data-fit*="2"] .sb-sys em { display: none; }
+#statusbar[data-fit*="3"] .sb-it[data-k="bat"] { display: none; }
+#statusbar[data-fit*="4"] .zn-r { width: 48px; }
+#statusbar[data-fit*="4"] .sb-rep span { display: none; } /* 벌레 그림 + 툴팁 */
+#statusbar[data-fit*="4"] .sb-rep { padding: 0 7px; }
+#statusbar[data-fit*="5"] .sb-u em { display: none; } /* 로고 + % */
+#statusbar[data-fit*="6"] .sb-ov span { display: none; }
 
 /* 간식 주기 단추 (office.js placeFeed): 고른 고양이 머리 위 동전 바로 왼쪽. 오른쪽 끝이 동전에 닿게 */
 .feed-btn { position: absolute; transform: translate(-100%, -50%); pointer-events: auto; border: 0; border-radius: 14px; padding: 6px 12px;

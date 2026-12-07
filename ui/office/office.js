@@ -1360,7 +1360,7 @@
 
   // ── 아래 상태 바: 왼쪽 시스템 사용률, 오른쪽 확대 막대 (statusbar.js). 3D 화면은 상태 바 높이만큼 줄어든다
   const statusBar = OfficeStatusBar.init({ scene, onResize: () => engine.resize() });
-  document.getElementById('statusbar').prepend(OfficePanel.overButton()); // '현황' 단추(서비스별 한도 사용률): 누르면 현황 팝오버
+  document.getElementById('statusbar').prepend(OfficePanel.overButton(), OfficePanel.useCells()); // '현황' 단추(누르면 현황 팝오버) + 서비스별 한도 사용률 칸
   // ── 확대 막대 (상태 바 오른쪽, 늘 보임): 처음 화각 = 1배
   const R1 = camera.upperRadiusLimit;
   const ZMAX = R1 / camera.lowerRadiusLimit;

@@ -4,7 +4,7 @@
  * - 오른쪽 위: 연결 상태 점 · 날짜·시각 · 결재/간식/소리/화질/전체 화면 · 오른쪽: 업무 현황(고양이마다 지금 하는 일), 최근 알림
  * - 왼쪽 아래: 고른 고양이 상세 · 오른쪽 아래: 확대 막대(office.js, 확대했을 때만)
  * 밝은 반투명 카드. 카드 머리를 누르면 접고 펼침(기억함). 데이터는 office.js 가 update() 로 넣는다.
- * 공개 API: OfficePanel.{ init(stage, opts), overButton() (상태 바에 붙일 '현황' 단추), update(data), select(id), unselect(), resetLayout(), alertsVisible(), onUsage(fn) }.
+ * 공개 API: OfficePanel.{ init(stage, opts), overButton() (상태 바에 붙일 '현황' 단추), useCells() (그 옆 서비스별 사용률 칸), update(data), select(id), unselect(), resetLayout(), alertsVisible(), onUsage(fn) }.
  * 카드 위치·접힘·탭은 localStorage(office.layout · office.collapsed · office.overTab)에 저장.
  */
 /**
@@ -178,7 +178,7 @@ const OfficePanel = (() => {
    */
   const hhmm = (iso) => { const d = new Date(iso); return isNaN(d) ? '-' : d.toLocaleTimeString(lc(), { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }); };
 
-  let wOver, ovBtn, wCats, wAlerts, wSel, clockEl, bellBtn;
+  let wOver, ovBtn, ovUse, wCats, wAlerts, wSel, clockEl, bellBtn;
   /** 서비스별 한도 사용률(가장 많이 쓴 한도 %)과 툴팁 문구. 연동 안 됐거나 한도를 모르면 열쇠 없음. @type {Object<string,{p: number, tip: string}>} */
   let use = {};
   let lastUse = '';
@@ -239,6 +239,7 @@ const OfficePanel = (() => {
     ovBtn = document.createElement('button');
     ovBtn.className = 'sb-ov'; ovBtn.setAttribute('aria-haspopup', 'dialog'); ovBtn.setAttribute('aria-controls', 'ovPop'); ovBtn.setAttribute('aria-expanded', 'false');
     ovBtn.onclick = () => setOver(wOver.hidden);
+    ovUse = document.createElement('span'); ovUse.className = 'sb-svc'; ovUse.setAttribute('role', 'group');
     document.addEventListener('pointerdown', (e) => { if (!wOver.hidden && !wOver.contains(e.target) && !ovBtn.contains(e.target)) setOver(false); }, true);
     window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !wOver.hidden) setOver(false); });
     // 서비스 로고에 마우스를 올리면 한도 근거를 툴팁으로 (로고는 곳곳에서 다시 그려지므로 문서에서 한 번만 듣는다)
@@ -892,7 +893,7 @@ const OfficePanel = (() => {
   const useCls = (p) => (p >= 85 ? 'use-hi' : p >= 60 ? 'use-mid' : 'use-lo');
 
   /**
-   * 서비스별 한도 사용률을 로고 링·상태 바 단추·연결 점에 반영한다(값이 바뀔 때만 DOM 을 건드린다).
+   * 서비스별 한도 사용률을 로고 링·상태 바 서비스 칸·연결 점에 반영한다(값이 바뀔 때만 DOM 을 건드린다).
    * 사용률 = 그 서비스 한도들 중 가장 많이 쓴(차단에 가장 가까운) 것. 서비스가 토큰 총량이 아니라 한도별 %만 주기 때문.
    * 링은 CSS 가 그린다: :root 의 --use-<서비스>(0~100)·--use-c-<서비스>(색)를 .pv-logo::after 가 읽는다(office.css). 값이 없으면 링 없음.
    * @param {Object<string,PanelPlan|null>} plans 서비스별 플랜
@@ -915,10 +916,14 @@ const OfficePanel = (() => {
       if (use[k]) { st.setProperty('--use-' + k, Math.min(100, use[k].p)); st.setProperty('--use-c-' + k, sevColor(use[k].p)); }
       else { st.removeProperty('--use-' + k); st.removeProperty('--use-c-' + k); }
     }
-    const tips = Object.values(use).map((u) => u.tip);
-    ovBtn.innerHTML = `<span class="sb-ovl"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4.5"/><path d="M8 16.5v-3M12 16.5v-9M16 16.5v-5.5"/></svg>${esc(label)}</span>` + Object.entries(use).map(([k, u]) => `<span class="sb-u">${logo(k)}<b class="${useCls(u.p)}">${Math.round(u.p)}%</b></span>`).join('') + '<span class="sb-car" aria-hidden="true"></span>';
-    ovBtn.title = tips.join('\n') || label;
-    ovBtn.setAttribute('aria-label', [label, ...tips].join('. '));
+    ovBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4.5"/><path d="M8 16.5v-3M12 16.5v-9M16 16.5v-5.5"/></svg><span>${esc(label)}</span>`;
+    ovBtn.title = label; ovBtn.setAttribute('aria-label', label);
+    // 서비스 칸: 연동 여부와 상관없이 셋 다 늘 보인다. 값이 없으면 회색 '—'
+    ovUse.setAttribute('aria-label', label);
+    ovUse.innerHTML = Object.entries(PROVIDER).map(([k, [nm]]) => {
+      const u = use[k];
+      return `<span class="sb-it sb-u" title="${esc(u ? u.tip : t('panel.ov.noAccount', { name: nm }))}">${logo(k)}<em>${nm}</em><b class="${u ? useCls(u.p) : 'sb-na'}">${u ? Math.round(u.p) + '%' : '—'}</b></span>`;
+    }).join('');
     const dot = root.querySelector('.pill.live');
     dot.classList.toggle('on', live);
     const ck = live ? 'panel.conn.on' : 'panel.conn.off';
@@ -1108,5 +1113,5 @@ const OfficePanel = (() => {
   // 언어가 바뀌면 캐시를 비우고 본문을 다시 그린다 (카드 제목·툴팁은 data-i18n 으로 I18N.apply 가 채움)
   window.addEventListener('meow-lang', () => { lastOver = lastCats = lastAlerts = lastSel = ''; if (lastData) update(lastData); });
 
-  return { init, overButton: () => ovBtn, resetLayout, update, select, unselect, alertsVisible, overlaps, setWorkTab, onUsage: (fn) => { onUsage = fn; } };
+  return { init, overButton: () => ovBtn, useCells: () => ovUse, resetLayout, update, select, unselect, alertsVisible, overlaps, setWorkTab, onUsage: (fn) => { onUsage = fn; } };
 })();
