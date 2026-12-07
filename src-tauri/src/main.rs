@@ -1174,7 +1174,7 @@ fn poll_providers(app: &AppHandle, tick: u64) {
             provider_cleared(app, name);
             continue;
         }
-        providers::remember(&providers::snapshot(name));
+        providers::remember(&providers::snapshot(name, false)); // 주기 조회는 무거운 agy usage 를 띄우지 않음(캐시만)
         poll_provider_health(app, name, tick);
         if name == "chatgpt" {
             for f in codex::poll_finished() {
@@ -2510,6 +2510,7 @@ fn set_provider_hook(name: String, enabled: bool, auto_allow: bool) -> Result<Pr
 /// 다른 AI 서비스 상태 (name: "chatgpt" | "antigravity"). 파일·네트워크를 읽으므로 blocking 스레드에서
 ///
 /// # 인자
+/// - `app`: 앱 핸들 (오피스 창이 보이는지 확인용)
 /// - `name`: 서비스 이름
 ///
 /// # 반환
@@ -2518,8 +2519,10 @@ fn set_provider_hook(name: String, enabled: bool, auto_allow: bool) -> Result<Pr
 /// # 참조
 /// `providers::snapshot`. UI 의 `invoke('get_provider')`(office/office.js, settings.js) 가 호출.
 #[tauri::command]
-async fn get_provider(name: String) -> providers::Snapshot {
-    tauri::async_runtime::spawn_blocking(move || providers::snapshot(&name)).await.unwrap_or_else(|e| {
+async fn get_provider(app: AppHandle, name: String) -> providers::Snapshot {
+    // 숨긴·최소화한 오피스도 10초마다 묻는다 — 무거운 agy usage 는 창이 보일 때만
+    let viewing = app.get_webview_window(office::LABEL).is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(true));
+    tauri::async_runtime::spawn_blocking(move || providers::snapshot(&name, viewing)).await.unwrap_or_else(|e| {
         let mut s = providers::Snapshot::new("unknown");
         s.error = e.to_string();
         s

@@ -128,16 +128,17 @@ impl Snapshot {
 ///
 /// # 인자
 /// - `name`: 제공사 이름 ("chatgpt" | "antigravity")
+/// - `viewing`: 사용량 화면(오피스 창)이 보이는지 — Antigravity 의 무거운 대체 조회(`agy usage`)는 이때만
 ///
 /// # 반환
 /// 해당 제공사의 `Snapshot`. 알 수 없는 이름이면 오류 문구가 든 빈 `Snapshot`.
 ///
 /// # 참조
 /// `codex::snapshot`, `antigravity::snapshot`, `Snapshot::new` 를 호출한다.
-pub fn snapshot(name: &str) -> Snapshot {
+pub fn snapshot(name: &str, viewing: bool) -> Snapshot {
     let mut s = match name {
         "chatgpt" => crate::codex::snapshot(),
-        "antigravity" => crate::antigravity::snapshot(),
+        "antigravity" => crate::antigravity::snapshot(viewing),
         other => {
             let mut s = Snapshot::new(other);
             s.error = crate::i18n::t("err.unknown_provider").into();
@@ -353,7 +354,7 @@ mod tests {
 
     #[test]
     fn unknown_provider_is_not_installed() {
-        assert_eq!(snapshot("x").state, ConnState::NotInstalled);
+        assert_eq!(snapshot("x", false).state, ConnState::NotInstalled);
     }
 
     #[test]

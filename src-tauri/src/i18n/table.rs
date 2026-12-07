@@ -162,6 +162,7 @@ pub const TABLE: &[(&str, &str, &str, &str)] = &[
     ("agy.err.no_response", "Antigravity 응답을 받지 못했습니다", "No response from Antigravity", "Antigravity からの応答がありませんでした"),
     ("agy.err.no_limits", "사용 한도 정보를 찾지 못했습니다", "Could not find usage limit information", "使用上限の情報が見つかりませんでした"),
     ("agy.err.not_installed", "Antigravity 가 설치되어 있지 않습니다", "Antigravity is not installed", "Antigravity がインストールされていません"),
+    ("agy.window.weekly", "주간", "Weekly", "週間"),
     ("api.err.no_org", "organization.uuid 없음", "organization.uuid is missing", "organization.uuid がありません"),
     ("config.err.dpapi", "키 암호화(DPAPI)에 실패해 저장하지 않았습니다", "Key encryption (DPAPI) failed, so the key was not saved", "キーの暗号化（DPAPI）に失敗したため、保存しませんでした"),
     ("config.err.keychain", "키체인에 키를 저장하지 못해 저장하지 않았습니다", "Could not store the key in the Keychain, so the key was not saved", "キーチェーンにキーを保存できなかったため、保存しませんでした"),

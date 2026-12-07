@@ -5,12 +5,14 @@
 //!   - %APPDATA%\Antigravity\app_storage.json (마지막 로그인 계정 이름)
 //!   - 윈도우 자격 증명 관리자 항목 `gemini:antigravity` (로그인 여부 — 존재만 확인, 내용은 읽지 않음)
 //!   - 실행 중인 language server 의 로컬 HTTP(Connect JSON) API: GetUserStatus(계정·요금제·모델별 쿼터),
-//!     GetUserQuotaSummary(그룹별 쿼터). 접속 정보(포트·CSRF)는 daemon/hub_*.json 에서 읽어 이 프로세스 안에서만 쓴다.
+//!     RetrieveUserQuotaSummary(그룹별 쿼터·주간 한도, 예전 이름 GetUserQuotaSummary). 접속 정보(포트·CSRF)는 daemon/hub_*.json 에서 읽어 이 프로세스 안에서만 쓴다.
+//!     hub 파일은 IDE 가 띄운 `agy --hub` 만 쓴다(CLI 단독 실행은 안 씀).
+//!   - hub 가 없으면 `agy usage --json`(CLI 설치본 또는 ~/.gemini/bin/agy) 출력의 그룹별 쿼터 — 오피스 창이 보일 때만 실행, 5분/10분 캐시.
 //!
 //!   - conversations/<id>.db (SQLite, 예전 .pb), brain/<id>/.system_generated/logs/{transcript.jsonl, media/*.jpg}:
 //!     대화 시작 시각, 토큰 사용량(숫자만), 책상 모니터 그림. 모델 이름은 conversations/<id>.db 의 gen_metadata(읽기 전용).
 //!
-//! 사용 한도·요금제는 Antigravity 가 켜져 있을 때만 알 수 있다. 비밀값(CSRF·토큰)은 어디에도 출력·저장하지 않는다.
+//! 요금제·모델별 한도는 Antigravity IDE 가 켜져 있을 때만 알 수 있다. 비밀값(CSRF·토큰)은 어디에도 출력·저장하지 않는다.
 
 use crate::i18n;
 use crate::providers::{project_of, Limit, PSession, Snapshot};
@@ -208,6 +210,8 @@ struct Hub {
     port: u16,
     /// 요청 헤더 x-codeium-csrf-token 값 (비밀값)
     csrf: String,
+    /// 언어 서버 버전 (로그용)
+    ls_version: String,
 }
 
 /// daemon/hub_*.json 에서 살아 있는 언어 서버 접속 정보를 모은다.
@@ -223,39 +227,68 @@ struct Hub {
 /// # 참조
 /// `parse_hub`, `pid_alive`. `fetch_remote_uncached`·`probe_health` 가 호출. 읽는 파일: daemon/hub_*.json
 fn find_hubs(dir: &Path) -> Vec<Hub> {
-    let Ok(rd) = std::fs::read_dir(dir.join("daemon")) else { return vec![] };
+    let Ok(rd) = std::fs::read_dir(dir.join("daemon")) else {
+        log::debug!("agy hub 파일: daemon 폴더 없음");
+        return vec![];
+    };
     let mut files: Vec<(std::time::SystemTime, PathBuf)> = rd
         .flatten()
         .filter(|e| e.file_name().to_string_lossy().starts_with("hub_"))
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
         .collect();
     files.sort_by_key(|f| std::cmp::Reverse(f.0));
-    // hub 파일은 비정상 종료 시 남을 수 있어 pid 가 살아 있는 것만(Windows·Unix 공용 판정).
-    files.into_iter().filter_map(|(_, p)| parse_hub(&std::fs::read_to_string(&p).ok()?, crate::local::pid_alive)).take(4).collect()
+    // hub 파일은 IDE 가 꺼져도 지워지지 않아 쌓이므로 pid 가 살아 있는 것만(Windows·Unix 공용 판정).
+    let (n, mut bad, mut dead, mut live) = (files.len(), 0, 0, vec![]);
+    for (_, p) in files {
+        match std::fs::read_to_string(&p).map_err(|_| HubErr::Bad).and_then(|t| parse_hub(&t, crate::local::pid_alive)) {
+            Ok(h) => live.push(h),
+            Err(HubErr::Bad) => bad += 1,
+            Err(HubErr::Dead) => dead += 1,
+        }
+    }
+    // 포트·lsVersion 만 남긴다(CSRF 는 절대 남기지 않음)
+    let info: Vec<String> = live.iter().map(|h| format!("{}/{}", h.port, h.ls_version)).collect();
+    log::debug!("agy hub 파일 {n}개: 해석 실패 {bad}, pid 죽음 {dead}, 살아 있음 {} (포트/lsVersion {info:?})", live.len());
+    live.truncate(4);
+    live
+}
+
+/// hub 파일을 쓸 수 없는 까닭 (`find_hubs` 가 개수를 로그에 남긴다).
+#[derive(Debug, PartialEq)]
+enum HubErr {
+    /// 읽기·JSON·필드 오류, 포트 0, CSRF 빔
+    Bad,
+    /// 적힌 pid 의 프로세스가 끝남
+    Dead,
 }
 
 /// hub 파일 JSON 을 `Hub` 로 해석한다.
 ///
-/// pid·httpPort·csrfToken 이 모두 있어야 하며, 포트가 0 이거나 CSRF 가 비었거나 `alive(pid)` 가 거짓이면 버린다.
+/// pid·httpPort·csrfToken 이 모두 있어야 하며, 포트가 0 이거나 CSRF 가 비었으면 `Bad`, `alive(pid)` 가 거짓이면 `Dead`.
 ///
 /// # 인자
 /// - `txt`: hub 파일 내용
 /// - `alive`: pid 가 살아 있는지 판정하는 함수 (테스트에서 대체 가능)
 ///
 /// # 반환
-/// `Hub`. 조건을 만족하지 않으면 None.
+/// `Hub`. 쓸 수 없으면 그 까닭.
 ///
 /// # 참조
 /// `find_hubs` 가 호출.
-fn parse_hub(txt: &str, alive: impl Fn(u32) -> bool) -> Option<Hub> {
-    let v: Value = serde_json::from_str(txt).ok()?;
-    let pid = v.get("pid")?.as_u64()? as u32;
-    let port = u16::try_from(v.get("httpPort")?.as_u64()?).ok()?;
-    let csrf = v.get("csrfToken")?.as_str()?.to_string();
-    if port == 0 || csrf.is_empty() || !alive(pid) {
-        return None;
+fn parse_hub(txt: &str, alive: impl Fn(u32) -> bool) -> Result<Hub, HubErr> {
+    let v: Value = serde_json::from_str(txt).map_err(|_| HubErr::Bad)?;
+    let field = |k: &str| v.get(k).and_then(Value::as_u64).ok_or(HubErr::Bad);
+    let pid = field("pid")? as u32;
+    let port = u16::try_from(field("httpPort")?).map_err(|_| HubErr::Bad)?;
+    let csrf = v.get("csrfToken").and_then(Value::as_str).unwrap_or("").to_string();
+    if port == 0 || csrf.is_empty() {
+        return Err(HubErr::Bad);
     }
-    Some(Hub { port, csrf })
+    if !alive(pid) {
+        return Err(HubErr::Dead);
+    }
+    let ls_version = v.get("lsVersion").and_then(Value::as_str).unwrap_or("").to_string();
+    Ok(Hub { port, csrf, ls_version })
 }
 
 // ── 언어 서버 호출 ──────────────────────────────────────────────────────────
@@ -379,7 +412,7 @@ fn fetch_remote(dir: &Path) -> Remote {
 /// 언어 서버에 직접 묻는다 (캐시 없음).
 ///
 /// 살아 있는 hub 가 없으면 "실행 중일 때만 볼 수 있다" 오류와 `FAIL_TTL` 을 돌려준다. 있으면 running 으로 보고, 낡은 hub 파일(재사용된 pid 등)은 접속이 안 되므로 `Net` 오류가 아닐 때까지 다음 hub 로 GetUserStatus 를 시도한다.
-/// 성공하면 계정·요금제·모델별 쿼터를 채우고, `Auth` 오류면 signed_out 과 `OK_TTL` 로 바로 끝낸다. 이어서 GetUserQuotaSummary 가 있으면 그룹별 쿼터로 한도를 대체한다(서버가 응답하지 않았으면 다시 기다리지 않음).
+/// 성공하면 계정·요금제·모델별 쿼터를 채우고, `Auth` 오류면 signed_out 과 `OK_TTL` 로 바로 끝낸다. 이어서 그룹별 쿼터 요약(RetrieveUserQuotaSummary, 없으면 예전 GetUserQuotaSummary)을 모델별 한도와 합친다(`merge_limits`, 서버가 응답하지 않았으면 다시 기다리지 않음).
 /// 한도가 비면 상황에 맞는 오류 문구를 넣는다.
 ///
 /// # 인자
@@ -428,11 +461,19 @@ fn fetch_remote_uncached(dir: &Path) -> (Remote, Duration) {
         }
         Err(_) => {}
     }
-    // 그룹별 쿼터 요약이 있으면 우선 (표시 이름이 더 정돈됨). 서버가 응답하지 않았으면 다시 기다리지 않는다
-    if let Ok(v) = if matches!(status, Err(CallErr::Net)) { Err(CallErr::Net) } else { ls_call(&hub, "GetUserQuotaSummary") } {
-        let l = parse_quota_summary(&v);
-        if !l.is_empty() {
-            r.limits = l;
+    // 그룹별 쿼터 요약(주간 한도는 여기에만 옴): 새 이름 → 없으면(404 = Other) 예전 이름. 서버가 응답하지 않았으면 다시 기다리지 않는다
+    if !matches!(status, Err(CallErr::Net)) {
+        for m in ["RetrieveUserQuotaSummary", "GetUserQuotaSummary"] {
+            let sum = ls_call(&hub, m);
+            log::debug!("agy 쿼터 요약 {m}: {}", if let Err(e) = &sum { format!("{e:?}") } else { "응답".into() });
+            match sum {
+                Ok(v) => {
+                    r.limits = merge_limits(parse_quota_summary(&v), std::mem::take(&mut r.limits));
+                    break;
+                }
+                Err(CallErr::Other) => continue,
+                Err(_) => break,
+            }
         }
     }
     if r.limits.is_empty() {
@@ -441,6 +482,174 @@ fn fetch_remote_uncached(dir: &Path) -> (Remote, Duration) {
     }
     log::debug!("agy 원격 조회 결과: 상태 응답 {}, 로그인 {}, 요금제 '{}', 한도 {}개", status.is_ok(), r.signed_in, r.plan, r.limits.len());
     (r, if status.is_err() { FAIL_TTL } else { OK_TTL })
+}
+
+// ── hub 없을 때: agy usage --json ───────────────────────────────────────────
+
+/// `agy usage --json` 성공 결과를 재사용하는 시간 (5분 — 프로세스가 무거워 길게).
+const CLI_OK_TTL: Duration = Duration::from_secs(300);
+/// `agy usage --json` 실패 결과를 재사용하는 시간 (10분).
+const CLI_FAIL_TTL: Duration = Duration::from_secs(600);
+/// `agy usage --json` 실행 제한 시간 (15초, 넘으면 끝냄).
+const CLI_TIMEOUT: Duration = Duration::from_secs(15);
+/// `agy usage` 결과: 한도 목록 또는 실패 종류.
+type CliResult = Result<Vec<Limit>, CallErr>;
+/// `agy usage --json` 결과 캐시: (저장 시각, 유효 시간, 결과).
+static CLI_CACHE: Mutex<Option<(Instant, Duration, CliResult)>> = Mutex::new(None);
+/// `agy usage` 를 동시에 여러 번 띄우지 않게 하는 자물쇠.
+static CLI_FETCHING: Mutex<()> = Mutex::new(());
+
+/// `CLI_CACHE` 가 아직 유효하면 그 결과.
+fn cli_fresh() -> Option<CliResult> {
+    let g = CLI_CACHE.lock().ok()?;
+    let (at, ttl, r) = g.as_ref()?;
+    (at.elapsed() < *ttl).then(|| r.clone())
+}
+
+/// hub(IDE)가 없을 때 `agy usage --json` 으로 한도를 얻는다 (CLI 만 쓰는 사용자도 한도가 보이게).
+///
+/// 유효한 캐시가 있으면 그것을, 없으면 `run` 일 때만 실행한다(무거운 프로세스라 사용량 화면이 보일 때만). `CLI_FETCHING` 으로 하나만 실행하고 결과를 `CLI_CACHE` 에 둔다.
+///
+/// # 인자
+/// - `run`: 캐시가 없을 때 실행해도 되는지 (오피스 창이 보일 때 true)
+///
+/// # 반환
+/// 결과. 캐시가 없고 실행하지 않았거나 agy 실행 파일이 없으면 None.
+///
+/// # 참조
+/// `runner_agy::agy_exe`, `run_cli_usage`, `parse_cli_usage`. `snapshot` 이 호출.
+fn cli_usage(run: bool) -> Option<CliResult> {
+    if let Some(r) = cli_fresh() {
+        return Some(r);
+    }
+    if !run {
+        return None;
+    }
+    let _one = CLI_FETCHING.lock();
+    if let Some(r) = cli_fresh() {
+        return Some(r);
+    }
+    // CLI 설치본(PATH 포함), 없으면 IDE 가 받아 두는 ~/.gemini/bin/agy (대화 실행기의 agy_exe 판정은 그대로 둠)
+    let ide_agy = || directories::BaseDirs::new().map(|b| b.home_dir().join(".gemini").join("bin").join(if cfg!(windows) { "agy.exe" } else { "agy" }));
+    let Some(exe) = crate::runner_agy::agy_exe().or_else(|| ide_agy().filter(|p| p.is_file())) else {
+        log::debug!("agy usage 대체 경로: agy 실행 파일 없음");
+        return None;
+    };
+    let t0 = Instant::now();
+    let r = run_cli_usage(&exe).and_then(|(out, err)| parse_cli_usage(&out, &err));
+    log::debug!(
+        "agy usage 대체 경로 실행: {} ({}ms)",
+        match &r {
+            Ok(l) => format!("한도 {}개", l.len()),
+            Err(e) => format!("{e:?}"),
+        },
+        t0.elapsed().as_millis()
+    );
+    if let Ok(mut g) = CLI_CACHE.lock() {
+        *g = Some((Instant::now(), if r.is_ok() { CLI_OK_TTL } else { CLI_FAIL_TTL }, r.clone()));
+    }
+    Some(r)
+}
+
+/// 파이프를 다른 스레드에서 끝까지 읽어 보낸다 (자식이 파이프를 꽉 채워 멈추지 않게).
+fn pipe_text<R: std::io::Read + Send + 'static>(p: Option<R>) -> std::sync::mpsc::Receiver<String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    if let Some(mut p) = p {
+        std::thread::spawn(move || {
+            let mut b = vec![];
+            let _ = p.read_to_end(&mut b);
+            let _ = tx.send(String::from_utf8_lossy(&b).into_owned());
+        });
+    }
+    rx
+}
+
+/// `agy usage --json` 을 창 없이 실행해 (표준 출력, 표준 오류) 를 돌려준다. 입력은 비워 로그인 창을 띄우지 않게 한다.
+///
+/// # 반환
+/// 출력 쌍. 실행 실패·`CLI_TIMEOUT` 초과(끝냄)는 `Net`.
+///
+/// # 참조
+/// `pipe_text`, `runner::kill_pid`. `cli_usage` 가 호출.
+fn run_cli_usage(exe: &Path) -> Result<(String, String), CallErr> {
+    use std::process::{Command, Stdio};
+    let mut cmd = Command::new(exe);
+    cmd.args(["usage", "--json"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let mut child = cmd.spawn().map_err(|_| CallErr::Net)?;
+    let (out, err) = (pipe_text(child.stdout.take()), pipe_text(child.stderr.take()));
+    let t0 = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if t0.elapsed() < CLI_TIMEOUT => std::thread::sleep(Duration::from_millis(100)),
+            _ => {
+                crate::runner::kill_pid(child.id());
+                let _ = child.wait();
+                return Err(CallErr::Net);
+            }
+        }
+    }
+    // 끝난 뒤 남은 출력만 잠깐 기다린다(손자 프로세스가 파이프를 물고 있어도 멈추지 않게)
+    let grab = |rx: std::sync::mpsc::Receiver<String>| rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
+    Ok((grab(out), grab(err)))
+}
+
+/// `agy usage --json` 출력을 한도 목록으로 바꾼다.
+///
+/// status 가 "SUCCESS" 인 JSON 이면 `parse_quota_summary`(command.data.groups[].buckets[], snake_case). 아니면 출력에 "not logged in" 이 있으면 `Auth`, 그 밖은 `Other`.
+///
+/// # 참조
+/// `parse_quota_summary`. `cli_usage` 가 호출.
+fn parse_cli_usage(out: &str, err: &str) -> CliResult {
+    if let Ok(v) = serde_json::from_str::<Value>(out.trim()) {
+        if v.get("status").and_then(Value::as_str) == Some("SUCCESS") {
+            return Ok(parse_quota_summary(&v));
+        }
+    }
+    if format!("{out}{err}").to_lowercase().contains("not logged in") {
+        Err(CallErr::Auth)
+    } else {
+        Err(CallErr::Other)
+    }
+}
+
+/// hub 가 없을 때 `cli_usage` 결과로 원격 값의 한도·오류·로그인 판정을 채운다.
+///
+/// # 인자
+/// - `r`: `fetch_remote` 결과 (running 이 거짓일 때만 부를 것)
+/// - `run`: `cli_usage` 의 실행 허용
+///
+/// # 참조
+/// `cli_usage`. `snapshot` 이 호출.
+fn cli_fill(r: &mut Remote, run: bool) {
+    let res = cli_usage(run);
+    log::debug!(
+        "agy hub 없음 → agy usage 대체 경로: 실행 허용 {run}, 결과 {}",
+        match &res {
+            None => "없음(실행 안 함)".to_string(),
+            Some(Ok(l)) => format!("한도 {}개", l.len()),
+            Some(Err(e)) => format!("{e:?}"),
+        }
+    );
+    match res {
+        Some(Ok(l)) if !l.is_empty() => {
+            r.limits = l;
+            r.error.clear();
+            r.signed_in = true; // 쿼터를 받았으면 로그인된 것 (macOS 는 자격 증명 확인 수단이 없음)
+        }
+        Some(Ok(_)) => r.error = i18n::t("agy.err.no_limits").into(),
+        Some(Err(CallErr::Auth)) => {
+            r.signed_out = true;
+            r.error = msg_not_logged_in().into();
+        }
+        Some(Err(_)) => r.error = i18n::t("agy.err.no_response").into(),
+        None => {}
+    }
 }
 
 // ── 응답 해석 ───────────────────────────────────────────────────────────────
@@ -536,7 +745,7 @@ fn slug(s: &str) -> String {
 /// # 참조
 /// `num`. `parse_model_quotas`·`parse_quota_summary` 가 호출.
 fn remaining_of(q: &Value, reset: &Option<String>) -> Option<f64> {
-    match num(q.get("remainingFraction")) {
+    match num(q.get("remainingFraction").or(q.get("remaining_fraction"))) {
         Some(f) => Some(f),
         None if reset.is_some() => Some(0.0),
         None => None,
@@ -572,58 +781,87 @@ fn parse_model_quotas(v: &Value) -> Vec<Limit> {
     out
 }
 
-/// GetUserQuotaSummary 응답을 한도 목록으로 바꾼다 (groups[].buckets[] 와 최상위 buckets[]).
+/// JSON 객체에서 `keys` 순서로 처음 비지 않은 문자열을 고른다 (언어 서버는 camelCase, `agy usage --json` 은 snake_case·다른 이름).
+fn first_str<'a>(v: &'a Value, keys: &[&str]) -> &'a str {
+    keys.iter().filter_map(|k| v.get(*k).and_then(Value::as_str)).find(|s| !s.is_empty()).unwrap_or("")
+}
+
+/// 쿼터 요약 응답을 한도 목록으로 바꾼다 (groups[].buckets[] 와 최상위 buckets[]).
 ///
-/// disabled 버킷과 남은 비율을 모르는 버킷은 건너뛴다. 이름은 displayName → bucketId, 그룹 이름이 있고 이름과 다르면 "그룹 이름" 형태로 이어 붙이며, refreshWindowLabel 이 있으면 "(창 이름)" 을 붙인다.
-/// kind 는 bucketId 의 `slug`(없으면 라벨의 slug).
+/// 루트는 `response`(RetrieveUserQuotaSummary) → `quotaSummary`(예전 GetUserQuotaSummary) → `command.data`(`agy usage --json`) → 그대로.
+/// disabled 버킷과 남은 비율을 모르는 버킷은 건너뛴다. 창(refreshWindowLabel·window)이 있으면 "그룹 창"(예: "Gemini 주간", 그룹 이름 끝의 " Models" 는 뗌),
+/// 없으면 이름(displayName·name → bucketId·id)을 그룹 이름 뒤에 이어 붙인다. kind 는 bucketId·id 의 `slug`(없으면 라벨의 slug).
 ///
 /// # 인자
-/// - `v`: GetUserQuotaSummary 응답 JSON
+/// - `v`: 쿼터 요약 응답 JSON
 ///
 /// # 반환
 /// `Limit` 목록 (없으면 빈 목록).
 ///
 /// # 참조
-/// `norm_reset`, `remaining_of`, `fraction_to_percent`, `slug`. `fetch_remote_uncached` 가 호출.
+/// `first_str`, `window_label`, `norm_reset`, `remaining_of`, `fraction_to_percent`, `slug`. `fetch_remote_uncached`·`parse_cli_usage` 가 호출.
 fn parse_quota_summary(v: &Value) -> Vec<Limit> {
-    let root = v.get("quotaSummary").unwrap_or(v);
+    // agy usage --json 의 최상위 "response" 는 사람용 문자열이라 객체일 때만 루트로 본다
+    let root = v.get("response").filter(|x| x.is_object()).or(v.get("quotaSummary")).or(v.pointer("/command/data")).unwrap_or(v);
     let mut out = vec![];
-    let mut groups: Vec<(String, &Vec<Value>)> = vec![];
+    let mut groups: Vec<(&str, &Vec<Value>)> = vec![];
     if let Some(gs) = root.get("groups").and_then(|x| x.as_array()) {
         for g in gs {
             if let Some(bs) = g.get("buckets").and_then(|x| x.as_array()) {
-                groups.push((g.get("displayName").and_then(|x| x.as_str()).unwrap_or("").to_string(), bs));
+                groups.push((first_str(g, &["displayName", "name"]), bs));
             }
         }
     }
     if let Some(bs) = root.get("buckets").and_then(|x| x.as_array()) {
-        groups.push((String::new(), bs));
+        groups.push(("", bs));
     }
+    let mut windows: HashMap<&str, usize> = HashMap::new();
     for (group, bs) in groups {
         for b in bs {
             if b.get("disabled").and_then(|x| x.as_bool()).unwrap_or(false) {
                 continue;
             }
-            let reset = norm_reset(b.get("resetTime"));
+            let reset = norm_reset(b.get("resetTime").or(b.get("reset_time")));
             let Some(remaining) = remaining_of(b, &reset) else { continue };
-            let name =
-                ["displayName", "bucketId"].iter().filter_map(|k| b.get(*k).and_then(|x| x.as_str())).find(|s| !s.is_empty()).unwrap_or("");
-            let window = b.get("refreshWindowLabel").and_then(|x| x.as_str()).unwrap_or("");
-            let mut label = if group.is_empty() || group == name { name.to_string() } else { format!("{group} {name}").trim().to_string() };
-            if label.is_empty() {
-                label = group.clone();
-            }
+            let name = first_str(b, &["displayName", "name", "bucketId", "id"]);
+            let window = first_str(b, &["refreshWindowLabel", "window"]);
+            *windows.entry(window).or_default() += 1;
+            let label = if !window.is_empty() {
+                let base = if group.is_empty() { name } else { group.strip_suffix(" Models").unwrap_or(group) };
+                format!("{base} {}", window_label(window)).trim().to_string()
+            } else if group.is_empty() || group == name {
+                name.to_string()
+            } else {
+                format!("{group} {name}").trim().to_string()
+            };
             if label.is_empty() {
                 continue;
             }
-            if !window.is_empty() {
-                label = format!("{label} ({window})");
-            }
-            let id = b.get("bucketId").and_then(|x| x.as_str()).filter(|s| !s.is_empty()).map(slug).unwrap_or_else(|| slug(&label));
+            let id = Some(first_str(b, &["bucketId", "id"])).filter(|s| !s.is_empty()).map(slug).unwrap_or_else(|| slug(&label));
             out.push(Limit { kind: id, label, percent: Some(fraction_to_percent(remaining)), resets_at: reset });
         }
     }
+    log::debug!("agy 쿼터 요약 bucket: 창별 개수 {windows:?}, 한도 {}개", out.len());
     out
+}
+
+/// 쿼터 창 이름을 현재 언어로 (아는 것은 "weekly" 뿐, 그 밖은 받은 그대로).
+fn window_label(w: &str) -> &str {
+    if w.eq_ignore_ascii_case("weekly") {
+        i18n::t("agy.window.weekly")
+    } else {
+        w
+    }
+}
+
+/// 쿼터 요약 한도와 모델별 한도를 합친다: 요약을 앞에, 모델별은 같은 kind 가 요약에 없을 때만.
+///
+/// # 참조
+/// `fetch_remote_uncached` 가 호출.
+fn merge_limits(mut summary: Vec<Limit>, models: Vec<Limit>) -> Vec<Limit> {
+    let extra: Vec<Limit> = models.into_iter().filter(|m| !summary.iter().any(|s| s.kind == m.kind)).collect();
+    summary.extend(extra);
+    summary
 }
 
 // ── 세션 ────────────────────────────────────────────────────────────────────
@@ -1546,14 +1784,17 @@ pub fn last_image(id: &str) -> Option<String> {
 /// Antigravity 의 현재 상태를 `Snapshot` 으로 모은다.
 ///
 /// 데이터 폴더나 설치 폴더가 있으면 installed 로 본다. 로그인은 서버가 확인했거나(서버가 부정하지 않았다면) 자격 증명 항목이 있으면 true 로 판정하고, 계정은 서버 값 → 마지막 로그인 계정 순이다.
-/// 요금제·한도·인증 만료(signed_out)는 `fetch_remote` 결과를 쓴다. 세션은 대화 DB(`sessions_from_rows`)에서, 비면 파일(`sessions_from_files`)에서 만들어 최근순으로 정렬한다. 비밀값은 결과에 넣지 않는다.
+/// 요금제·한도·인증 만료(signed_out)는 `fetch_remote` 결과를 쓰고, hub(IDE)가 없으면 `cli_fill`(`agy usage --json`)로 채운다. 세션은 대화 DB(`sessions_from_rows`)에서, 비면 파일(`sessions_from_files`)에서 만들어 최근순으로 정렬한다. 비밀값은 결과에 넣지 않는다.
+///
+/// # 인자
+/// - `viewing`: 사용량을 보는 화면(오피스 창)이 보이는지 — 참일 때만 캐시가 없으면 무거운 `agy usage` 를 실행한다
 ///
 /// # 반환
 /// `Snapshot` ("antigravity"). 설치 흔적이 없으면 오류 문구만 담은 값.
 ///
 /// # 참조
-/// `data_dir`, `app_dir`, `fetch_remote`, `credential_exists_cached`, `last_login_account`, `read_rows`, `sessions_from_rows`, `sessions_from_files`. `providers::snapshot` 이 호출.
-pub fn snapshot() -> Snapshot {
+/// `data_dir`, `app_dir`, `fetch_remote`, `cli_fill`, `credential_exists_cached`, `last_login_account`, `read_rows`, `sessions_from_rows`, `sessions_from_files`. `providers::snapshot` 이 호출.
+pub fn snapshot(viewing: bool) -> Snapshot {
     let mut s = Snapshot::new("antigravity");
     let dir = data_dir().filter(|d| d.is_dir());
     s.installed = dir.is_some() || app_dir().is_some_and(|d| d.is_dir());
@@ -1566,7 +1807,10 @@ pub fn snapshot() -> Snapshot {
     };
     let now = Utc::now();
 
-    let remote = fetch_remote(&dir);
+    let mut remote = fetch_remote(&dir);
+    if !remote.running {
+        cli_fill(&mut remote, viewing);
+    }
     // 로그인: 서버가 확인했거나, (서버가 부정하지 않았다면) 자격 증명 항목이 있으면
     s.logged_in = remote.signed_in || (!remote.signed_out && credential_exists_cached());
     s.account = if !remote.account.is_empty() {
@@ -1579,7 +1823,8 @@ pub fn snapshot() -> Snapshot {
     s.plan = remote.plan.clone();
     s.limits = remote.limits.clone();
     s.auth_expired = remote.signed_out;
-    s.app_closed = !remote.running; // 판정 근거(살아 있는 hub 수)는 fetch_remote_uncached 가 로그에 남김
+    // IDE 가 꺼져 한도를 못 읽음 → [Antigravity 열기] 안내 (agy usage 로 한도를 얻었으면 안내 안 함). 판정 근거는 find_hubs·cli_fill 이 로그에 남김
+    s.app_closed = !remote.running && s.limits.is_empty();
     s.error =if !s.logged_in && !remote.running { msg_not_logged_in().into() } else { remote.error.clone() };
 
     let mut sessions = read_rows(&dir.join("conversation_summaries.db"))
@@ -1601,10 +1846,11 @@ mod tests {
 
     #[test]
     fn hub_parse_requires_alive() {
-        let j = r#"{"pid": 10, "httpsPort": 1, "httpPort": 2, "csrfToken": "x"}"#;
-        assert!(parse_hub(j, |_| true).is_some());
-        assert!(parse_hub(j, |_| false).is_none());
-        assert!(parse_hub("{}", |_| true).is_none());
+        let j = r#"{"pid": 10, "httpsPort": 1, "httpPort": 2, "csrfToken": "x", "lsVersion": "2.37.0"}"#;
+        assert_eq!(parse_hub(j, |_| true).map(|h| h.ls_version).ok().as_deref(), Some("2.37.0"));
+        assert_eq!(parse_hub(j, |_| false).err(), Some(HubErr::Dead));
+        assert_eq!(parse_hub("{}", |_| true).err(), Some(HubErr::Bad));
+        assert_eq!(parse_hub(r#"{"pid": 10, "httpPort": 2, "csrfToken": ""}"#, |_| true).err(), Some(HubErr::Bad));
     }
 
     #[test]
@@ -1654,10 +1900,32 @@ mod tests {
             "buckets": [{"bucketId": "top", "displayName": "Top", "remainingFraction": "0.9"}]});
         let l = parse_quota_summary(&v);
         assert_eq!(l.len(), 2);
-        assert_eq!(l[0].label, "Gemini Pro (5h)");
+        assert_eq!(l[0].label, "Gemini 5h");
         assert_eq!(l[0].kind, "g-pro");
         assert!((l[0].percent.unwrap() - 60.0).abs() < 1e-9);
+        assert_eq!(l[1].label, "Top");
         assert!((l[1].percent.unwrap() - 10.0).abs() < 1e-9);
+
+        // RetrieveUserQuotaSummary (agy 1.5): 루트 response, 창 이름은 window
+        let weekly = format!("Gemini {}", i18n::t("agy.window.weekly"));
+        let v = json!({"response": {"groups": [{"displayName": "Gemini Models", "buckets": [
+            {"bucketId": "gemini-weekly", "displayName": "Weekly Limit Remaining", "window": "weekly", "remainingFraction": 0.25, "resetTime": "2026-12-14T01:50:17Z"}]}]}});
+        let l = parse_quota_summary(&v);
+        assert_eq!((l.len(), l[0].kind.as_str(), l[0].label.as_str()), (1, "gemini-weekly", weekly.as_str()));
+        assert!((l[0].percent.unwrap() - 75.0).abs() < 1e-9);
+
+        // agy usage --json: command.data, snake_case
+        let out = r#"{"conversation_id":"","status":"SUCCESS","response":"Gemini Models\tWeekly Limit Remaining\t100%\n","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":1,"reset_time":"2026-12-14T01:51:12Z"}]}]}}}"#;
+        let l = parse_cli_usage(out, "").unwrap();
+        assert_eq!((l.len(), l[0].kind.as_str(), l[0].label.as_str(), l[0].percent), (1, "gemini-weekly", weekly.as_str(), Some(0.0)));
+        assert_eq!(l[0].resets_at.as_deref(), Some("2026-12-14T01:51:12+00:00"));
+        assert_eq!(parse_cli_usage("", "Error: You are not logged into Antigravity.").err(), Some(CallErr::Auth));
+        assert_eq!(parse_cli_usage("garbage", "").err(), Some(CallErr::Other));
+
+        // 합치기: 요약이 앞, 같은 kind 의 모델별 한도는 요약이 이김
+        let lim = |k: &str, p: f64| Limit { kind: k.into(), label: k.into(), percent: Some(p), resets_at: None };
+        let m = merge_limits(vec![lim("gemini-weekly", 10.0), lim("a", 1.0)], vec![lim("a", 99.0), lim("b", 2.0)]);
+        assert_eq!(m.iter().map(|x| (x.kind.as_str(), x.percent.unwrap())).collect::<Vec<_>>(), [("gemini-weekly", 10.0), ("a", 1.0), ("b", 2.0)]);
     }
 
     #[test]
@@ -1764,7 +2032,7 @@ mod tests {
                 println!("  model {} total={} turns={}", m.model, m.total, m.turns);
             }
         }
-        let s = snapshot();
+        let s = snapshot(true);
         println!(
             "sessions={} with_started={} urls={}",
             s.sessions.len(),
@@ -1779,12 +2047,30 @@ mod tests {
         }
     }
 
+    /// 판정 로그를 표준 출력으로 (실데이터 스모크에서 hub·요약·agy usage 경로 확인용).
+    struct PrintLog;
+    impl log::Log for PrintLog {
+        fn enabled(&self, _: &log::Metadata) -> bool {
+            true
+        }
+        fn log(&self, r: &log::Record) {
+            if r.target().ends_with("antigravity") {
+                println!("[{}] {}", r.level(), r.args());
+            }
+        }
+        fn flush(&self) {}
+    }
+
+    /// 실제 ~/.gemini: `cargo test live_snapshot -- --ignored --nocapture` (한도·로그만 출력, 계정은 가림)
     #[test]
     #[ignore]
     fn live_snapshot() {
-        let t = Instant::now();
-        let s = snapshot();
-        println!("{}", serde_json::to_string_pretty(&s).unwrap());
-        println!("elapsed: {:?}", t.elapsed());
+        let _ = log::set_logger(&PrintLog).map(|_| log::set_max_level(log::LevelFilter::Debug));
+        for viewing in [false, true, false] {
+            let t = Instant::now();
+            let s = snapshot(viewing);
+            let lim: Vec<String> = s.limits.iter().map(|l| format!("{}={:?}%@{:?}", l.label, l.percent, l.resets_at)).collect();
+            println!("viewing={viewing} app_closed={} logged_in={} plan='{}' error='{}' limits={lim:?} ({:?})", s.app_closed, s.logged_in, s.plan, s.error, t.elapsed());
+        }
     }
 }
