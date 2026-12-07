@@ -265,10 +265,14 @@ const OfficeApp = (() => {
      */
     const notesList = (u) => {
       const lines = String(u.notes || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-      const BULLET = /^[-*•]\s*/;
+      const BULLET = /^(?:[-•]|\*(?!\*))\s*/; // '**굵게**' 로 시작하는 줄을 머리표로 잘못 보지 않게
       const hasBullets = lines.some((l) => BULLET.test(l));
       const isHead = (l) => /^#+\s*/.test(l) || (hasBullets && !BULLET.test(l));
-      const fmt = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>'); // 이스케이프 뒤라 **굵게** 만 태그로
+      // 이스케이프 뒤에 `코드`·**굵게**·[글](주소)(글만)·> 인용 표시만 다룬다 — 태그는 우리가 만든 것뿐
+      const fmt = (s) => esc(s.replace(/^>\s*/, ''))
+        .replace(/`([^`]+)`/g, '<code>$1</code>')
+        .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
+        .replace(/\[([^\]]+)\]\([^)\s]+\)/g, '$1');
       const li = lines.length
         ? lines.map((l) => (isHead(l) ? `<li class="head">${fmt(l.replace(/^#+\s*/, ''))}</li>` : `<li>${fmt(l.replace(BULLET, ''))}</li>`)).join('')
         : `<li class="ap-muted">${t('app.upd.noNotes')}</li>`;

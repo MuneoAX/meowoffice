@@ -566,6 +566,7 @@ html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; }
 .ap-conn.err { color: #d1453c; }
 .ap-notes { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: 13.5px; line-height: 1.55; }
 .ap-notes li.head { list-style: none; margin-left: -18px; margin-top: 6px; font-weight: 800; }
+.ap-notes code { font: 600 12.5px/1.4 ui-monospace, Consolas, monospace; background: rgba(120, 110, 160, 0.12); padding: 1px 5px; border-radius: 5px; }
 
 /* 사용량 상세 머리: 3줄 — 1) 제목·닫기 2) 서비스 탭(Claude·ChatGPT·Antigravity) 3) Claude 세부 탭(플랜 한도·토큰·API) */
 .us-card header.us-head3 { display: flex; flex-direction: column; align-items: stretch; gap: 10px; padding: 18px 22px 0; }
