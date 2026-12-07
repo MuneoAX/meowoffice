@@ -103,15 +103,15 @@ const CELL = {
  * whisker: [뿌리 x, y, z, 끝 x, y, z] 세 개
  */
 const G = {
-  head: { cy: 0.622, cz: 0.0055, rx: 0.317, ryU: 0.245, ryD: 0.25, rzF: 0.262, rzB: 0.289, eN: 0.95, eND: 0.8288, eE: 0.75, eEB: 1, cheek: 0.0025, tilt: 0.0638, plan: 0.35, sh: 0.06, shY: 0.4, crown: -0.0045 },
-  ear: { bx: 0.156, by: 0.733, bz: -0.0065, tx: 0.265, ty: 0.99, tz: 0.035, w: 0.193, t: 0.214, pow: 0.5375, flat: 0.2838, powT: 0.3849, bend: [-0.0165, 0, -0.006], yaw: 0.38, rim: [0.5525, 0.38, 0.8, 0.65, 0, -0.365], bowl: 1.3625, lip: 0.13 },
+  head: { cy: 0.622, cz: 0.0065, rx: 0.317, ryU: 0.245, ryD: 0.25, rzF: 0.259, rzB: 0.293, eN: 0.95, eND: 0.8288, eE: 0.75, eEB: 1, cheek: 0.0025, tilt: 0.0825, plan: 0.35, sh: 0.06, shY: 0.4, crown: 0.01 },
+  ear: { bx: 0.156, by: 0.733, bz: -0.0065, tx: 0.265, ty: 0.99, tz: 0.035, w: 0.193, t: 0.214, pow: 0.5375, flat: 0.2838, powT: 0.3849, bend: [-0.0165, 0, -0.006], yaw: 0.38, rim: [0.5525, 0.38, 0.8, 0.65, 0, -0.365], bowl: 1.3625, lip: 0.13, flF: 0.1 },
   eye: { x: 0.155, y: -0.044, rx: 0.089, ry: 0.0955 },
   face: { noseY: -0.11, noseOut: 0.001, noseR: [0.03, 0.015, 0.02], muzX: 0.016, muzY: -0.137, muzOut: 0.004, muzR: [0.019, 0.018, 0.02] },
   whisker: [[0.2375, 0.52, 0.13, 0.346, 0.518, 0.037], [0.2275, 0.495, 0.1355, 0.32, 0.457, 0.05], [0.1905, 0.4805, 0.147, 0.275, 0.418, 0.073]], whiskerR: 0.014,
-  body: { cy: 0.2295, cz: 0.008, rx: 0.138, ryU: 0.19, bottom: 0.14, rzF: 0.128, rzB: 0.111, eN: 1.225, eE: 1.2812, taper: -0.0875, eND: 0.5, eEL: 0.742 },
-  arm: { a: [0.092, 0.362, 0.024], b: [0.171, 0.224, 0.009], rA: 0.02, rB: 0.05, kA: 2.2, kB: 1.2188, e: 0.32, capA: 0.96 },
-  leg: { x: 0.073, top: 0.03, az: 0.006, bz: 0.003, rA: 0.072, rB: 0.0705, c: 0.0645, rzK: 1.0737, sq: 0.8, flare: 0.3, spread: 0.008, cIn: 0.058 },
-  tail: { y: 0.052, z: -0.118, r: 0.059 },
+  body: { cy: 0.2295, cz: 0.01, rx: 0.138, ryU: 0.19, bottom: 0.14, rzF: 0.127, rzB: 0.111, eN: 1.225, eE: 1.2812, taper: -0.0875, eND: 0.5, eEL: 0.742 },
+  arm: { a: [0.092, 0.362, 0.002], b: [0.171, 0.224, 0.001], rA: 0.02, rB: 0.05, kA: 2.2, kB: 1.2563, e: 0.32, capA: 0.96 },
+  leg: { x: 0.073, top: 0.03, az: 0.004, bz: 0.004, rA: 0.072, rB: 0.0705, c: 0.0645, rzK: 1.0487, sq: 0.8, flare: 0.3, spread: 0.008, cIn: 0.058 },
+  tail: { y: 0.054, z: -0.118, r: 0.059 },
 };
 
 /** 체형: fold 접힌 귀, fluff 장모(볼 털·가슴 털·큰 꼬리), leg 다리 길이 배율. old = 동작을 가져올 옛 체형 */
@@ -143,7 +143,7 @@ function build(v) {
   const h = g.head, hc = up([0, h.cy, h.cz]);
   const headP = (a, b) => {
     const d = sdir(a, b, b > 0.5 ? h.eN : h.eND, Math.abs(a - 0.5) < 0.25 ? h.eE : h.eEB);
-    return add(hc, [d[0] * h.rx * (1 - h.cheek * d[1]) * (1 - h.sh * smooth(h.shY, h.shY + 0.18, d[1])), d[1] * (d[1] > 0 ? h.ryU : h.ryD) + h.crown * smooth(0.8, 1, d[1]), d[2] * (d[2] > 0 ? h.rzF * (1 - h.tilt * d[1]) * (1 - h.plan * d[0] * d[0]) : h.rzB)]);
+    return add(hc, [d[0] * h.rx * (1 - h.cheek * d[1]) * (1 - h.sh * smooth(h.shY, h.shY + 0.18, d[1])), d[1] * (d[1] > 0 ? h.ryU : h.ryD) + h.crown * smooth(0.9, 1, d[1]), d[2] * (d[2] > 0 ? h.rzF * (1 - h.tilt * d[1]) * (1 - h.plan * d[0] * d[0]) : h.rzB)]);
   };
   part("head", "fur", 72, 44, headP, onHead, hc);
   parts[0].origin = hc; // 눈구멍 그늘을 그릴 때 머리 가운데 기준 자리를 쓴다
@@ -185,10 +185,10 @@ function build(v) {
   /** 플레어: 겉면에서 R 안쪽 높이의 살을 겉면을 따라 바깥(축 반대쪽)으로 벌려(4분원 필렛) 겉면에 접하게 한다. axis = 조각 축 위의 가까운 점 */
   const flare = (p, { up: hh, n }, axis, R) => { if (hh >= R) return p; let dir = sub(p, axis); dir = sub(dir, mul(n, dot(dir, n))); const t = R - Math.max(0, hh); return add(p, mul(norm(dir), R - Math.sqrt(Math.max(0, R * R - t * t)))); };
   // 귀 밑단 플레어: 겉면에서 FL 안쪽 높이는 귀 살을 머리 겉면을 따라 바깥으로 벌려(4분원 필렛) 겉면에 접하게 붙인다 — 이음선에 꺾인 그늘이 생기지 않는다
-  const FL = 0.04;
+  const FL = 0.04, flAt = (a) => FL * (1 - (1 - G.ear.flF) * Math.max(smooth(0, 0.5, Math.sin(a * TAU)), smooth(0.2, -0.6, Math.cos(a * TAU)))); // 앞면과 안쪽(가운데선 쪽)은 작게 벌린다(flF 배): 머리 위 둥근 면이 귀 뿌리 앞을 가리고, 두 귀의 밑단이 가운데서 만나 V 골을 만들지 않게
   // 밑단 내리기: 귀 뿌리 둘레(b = 0)가 머리 옆·뒤에서는 겉면 위에 뜬다(머리가 둥글게 내려가서). 뜬 만큼 + 3mm 를 머리 법선 반대로 내리고, 위로 갈수록(b 0.25 까지) 덜 내린다
   const drops = new Map(), drop = (a) => { if (!drops.has(a)) { const at = headAt(earRaw(a, 0)); drops.set(a, mul(at.n, -Math.max(0, at.up + 0.003))); } return drops.get(a); };
-  const earP = (a, b, k = 1) => { const p = add(earRaw(a, b), mul(drop(a), smooth(0.25, 0, b))); return k ? lerp(p, flare(p, headAt(p), eAxis(b * (2 - b)), FL), k) : p; }; // k = 플레어를 얼마나 적용할지
+  const earP = (a, b, k = 1) => { const p = add(earRaw(a, b), mul(drop(a), smooth(0.25, 0, b))); return k ? lerp(p, flare(p, headAt(p), eAxis(b * (2 - b)), flAt(a)), k) : p; }; // k = 플레어를 얼마나 적용할지
   pair("ear", "ear", 48, 24, earP, onHead, (a, b) => eAxis(Math.min(b * (2 - b), 0.9)));
   // 귓속: 구멍 구간만 덮는 따로 된 조각(가장자리 자리가 귀의 구멍 경계와 똑같아 틈 없이 맞물린다). 오목한 면이라 안쪽 점은 귀 뒤 멀리에 둔다(법선이 앞을 보게). 바닥은 밑단 플레어로 벌리지 않는다(벌리면 머리 겉면을 따라 번진다) — 가장자리만 귀와 같이 벌린다
   pair("earIn", "earIn", 16, 24, (a, b) => earP(EAR_HOLE[0] + a * (EAR_HOLE[1] - EAR_HOLE[0]), b, smooth(0.15, 0, 1 - Math.abs(2 * a - 1))), onHead, (a, b) => sub(eAxis(b * (2 - b)), mul(earRaw.N, 0.5)));
@@ -273,7 +273,7 @@ function build(v) {
   bones.push(["tail_root", "mixamorig:Hips", [0, ty, -0.08]]);
   TAIL.forEach((n, i) => bones.push([n, i ? TAIL[i - 1] : "tail_root", [0, ty, TAILZ[i]]]));
   // 귀 뿌리: 플레어 구간의 법선을 머리 법선으로 맞춰 이음선의 명암이 끊기지 않게 한다(조각은 그대로)
-  const earN = (p) => { const { up: hh, n } = headAt(p); return [n, smooth(FL, 0, hh)]; };
+  const earN = (p, a) => { const { up: hh, n } = headAt(p); return [n, smooth(flAt(a), 0, hh)]; };
   for (const p of parts) if (/^ear[LR]/.test(p.name)) p.blendN = earN; // 귓속 조각은 빼 둔다: 플레어하지 않는 바닥의 법선을 머리 쪽으로 돌리면 면 방향이 뒤집힌다
   for (const p of parts) if (/^ear[LR]/.test(p.name)) p.hole = EAR_HOLE; // 구멍 구간의 면은 만들지 않는다(mesh)
   for (const p of parts) if (/^earIn/.test(p.name)) { p.joined = true; p.oneSign = [0.5, 0.35]; p.lip = v.fold ? 0.03 : G.ear.lip; } // 귀와 가장자리를 함께 써 한 덩어리로 이어진다 — 조각 수에 따로 세지 않는다
@@ -422,7 +422,7 @@ function mesh(parts, boneIndex) {
       const a = i / nu, b = j / nv, p = P(a, b), bb = Math.min(1 - 0.02, Math.max(0.02, b)); // 극점에선 둘레 기울기가 0 이라 조금 안쪽에서 잰다
       let n = rawN(a, bb);
       if ((flip || out(n, a, bb)) < 0) n = mul(n, -1);
-      if (part.blendN) { const [n2, w] = part.blendN(p); n = norm(lerp(n, n2, w)); }
+      if (part.blendN) { const [n2, w] = part.blendN(p, a); n = norm(lerp(n, n2, w)); }
       pos.push(...p); nor.push(...n);
       uv.push((x0 + PAD + a * (w - 2 * PAD)) / TEX, (y0 + PAD + (1 - b) * (h - 2 * PAD)) / TEX);
       const ws = part.W(p, a, b).sort((u, v) => v[1] - u[1]).slice(0, 4), sum = ws.reduce((s, x) => s + x[1], 0);
