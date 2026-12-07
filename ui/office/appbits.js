@@ -4,7 +4,7 @@
  * 스크립트 전역 상수 OfficeApp 하나만 내보내고, office.js 가 위쪽 막대를 만든 뒤 OfficeApp.start 를 부른다.
  *
  * 공개 API: OfficeApp.start(opts) → { onAlertsShown, onPlan, onAlerts }
- * Tauri 명령: check_update · install_update · get_update · take_update_notes · current_notes · get_plan · cred_stamp · claude_login · svc_install · open_url · mark_alerts_read
+ * Tauri 명령: check_update · install_update · get_update · take_update_notes · current_notes · get_plan · open_url · mark_alerts_read (설치·로그인은 MeowOnboard — onboard.js)
  * Tauri 이벤트: update · update_notes
  * PlanSnap · AlertEntry 모양은 office.js 위쪽 typedef 참고
  */
@@ -302,13 +302,7 @@ const OfficeApp = (() => {
     notesCard.ov.addEventListener('click', (e) => { if (e.target.closest('[data-ap="install"]') && pending) { notesCard.hide(); install(pending); } });
 
     // 로그인 안내: 같은 종류를 사용자가 닫으면 다시 띄우지 않음
-    let loginKind = null, loginDismissed = null, loginOpen = false, wait = null;
-    /**
-     * 로그인 완료 기다리기(주기 확인) 중단.
-     * wait 타이머를 멈추고 비운다.
-     * @returns {void}
-     */
-    const stopWait = () => { clearInterval(wait); wait = null; };
+    let loginKind = null, loginDismissed = null, loginOpen = false;
     /**
      * 로그인 카드의 연결 상태 줄 문구 바꾸기.
      * 카드 안에 .ap-conn 이 있을 때만 클래스와 글자를 갈아 끼운다.
@@ -320,64 +314,55 @@ const OfficeApp = (() => {
     /**
      * 로그인 안내 카드 열기·닫기.
      * 알 수 없는 종류(null 포함)면 닫힘 기록을 지우고 열려 있으면 닫는다. 같은 종류를 사용자가 이미 닫았거나 이미 떠 있으면 다시 띄우지 않는다.
-     * 새로 열 때 종류별 안내문(LOGIN)으로 본문을 채우고, 닫히면 완료 대기를 멈추며 그 종류를 닫힘으로 기억한다.
+     * 새로 열 때 종류별 안내문(LOGIN)으로 본문을 채우고, 닫히면 그 종류를 닫힘으로 기억한다(진행 중인 로그인 확인은 MeowOnboard 가 한도까지 이어 간다).
      * @param {LoginKind} kind 안내 종류
      * @returns {void}
      */
     function showLogin(kind) {
       const g = LOGIN()[kind];
-      if (!g) { loginDismissed = null; if (loginOpen) { loginOpen = false; stopWait(); loginCard.hide(); } return; }
+      if (!g) { loginDismissed = null; if (loginOpen) { loginOpen = false; loginCard.hide(); } return; }
       if (loginDismissed === kind || (loginOpen && loginKind === kind)) return;
       loginKind = kind; loginOpen = true;
       loginCard.open(g.title, `<p class="ap-lead">${esc(g.lead)}</p><ol class="ap-steps">${g.steps.map((x) => `<li>${x}</li>`).join('')}</ol>
         <div class="ap-conn"></div>
         <div class="ap-btns"><button class="ap-btn" data-ap="help">${t('app.login.help')}</button><button class="ap-btn" data-ap="retry">${t('app.login.retry')}</button><button class="ap-btn pri" data-ap="login">${t('app.login.go')}</button></div>`,
-      () => { loginOpen = false; loginDismissed = loginKind; stopWait(); });
+      () => { loginOpen = false; loginDismissed = loginKind; });
     }
     /**
-     * 로그인 카드 단추 처리.
-     * help = 설치 안내 페이지 열기. install = Claude Code 공식 설치 명령을 창 없이 실행(svc_install). retry = get_plan(force) 로 다시 확인해 plan 이 오면 안내를 닫고 onPlanRefreshed 로 알린다.
-     * login = 새 콘솔에서 claude 로그인을 띄우고 자격 증명 파일 표식(cred_stamp)이 바뀌면 바로, 아니면 15초마다 get_plan 으로 확인한다 (2초 간격 점검, 최대 5분).
-     * @param {MouseEvent} e 클릭 이벤트 (data-ap 단추 위임)
+     * 플랜을 다시 읽어 연결됐으면 안내를 닫고 onPlanRefreshed 로 알린다. 아니면 이유를 상태 줄에.
+     * @param {string} doneKey 연결됐을 때 띄울 토스트 사전 키
      * @returns {Promise<void>}
-     * @see open_url, svc_install, get_plan, cred_stamp, claude_login, showLogin, setConn
      */
-    loginCard.ov.addEventListener('click', async (e) => {
+    const recheck = async (doneKey) => {
+      setConn(t('app.login.checking'));
+      const snap = await invoke('get_plan', { force: true }).catch(() => null);
+      if (snap && snap.plan) { toast(t(doneKey)); showLogin(null); o.onPlanRefreshed && o.onPlanRefreshed(snap); } else setConn((snap && snap.error) || t('app.login.notFound'), 'err');
+    };
+    // 설치·로그인 진행은 다른 화면과 같은 흐름(MeowOnboard): 진행·실패를 상태 줄에 옮기고, 로그인이 확인되면 플랜을 다시 읽는다
+    MeowOnboard.on((ev, id) => {
+      if (!loginOpen) return;
+      if (ev === 'login_done' && id === 'claude') return void recheck('app.login.done');
+      const v = ev === 'change' ? MeowOnboard.view('claude') : null;
+      if (!v) return;
+      const ib = loginCard.ov.querySelector('[data-ap="install"]');
+      if (ib) ib.disabled = v.stage === 'installing';
+      if (v.err) setConn(v.err, 'err'); else if (v.stage === 'installing') setConn(t('app.login.installing')); else if (v.stage === 'login') setConn(t('app.login.waiting'));
+    });
+    /**
+     * 로그인 카드 단추 처리.
+     * help = 설치 안내 페이지 열기. install = Claude Code 공식 설치 명령을 창 없이 실행하고 끝나면 로그인 창까지 저절로(MeowOnboard.install). retry = recheck.
+     * login = 새 콘솔에서 claude 로그인을 띄우고 자격 증명이 생기거나 바뀌면 확인한다(MeowOnboard.login — 3초마다, 최대 5분, 확인되면 연동까지).
+     * @param {MouseEvent} e 클릭 이벤트 (data-ap 단추 위임)
+     * @returns {void}
+     * @see open_url, MeowOnboard, recheck
+     */
+    loginCard.ov.addEventListener('click', (e) => {
       const b = e.target.closest('[data-ap]');
       if (!b || !invoke) return;
       if (b.dataset.ap === 'help') invoke('open_url', { url: 'https://claude.ai/download' }).catch((er) => toast(String(er)));
-      if (b.dataset.ap === 'install') {
-        // 위 명령을 앱이 창 없이 대신 실행(svc_install, 최대 10분) — 끝나면 바로 로그인 단계로
-        b.disabled = true;
-        setConn(t('app.login.installing'));
-        const r = await invoke('svc_install', { service: 'claude' }).catch((er) => ({ ok: false, busy: String(er) === 'busy' }));
-        b.disabled = false;
-        if (r.ok) setConn(t('app.login.installed')); else setConn(t(r.busy ? 'chat.install.busy' : 'app.login.installFail'), 'err');
-      }
-      if (b.dataset.ap === 'retry') {
-        setConn(t('app.login.checking'));
-        const snap = await invoke('get_plan', { force: true }).catch(() => null);
-        if (snap && snap.plan) { toast(t('app.login.connected')); showLogin(null); o.onPlanRefreshed && o.onPlanRefreshed(snap); } else setConn((snap && snap.error) || t('app.login.notFound'), 'err');
-      }
-      if (b.dataset.ap === 'login') {
-        // 새 콘솔에서 claude auth login → 자격 증명 파일이 바뀌면 바로 확인 (최대 5분, 15초마다는 직접 조회)
-        let base = await invoke('cred_stamp').catch(() => null);
-        try { await invoke('claude_login'); } catch (er) { setConn(String(er) === 'not_installed' ? t('app.login.notInstalled') : t('app.login.runFail', { err: er }), 'err'); return; }
-        setConn(t('app.login.waiting'));
-        stopWait();
-        const t0 = Date.now();
-        let last = t0, checking = false;
-        wait = setInterval(async () => {
-          if (!loginOpen || Date.now() - t0 > 5 * 60e3) return stopWait();
-          if (checking) return;
-          const st = await invoke('cred_stamp').catch(() => null);
-          if (st === base && Date.now() - last < 15e3) return;
-          base = st; last = Date.now(); checking = true;
-          const snap = await invoke('get_plan', { force: true }).catch(() => null);
-          checking = false;
-          if (snap && snap.plan) { stopWait(); toast(t('app.login.done')); showLogin(null); o.onPlanRefreshed && o.onPlanRefreshed(snap); }
-        }, 2000);
-      }
+      if (b.dataset.ap === 'install') MeowOnboard.install('claude');
+      if (b.dataset.ap === 'retry') recheck('app.login.connected');
+      if (b.dataset.ap === 'login') MeowOnboard.login('claude');
     });
 
     // ── 알림 읽음: 오피스가 앞에 있고 최근 알림 카드가 펼쳐져 있으면 읽음 (트레이 숫자 배지 해제) ──

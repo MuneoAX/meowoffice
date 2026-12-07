@@ -97,7 +97,6 @@ I18N.add('en', {
   "usage.lim.weekly_all": "Weekly · all models",
   "usage.loading": "Loading…",
   "usage.login.agyBtn": "Open Antigravity",
-  "usage.login.agyHow": "The button opens the Antigravity app. Sign in with your Google account there.",
   "usage.login.agyRun": "The button opens Antigravity. Usage limits appear on their own once it is running.",
   "usage.login.appMsg": "The app is open. Sign in there if asked. This screen updates on its own when it is ready.",
   "usage.login.cliBtn": "Sign in to Codex",

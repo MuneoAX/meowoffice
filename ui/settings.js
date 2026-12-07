@@ -211,6 +211,7 @@ const MeowSettings = (() => {
                 <i class="svc-logo svc-claude lg"></i>
                 <div><h2>Claude</h2><p data-i18n="settings.claude.desc"></p></div>
               </div>
+              <div class="set-card" id="ob-claude" hidden></div>
               <div class="sub-h" data-i18n="settings.claude.hook.h"></div>
               <div class="set-card">
                 <div class="card-top"><span class="state-pill" id="hook-state"><i class="dot"></i></span></div>
@@ -259,6 +260,7 @@ const MeowSettings = (() => {
                 <i class="svc-logo svc-chatgpt lg"></i>
                 <div><h2>ChatGPT</h2><p data-i18n="settings.chatgpt.desc"></p></div>
               </div>
+              <div class="set-card" id="ob-chatgpt" hidden></div>
               <div class="set-card">
                 <div class="card-top"><span class="state-pill" id="pv-chatgpt-state"><i class="dot"></i><span data-i18n="settings.pill.checking"></span></span></div>
                 <div class="pv-info" id="pv-chatgpt-info"></div>
@@ -293,6 +295,7 @@ const MeowSettings = (() => {
                 <i class="svc-logo svc-antigravity lg"></i>
                 <div><h2>Antigravity</h2><p data-i18n="settings.agy.desc"></p></div>
               </div>
+              <div class="set-card" id="ob-antigravity" hidden></div>
               <div class="set-card">
                 <div class="card-top"><span class="state-pill" id="pv-antigravity-state"><i class="dot"></i><span data-i18n="settings.pill.checking"></span></span></div>
                 <div class="pv-info" id="pv-antigravity-info"></div>
@@ -584,8 +587,41 @@ const MeowSettings = (() => {
         try { await meowProviders.set(n, sw.checked); } catch (e) { toast(t("settings.toast.save_fail", { err: e })); }
         window.dispatchEvent(new StorageEvent("storage", { key: "meow.provider." + n })); // 같은 창(오피스)도 바로 다시 조회
         refreshProviders();
+        MeowOnboard.refresh();
       });
     }
+    // 설치 → 로그인 → 연동: 각 서비스 페이지 맨 위 카드에 지금 단계의 단추 하나만. 단계 판정·진행은 MeowOnboard(onboard.js)
+    const OB = { claude: "claude", chatgpt: "codex", antigravity: "antigravity" }; // 메뉴 이름 → 서비스
+    /**
+     * 맨 위 카드 세 장을 지금 단계로 그린다(상태 알약 · 제목·설명 · 단추 · 실패 이유). 상태를 아직 못 읽었으면(Tauri 밖) 숨긴다.
+     * @returns {void}
+     * @see MeowOnboard.view
+     */
+    function renderOnboard() {
+      for (const [pane, id] of Object.entries(OB)) {
+        const box = $("ob-" + pane), v = MeowOnboard.view(id);
+        box.hidden = !v;
+        if (!v) continue;
+        const btn = v.btn ? `<button class="btn ${v.minor ? "btn-soft btn-sm" : "btn-primary"}" data-ob="${id}"${v.busy ? " disabled" : ""}${v.stage === "installing" ? " data-ob-run" : ""}>${escapeHtml(v.btn)}</button>` : "";
+        const tail = v.detail ? `<br><code style="white-space:pre-wrap">${escapeHtml(v.detail.slice(-600))}</code>` : "";
+        box.innerHTML = `<div class="card-top"><span class="state-pill${v.stage === "linked" ? " ok" : ""}"><i class="dot"></i>${escapeHtml(v.pill)}</span></div>
+          <div class="set-row"><i class="ic ic-${v.stage === "not_installed" || v.stage === "installing" ? "download" : v.stage === "logged_out" || v.stage === "login" ? "key" : "plug"} row-ic"></i><div class="row-text"><b>${escapeHtml(v.title)}</b><small>${escapeHtml(v.desc)}</small></div>${btn}</div>
+          ${v.err ? `<div class="note"><i class="ic ic-info"></i><span>${escapeHtml(v.err)}${tail}</span></div>` : ""}`;
+      }
+    }
+    for (const pane of Object.keys(OB)) $("ob-" + pane).addEventListener("click", (e) => { const b = e.target.closest("[data-ob]"); if (b) MeowOnboard.act(b.dataset.ob); });
+    MeowOnboard.on((ev, id) => {
+      if (ev === "change") renderOnboard();
+      else if (ev === "tick") { for (const [pane, sid] of Object.entries(OB)) { const b = $("ob-" + pane).querySelector("[data-ob-run]"); if (b) b.textContent = MeowOnboard.runText(sid); } }
+      else if (ev === "linked" && id === "claude") { // 아래 스위치·알약도 방금 켠 연동에 맞춘다
+        invoke("get_config").then((c) => { cfgState = c; $("in-permit").checked = !!c.permission_hook; syncAutoAllow(); paintCfg(); }).catch(() => {});
+      } else if (ev === "linked") {
+        const n = id === "codex" ? "chatgpt" : id;
+        $(`pv-${n}-on`).checked = pvOn(n);
+        refreshHook(n);
+        refreshProviders();
+      }
+    });
     /**
      * 권한 요청 연동(공식 훅) 카드 상태 그리기.
      * 켜고 끄면 바로 훅 파일에 반영한다 (Claude 의 [저장] 방식과 달리 즉시 적용 — 파일 수정 결과를 바로 보여 주려고). 상태 알약·스위치·자동 수락·경로·신뢰/경로 갱신 안내를 맞춘다.
@@ -673,6 +709,7 @@ const MeowSettings = (() => {
         }
         on.disabled = false;
         auto.disabled = !on.checked;
+        MeowOnboard.refresh();
       };
       on.addEventListener("change", () => apply(() => { on.checked = !on.checked; }));
       auto.addEventListener("change", async () => {
@@ -680,35 +717,31 @@ const MeowSettings = (() => {
         apply(() => { auto.checked = !auto.checked; });
       });
     }
-    // 로그인 안내: 켜 둔 서비스가 설치돼 있는데 로그아웃·만료일 때(Antigravity 는 IDE 가 꺼져 있을 때도) 보인다. 버튼을 눌러야만 실행 (자동 실행 없음)
-    const PV_LOGIN = {
-      chatgpt: { btn: "settings.login.chatgpt.btn", how: "settings.login.chatgpt.how" }, // 사전 키
-      antigravity: { btn: "settings.login.agy.btn", how: "settings.login.agy.how" },
-    };
+    // 로그인 안내: 켜 둔 서비스의 로그인이 만료됐을 때, Antigravity 는 IDE 가 꺼져 있을 때 보인다(로그인 안 됨은 맨 위 카드가 맡는다). 버튼을 눌러야만 실행 (자동 실행 없음)
     /** 안내가 달라지는 상태 열쇠(연결 상태 + IDE 꺼짐) — 실행 뒤 이 값이 바뀌면 다시 그린다 */
     const pvKey = (s) => `${s && s.state}:${!!(s && s.app_closed)}`;
     /**
      * 로그인 안내 상자 표시.
-     * PV_LOGIN 의 문구와 [로그인] 단추를 그린다. 단추를 누르면 provider_login 을 실행(터미널 CLI 또는 앱 열기)하고,
+     * run 이 있으면(IDE 꺼짐) [Antigravity 앱 열기] 로 provider_login 을, 없으면(로그인 만료) [로그인] 으로 다른 화면과 같은 로그인 흐름(MeowOnboard.login)을 실행하고,
      * 4초마다(최대 3분) 서비스 상태를 읽어 바뀌면 카드를 다시 그린다(사용자가 새로고침하지 않아도 안내가 사라지게). 4초 뒤 단추를 푼다.
      * @param {string} n 서비스 이름
      * @param {string} head 머리 문구(번역된 글)
-     * @param {string} how 설명 사전 키(없으면 PV_LOGIN 의 how)
+     * @param {string} run 앱 열기 설명 사전 키(로그인 안내면 빈 문자열)
      * @param {string} was 지금 상태 열쇠(pvKey) — 이 값에서 바뀌면 다시 그린다
      * @returns {void}
-     * @see PV_LOGIN, Tauri 명령 provider_login, get_provider, refreshProviders
+     * @see MeowOnboard.login, Tauri 명령 provider_login, get_provider, refreshProviders
      */
-    function showLoginGuide(n, head, how, was) {
-      const box = $(`pv-${n}-login`), g = PV_LOGIN[n];
-      if (!box || !g) return;
+    function showLoginGuide(n, head, run, was) {
+      const box = $(`pv-${n}-login`);
+      if (!box) return;
       box.hidden = false;
-      box.innerHTML = `<b>${escapeHtml(head)}</b><p>${escapeHtml(t(how || g.how))}</p><button class="btn btn-primary btn-sm" data-pv-login="${n}">${escapeHtml(t(g.btn))}</button><small class="pv-login-msg"></small>`;
+      box.innerHTML = `<b>${escapeHtml(head)}</b><p>${escapeHtml(t(run || "onboard.login.desc"))}</p><button class="btn btn-primary btn-sm" data-pv-login="${n}">${escapeHtml(run ? t("settings.login.agy.btn") : t("chat.new.login"))}</button><small class="pv-login-msg"></small>`;
       box.querySelector("button").addEventListener("click", async (ev) => {
         const b = ev.currentTarget, msg = box.querySelector(".pv-login-msg");
         b.disabled = true;
         try {
-          const kind = await invoke("provider_login", { name: n });
-          msg.textContent = t(kind === "cli" ? "settings.login.cli" : "settings.login.app");
+          const kind = run ? await invoke("provider_login", { name: n }) : await MeowOnboard.login(OB[n]);
+          msg.textContent = kind ? t(kind === "cli" ? "settings.login.cli" : "settings.login.app") : (MeowOnboard.view(OB[n]) || {}).err || ""; // 열지 못한 이유는 흐름이 갖고 있다
           const t0 = Date.now();
           const iv = setInterval(async () => {
             if (!b.isConnected || Date.now() - t0 > 180e3) return clearInterval(iv); // 카드가 다시 그려졌거나 시간 초과
@@ -757,7 +790,7 @@ const MeowSettings = (() => {
         if (snap) rows.push([t("settings.pv.sessions"), t("settings.pv.running", { n: (snap.sessions || []).filter((x) => x.status).length })]);
         if (snap && snap.error) rows.push([t("settings.pv.note"), snap.error]);
         info.innerHTML = rows.map(([k, v]) => `<div><span>${escapeHtml(k)}</span><b>${escapeHtml(v)}</b></div>`).join("");
-        if (st === "logged_out" || st === "expired") showLoginGuide(n, t(st === "expired" ? "settings.login.expired" : "settings.login.needed"), "", pvKey(snap));
+        if (st === "expired") showLoginGuide(n, t("settings.login.expired"), "", pvKey(snap));
         else if (snap && snap.app_closed) showLoginGuide(n, snap.error, "settings.login.agy.run", pvKey(snap)); // Antigravity IDE 가 꺼져 있어 한도를 못 읽음 → [Antigravity 열기]
       }));
     }
@@ -772,6 +805,7 @@ const MeowSettings = (() => {
       syncLangSelect();
       // 연동 켬 여부는 설정 파일 기준으로 맞춘 뒤 표시
       for (const n of PV) refreshHook(n);
+      MeowOnboard.refresh();
       meowProviders.sync().then(() => { for (const n of PV) { const sw = $(`pv-${n}-on`); if (sw) sw.checked = pvOn(n); } refreshProviders(); });
       refreshWeb();
       apiCfgLoaded = false;
@@ -1093,6 +1127,7 @@ const MeowSettings = (() => {
           });
         }
         if (opts.onSaved) opts.onSaved(interval, apiCfgLoaded);
+        MeowOnboard.refresh();
         setConn(t("settings.conn.saved"), "ok");
         setTimeout(closeSettings, 700);
       } catch (e) {
@@ -1280,6 +1315,7 @@ const MeowSettings = (() => {
       syncLangSelect();
       paintDynamic();
       for (const n of PV) if (n in hookState) renderHook(n, hookState[n]);
+      renderOnboard();
       if (!invoke) return;
       refreshProviders();
       refreshWeb();

@@ -97,8 +97,6 @@ const OfficeChat = (() => {
     return tr('chat.err.other');
   }
   const bad = (what, e) => { try { o.invoke('log_ui', { level: 'warn', message: `chat: ${what} ${kindOf(e)}` }); } catch (_) { /* 무시 */ } };
-  /** 서비스별 로그인 실행(새 콘솔·브라우저) — 새 대화 창의 [로그인] 과 대화의 '로그인 만료' 알림 단추가 같이 쓴다 */
-  const LOGIN = { claude: () => o.invoke('claude_login'), codex: () => o.invoke('provider_login', { name: 'chatgpt' }), antigravity: () => o.invoke('agy_login') };
 
   // ── 모델 ────────────────────────────────────────────────
   /**
@@ -692,7 +690,7 @@ const OfficeChat = (() => {
     }
     const svc = svcOf(cur);
     // 로그인 만료: 그 서비스의 로그인을 바로 띄우는 단추 (로그인을 마친 뒤 다시 보내면 이어서 진행)
-    if (s.err) add('err', errText(s.err), errText(s.err) === tr('chat.err.auth') && LOGIN[svc] ? [btn(tr('chat.new.login'), () => LOGIN[svc]().then(() => o.toast(tr('chat.login.started')), (e) => { bad('login', e); o.toast(tr('chat.login.fail')); }), 'pri')] : []);
+    if (s.err) add('err', errText(s.err), errText(s.err) === tr('chat.err.auth') && svc ? [btn(tr('chat.new.login'), () => MeowOnboard.login(svc).then((how) => o.toast(how ? tr('chat.login.started') : (MeowOnboard.view(svc) || {}).err || tr('chat.login.fail'))), 'pri')] : []); // 다른 화면과 같은 로그인 흐름(확인되면 연동까지)
     const note = svc === 'codex' ? 'chat.codex.note' : '';
     if (note) {
       let hidden = false;
@@ -958,50 +956,36 @@ const OfficeChat = (() => {
   async function openNew() {
     if (!live() || modal || opening) return;
     opening = true; // 준비(서비스·설정 조회)하는 동안 또 눌러도 창이 두 번 뜨지 않게
-    let services = [];
     let cfg = null, codexAuto = false, presets = [];
     const prep = (async () => {
-      try { services = (await o.invoke('chat_services')) || []; } catch (e) { bad('services', e); }
+      await MeowOnboard.refresh(); // 설치·로그인·연동 단계(설정 화면과 같은 상태)
       try { presets = (await o.invoke('skill_presets')) || []; } catch (e) { bad('presets', e); }
       try { cfg = await o.invoke('get_config'); } catch (e) { /* 무시 */ }
       try { const h = await o.invoke('get_provider_hook', { name: 'chatgpt' }); codexAuto = !!(h && h.auto_allow); } catch (e) { /* 무시 */ }
     })();
     try { await (LOAD ? LOAD.wrap(prep, o.widgets, tr('chat.new.preparing'), { dim: false }) : prep); } finally { opening = false; }
-    let have = new Map(services.map((x) => [String(x.service).toLowerCase(), x]));
-    const rowsOf = () => ['claude', 'codex', 'antigravity'].map((id) => ({ id, ...(have.get(id) || { installed: id !== 'antigravity', logged_in: true }) }));
+    const rowsOf = () => ['claude', 'codex', 'antigravity'].map((id) => ({ id, ...(MeowOnboard.row(id) || { installed: id !== 'antigravity', logged_in: true }) }));
     let rows = rowsOf();
     const recent = (o.recentFolders ? o.recentFolders() : []).slice(0, 8);
     const choices = o.catChoices ? o.catChoices() : []; // 고를 수 있는 고양이(품종)들: { id, name, level }
-    const st = { svc: (rows.find((r) => r.installed && r.logged_in) || rows[0]).id, cwd: recent[0] || '', mode: 'ask', busy: false, breed: '', more: false, installing: '', instFail: {} }; // breed '' = 아무나(열쇠로 정해짐)
+    const st = { svc: (rows.find((r) => r.installed && r.logged_in) || rows[0]).id, cwd: recent[0] || '', mode: 'ask', busy: false, breed: '', more: false }; // breed '' = 아무나(열쇠로 정해짐)
     // 상시근로자: kind 'full' 이면 이름·포지션·스킬(프리셋 id | 'custom' | 'none')·폴더(비면 문서/Meowffice/이름)
     Object.assign(st, { kind: 'part', name: '', pos: 'office', skill: RES_SKILL.office, skillSet: false, custom: '', cwdR: '' });
-    /**
-     * [설치]: 공식 설치 명령을 창 없이 돌리고(svc_install, 최대 10분) 끝나면 서비스 목록을 다시 읽는다. 실패하면 출력 꼬리를 남겨 보인다.
-     * @param {string} id 서비스
-     * @returns {Promise<void>}
-     */
-    /** 설치 단추 글: "설치 중… 12초" (공식 스크립트가 조용히 받아 % 는 알 수 없어 지난 시간만) */
-    const runTxt = () => tr('chat.install.running', { s: Math.max(0, Math.round((Date.now() - st.instAt) / 1000)) });
-    const install = async (id) => {
-      if (st.installing) return;
-      st.installing = id; st.instAt = Date.now(); delete st.instFail[id]; paint();
-      const tick = setInterval(() => { const b = card.querySelector('[data-inst]'); if (b) b.textContent = runTxt(); }, 1000); // 지난 시간만 1초마다 (창 전체를 다시 그리지 않게)
-      let r = null;
-      try { r = await o.invoke('svc_install', { service: id }); } catch (e) { bad('install', e); r = { ok: false, tail: kindOf(e) === 'busy' ? tr('chat.install.busy') : '' }; }
-      clearInterval(tick);
-      try { have = new Map(((await o.invoke('chat_services')) || []).map((x) => [String(x.service).toLowerCase(), x])); rows = rowsOf(); } catch (e) { bad('services', e); }
-      st.installing = '';
-      if (r && r.ok) { st.svc = id; o.toast(tr('chat.install.done', { svc: tr('chat.svc.' + id) })); } else st.instFail[id] = (r && r.tail) || '';
-      if (modal === mine) paint();
-    };
     modal = el('div', 'chat-modal');
     const mine = modal; // 이 창 (닫기가 다른 창을 건드리지 않게 제 것만 기억)
     const card = el('div', 'chat-modal-c');
     modal.appendChild(card);
+    // [설치]·[로그인] 의 진행(설치 → 로그인 창 → 로그인 확인 → 연동)은 MeowOnboard 가 맡는다. 보이는 것이 달라질 때만 다시 그리고, 설치 중 지난 시간은 단추 글만 바꾼다(창 전체를 다시 그리지 않게)
+    const obOff = MeowOnboard.on((ev, id) => {
+      if (ev === 'tick') { for (const b of card.querySelectorAll('[data-ob-run]')) b.textContent = MeowOnboard.runText(b.dataset.obRun); return; }
+      if (ev === 'installed') { st.svc = id; o.toast(tr('chat.install.done', { svc: tr('chat.svc.' + id) })); }
+      rows = rowsOf();
+      if (ev === 'change' && !st.busy) paint();
+    });
     const gone = new AbortController(); // 창이 닫힐 때 전역(window) 리스너를 한꺼번에 뗀다
     const close = () => {
       if (!mine || modal !== mine) return; // 이미 닫혔다 (대화를 만드는 동안 Esc·바깥 클릭으로 먼저 닫은 경우 등)
-      document.removeEventListener('keydown', onKey, true); gone.abort();
+      document.removeEventListener('keydown', onKey, true); gone.abort(); obOff();
       if (o.catPreview) o.catPreview.hide();
       mine.remove(); modal = null;
     };
@@ -1118,39 +1102,30 @@ const OfficeChat = (() => {
       }
       card.appendChild(sv);
       const curSvc = rows.find((r) => r.id === st.svc);
-      if (curSvc && curSvc.installed && (curSvc.logged_in === false || (curSvc.id === 'antigravity' && curSvc.logged_in !== true))) { // 로그인이 필요할 때만(Antigravity 는 알 수 없어 늘) 안내 — 고른 칩 바로 밑(설치 줄보다 먼저)
-        const g = el('button', 'chat-link', tr('chat.new.login')); g.type = 'button';
-        const id = curSvc.id;
-        g.addEventListener('click', () => {
-          LOGIN[id]().then(() => {
-            if (curSvc.logged_in !== false) return; // Antigravity 는 로그인 여부를 알 수 없어 기다리지 않는다
-            // 로그인이 끝나 자격 증명이 생기면 저절로 안내를 걷는다 (3초마다, 최대 5분, 창이 닫히면 멈춤)
-            const t0 = Date.now();
-            const iv = setInterval(async () => {
-              if (modal !== mine || Date.now() - t0 > 300e3) return clearInterval(iv);
-              try { have = new Map(((await o.invoke('chat_services')) || []).map((x) => [String(x.service).toLowerCase(), x])); rows = rowsOf(); } catch (e) { return; }
-              if ((rows.find((r) => r.id === id) || {}).logged_in) { clearInterval(iv); if (modal === mine && !st.busy) paint(); }
-            }, 3000);
-          }).catch((e) => { bad('login', e); o.toast(tr('chat.login.fail')); });
-        });
-        const need = el('div', 'chat-need'); // 이유 + [로그인] 한 줄 (Antigravity 는 로그인 여부를 알 수 없다)
-        need.append(el('span', '', tr(curSvc.logged_in === false ? 'chat.new.login_need' : 'chat.new.login_maybe')), g);
+      const cv = curSvc && curSvc.installed ? MeowOnboard.view(curSvc.id) : null;
+      if (cv && (cv.stage === 'logged_out' || cv.stage === 'login' || cv.minor)) { // 로그인이 필요할 때만(로그인 여부를 알 수 없으면 늘) 안내 — 고른 칩 바로 밑(설치 줄보다 먼저). 로그인이 확인되면 저절로 걷힌다
+        const g = el('button', cv.minor ? 'chat-link' : 'chat-btn pri', cv.btn); g.type = 'button';
+        g.addEventListener('click', () => MeowOnboard.act(curSvc.id));
+        const need = el('div', 'chat-need'); // 이유(또는 진행·실패) + 단추 한 줄
+        need.append(el('span', '', cv.err || (cv.stage === 'logged_out' ? tr('chat.new.login_need') : cv.desc)), g);
         card.appendChild(need);
       }
+      const instBusy = rows.some((x) => (MeowOnboard.view(x.id) || {}).stage === 'installing'); // 설치는 한 번에 하나
       for (const r of rows.filter((x) => !x.installed)) { // 설치 안 된 서비스: [설치] (공식 설치 명령), 실패하면 출력 꼬리 + 직접 설치 주소
         const b = el('div', 'chat-svc');
         const lab = el('button', 'chat-svc-b', tr('chat.svc.' + r.id)); lab.type = 'button'; lab.disabled = true;
         b.appendChild(lab);
-        const busy = st.installing === r.id;
-        const g = el('button', 'chat-btn', busy ? runTxt() : tr('chat.install.go')); g.type = 'button'; g.disabled = !!st.installing;
-        if (busy) g.dataset.inst = '1';
-        g.addEventListener('click', () => install(r.id));
+        const v = MeowOnboard.view(r.id) || { stage: 'not_installed', btn: tr('chat.install.go'), err: '', detail: '', fail: '' }; // 상태를 못 읽었어도 [설치] 는 보인다
+        const busy = v.stage === 'installing';
+        const g = el('button', 'chat-btn pri', v.btn); g.type = 'button'; g.disabled = instBusy;
+        if (busy) g.dataset.obRun = r.id;
+        g.addEventListener('click', () => MeowOnboard.act(r.id)); // 설치가 끝나면 로그인 창까지 저절로 이어진다
         b.appendChild(g);
         b.appendChild(el('div', 'chat-svc-n', tr(busy ? 'chat.install.wait' : 'chat.install.note')));
-        const fail = st.instFail[r.id];
-        if (fail != null) {
+        if (v.fail !== 'install' && v.err) b.appendChild(el('div', 'chat-svc-n', v.err));
+        if (v.fail === 'install') {
           b.appendChild(el('div', 'chat-svc-n', tr('chat.install.fail')));
-          if (fail) { const tl = el('div', 'chat-svc-n chat-addr', fail.slice(-600)); tl.style.whiteSpace = 'pre-wrap'; b.appendChild(tl); } // 설치 출력 끝부분
+          if (v.detail) { const tl = el('div', 'chat-svc-n chat-addr', v.detail.slice(-600)); tl.style.whiteSpace = 'pre-wrap'; b.appendChild(tl); } // 설치 출력 끝부분
           const m = el('button', 'chat-link', tr('chat.new.install')); m.type = 'button';
           m.addEventListener('click', () => { o.invoke('open_url', { url: INSTALL_URL[r.id] }).catch(() => { o.toast(INSTALL_URL[r.id]); }); }); // 막히면 주소를 보여 준다
           b.appendChild(m);

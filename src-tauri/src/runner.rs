@@ -2205,6 +2205,12 @@ pub struct ServiceInfo {
     installed: bool,
     logged_in: Option<bool>,
     version: Option<String>,
+    /// 연동(훅 등록·사무실 표시)이 켜져 있음
+    linked: bool,
+    /// 온보딩 단계(`onboard::Stage`) — 화면이 지금 보일 단추를 이것으로 정한다
+    stage: crate::onboard::Stage,
+    /// 자격 증명 파일 수정 시각(ms) — 다시 로그인했는지 알아보는 표식. 파일이 없는 서비스는 None
+    stamp: Option<u64>,
 }
 
 /// 실행 파일의 `--version` 첫 줄(10분 캐시, 로그에 남기지 않음).
@@ -2227,32 +2233,53 @@ fn cli_version(name: &'static str, exe: &Path) -> Option<String> {
     v
 }
 
-/// 서비스별 설치·로그인·버전.
+/// 서비스별 설치·로그인·버전·연동과 온보딩 단계.
+///
+/// # 인자
+/// - `fresh`: 캐시 없이 다시 확인(로그인 완료를 기다리는 동안) — Codex 실행 파일 찾기·Antigravity 자격 증명 확인의 캐시를 건너뛴다
 ///
 /// # 반환
-/// `[{service, installed, logged_in, version}]` (Claude·Codex·Antigravity 순). Antigravity 는 로그인 여부를 알 수 없어 `logged_in` 이 null.
+/// `[{service, installed, logged_in, version, linked, stage, stamp}]` (Claude·Codex·Antigravity 순). Antigravity 는 macOS 에서 로그인 여부를 알 수 없으면 `logged_in` 이 null.
+///
+/// # 참조
+/// `onboard::stage`, `crate::svc_linked`. UI 의 `invoke('chat_services')`(onboard.js, office/chat.js, office/team.js) 가 호출.
 #[tauri::command(async)]
-pub fn chat_services() -> Vec<ServiceInfo> {
+pub fn chat_services(fresh: Option<bool>) -> Vec<ServiceInfo> {
+    let fresh = fresh.unwrap_or(false);
     let cfg = config::load().config;
-    let claude = runner_claude::claude_exe();
-    let codex_exe = codex::cli_path();
-    let agy = runner_agy::agy_exe();
-    vec![
-        ServiceInfo {
-            service: Service::Claude,
-            installed: claude.is_some(),
-            // macOS 는 자격증명을 파일 대신 키체인에 둔다 — 항목이 있는지만 본다(비밀값은 읽지 않음)
-            logged_in: Some(config::claude_dir(&cfg).join(".credentials.json").is_file() || crate::oauth::keychain_item().is_some()),
-            version: claude.as_deref().and_then(|e| cli_version("claude", e)),
-        },
-        ServiceInfo {
-            service: Service::Codex,
-            installed: codex_exe.is_some(),
-            logged_in: Some(codex::codex_home().is_some_and(|h| h.join("auth.json").is_file())),
-            version: codex_exe.as_deref().and_then(|e| cli_version("codex", e)),
-        },
-        ServiceInfo { service: Service::Antigravity, installed: agy.is_some(), logged_in: None, version: agy.as_deref().and_then(|e| cli_version("agy", e)) },
-    ]
+    if fresh {
+        codex::forget_cli_path();
+    }
+    let mtime = |p: PathBuf| std::fs::metadata(p).ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64);
+    let claude_cred = config::claude_dir(&cfg).join(".credentials.json");
+    let codex_auth = codex::codex_home().map(|h| h.join("auth.json"));
+    // (서비스, 실행 파일, 버전 캐시 이름, 로그인 여부, 자격 증명 표식)
+    let found: [(Service, Option<PathBuf>, &'static str, Option<bool>, Option<u64>); 3] = [
+        // macOS 는 자격증명을 파일 대신 키체인에 둔다 — 항목이 있는지만 본다(비밀값은 읽지 않음)
+        (Service::Claude, runner_claude::claude_exe(), "claude", Some(claude_cred.is_file() || crate::oauth::keychain_item().is_some()), crate::cred_stamp()),
+        (Service::Codex, codex::cli_path(), "codex", Some(codex_auth.as_deref().is_some_and(Path::is_file)), codex_auth.and_then(mtime)),
+        (Service::Antigravity, runner_agy::agy_exe(), "agy", None, None),
+    ];
+    let installing = crate::install::installing();
+    let out: Vec<ServiceInfo> = found
+        .into_iter()
+        .map(|(service, exe, name, logged_in, stamp)| {
+            // Antigravity 자격 증명 확인은 프로세스를 띄우므로 설치돼 있을 때만
+            let logged_in = if service == Service::Antigravity && exe.is_some() { crate::antigravity::cli_logged_in(fresh) } else { logged_in };
+            let linked = crate::svc_linked(service, &cfg);
+            let stage = crate::onboard::stage(installing == Some(service), exe.is_some(), logged_in, linked, crate::onboard::user_off(&cfg, service));
+            ServiceInfo { service, installed: exe.is_some(), logged_in, version: exe.as_deref().and_then(|e| cli_version(name, e)), linked, stage, stamp }
+        })
+        .collect();
+    // 판정이 바뀔 때만 남긴다(로그인 대기 중 3초마다 불린다). 경로·계정은 넣지 않는다
+    static LAST: Mutex<String> = Mutex::new(String::new());
+    let line = out.iter().map(|s| format!("{}: 설치={} 로그인={:?} 연동={} → {:?}", s.service.provider(), s.installed, s.logged_in, s.linked, s.stage)).collect::<Vec<_>>().join(" · ");
+    let mut last = LAST.lock().unwrap();
+    if *last != line {
+        log::debug!("온보딩 단계 — {line}");
+        *last = line;
+    }
+    out
 }
 
 /// 실행기가 아는 세션 목록과 사무실에 띄우지 않을 열쇠(`{sessions, hidden}`).

@@ -174,10 +174,10 @@ const OfficeUsage = (() => {
   };
   /** 서비스 표시 이름 · 토큰 기록 출처 문구 */
   const SVC_NAME = { claude: 'Claude Code', chatgpt: 'ChatGPT(Codex)', antigravity: 'Antigravity' };
-  /** 로그인 안내 문구와 버튼 이름 (버튼을 눌러야만 실행한다) */
+  /** 로그인 안내: 로그인 흐름(MeowOnboard)의 서비스 id · 버튼 이름 · 설명 (버튼을 눌러야만 실행한다) */
   const LOGIN = {
-    chatgpt: { btn: 'usage.login.cliBtn', how: 'usage.login.cliHow' },
-    antigravity: { btn: 'usage.login.agyBtn', how: 'usage.login.agyHow' },
+    chatgpt: { id: 'codex', btn: 'usage.login.cliBtn', how: 'usage.login.cliHow' },
+    antigravity: { id: 'antigravity', btn: 'chat.new.login', how: 'onboard.login.desc' },
   };
 
   let root, opts, tab = 'plan', days = 7, svc = 'claude', web = null;
@@ -401,31 +401,31 @@ const OfficeUsage = (() => {
    * 버튼은 사용자가 눌러야만 실행된다(data-login). 정의되지 않은 서비스면 빈 문자열.
    * @param {string} name 서비스 이름
    * @param {string} head 머리 문구(번역된 글)
-   * @param {string} [how] 설명 사전 키(없으면 LOGIN 의 how)
+   * @param {string} [run] 앱 열기 설명 사전 키 — 있으면 로그인 대신 [Antigravity 앱 열기](IDE 가 꺼져 있을 때)
    * @returns {string} HTML 또는 빈 문자열
    * @see LOGIN, loginClick
    */
-  function loginGuide(name, head, how) {
+  function loginGuide(name, head, run) {
     const g = LOGIN[name];
     if (!g) return '';
     return `<div class="us-login"><b>${esc(head)}</b>
-      <p>${tr(how || g.how)}</p><button class="us-btn" data-login="${esc(name)}">${esc(tr(g.btn))}</button><small class="us-login-msg"></small></div>`;
+      <p>${tr(run || g.how)}</p><button class="us-btn" data-login="${esc(name)}"${run ? ' data-run="1"' : ''}>${esc(tr(run ? 'usage.login.agyBtn' : g.btn))}</button><small class="us-login-msg"></small></div>`;
   }
   /**
    * 로그인 안내의 [로그인] 단추 처리.
-   * 단추를 잠그고 provider_login 을 실행해(Tauri 밖이면 "app" 으로 간주) 안내 문구를 바꾼다. 4초 뒤 단추를 푼다.
+   * 단추를 잠그고 다른 화면과 같은 로그인 흐름(MeowOnboard.login — 로그인이 확인되면 연동까지)을, 앱 열기 단추(data-run)면 provider_login 을 실행해(Tauri 밖이면 "app" 으로 간주) 안내 문구를 바꾼다. 4초 뒤 단추를 푼다.
    * 그 뒤 3초마다(최대 3분) 오피스가 받아 둔 상태(provKey)를 보고 바뀌면 다시 그린다 — 사용자가 다시 열지 않아도 안내가 사라지게.
    * @param {HTMLButtonElement} btn 눌린 단추(data-login = 서비스 이름)
    * @returns {Promise<void>}
-   * @see Tauri 명령 provider_login
+   * @see MeowOnboard.login, Tauri 명령 provider_login
    */
   async function loginClick(btn) {
     const msg = btn.parentElement.querySelector('.us-login-msg');
     btn.disabled = true;
     try {
-      const how = opts.invoke ? await opts.invoke('provider_login', { name: btn.dataset.login }) : 'app';
-      if (msg) msg.textContent = how === 'cli' ? tr('usage.login.cliMsg') : tr('usage.login.appMsg');
-      const name = btn.dataset.login, was = provKey(name), t0 = Date.now();
+      const name = btn.dataset.login, id = LOGIN[name].id, was = provKey(name), t0 = Date.now();
+      const how = !opts.invoke ? 'app' : btn.dataset.run ? await opts.invoke('provider_login', { name }) : await MeowOnboard.login(id);
+      if (msg) msg.textContent = !how ? (MeowOnboard.view(id) || {}).err || '' : how === 'cli' ? tr('usage.login.cliMsg') : tr('usage.login.appMsg'); // 열지 못한 이유는 흐름이 갖고 있다
       const iv = setInterval(() => {
         if (!btn.isConnected || Date.now() - t0 > 180e3) return clearInterval(iv); // 다른 화면으로 갔거나 시간 초과
         if (provKey(name) !== was) { clearInterval(iv); render(); }

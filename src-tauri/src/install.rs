@@ -6,7 +6,6 @@ use crate::runner::{self, Service};
 use serde::Serialize;
 use std::io::Read;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -14,8 +13,13 @@ use std::time::{Duration, Instant};
 const LIMIT: Duration = Duration::from_secs(600);
 /// 실패 안내에 보여 줄 출력 꼬리(바이트).
 const TAIL: usize = 2048;
-/// 설치가 진행 중인지(한 번에 하나만).
-static BUSY: AtomicBool = AtomicBool::new(false);
+/// 지금 설치 중인 서비스(한 번에 하나만).
+static BUSY: Mutex<Option<Service>> = Mutex::new(None);
+
+/// 지금 설치 중인 서비스(없으면 None) — 화면 여러 곳이 같은 진행 상태를 보게 한다.
+pub fn installing() -> Option<Service> {
+    *BUSY.lock().unwrap()
+}
 
 /// 서비스별 공식 설치 명령(Windows: PowerShell, 그 밖: bash).
 fn script(svc: Service) -> &'static str {
@@ -61,11 +65,15 @@ pub struct Installed {
 /// UI 의 `invoke('svc_install')`(office/chat.js) 가 호출.
 #[tauri::command(async)]
 pub fn svc_install(service: Service) -> Result<Installed, String> {
-    if BUSY.swap(true, Ordering::SeqCst) {
-        return Err("busy".into());
+    {
+        let mut b = BUSY.lock().unwrap();
+        if b.is_some() {
+            return Err("busy".into());
+        }
+        *b = Some(service);
     }
     let r = run(service);
-    BUSY.store(false, Ordering::SeqCst);
+    *BUSY.lock().unwrap() = None;
     r
 }
 

@@ -129,6 +129,11 @@ pub struct Config {
     /// 기본값 false.
     #[serde(default)]
     pub agy_hook_defaulted: bool,
+    /// 사용자가 직접 연동을 끈 서비스("claude" | "chatgpt" | "antigravity"). 로그인 뒤 자동 연동(`onboard`)이 이 서비스는 다시 켜지 않는다.
+    ///
+    /// 기본값 빈 목록.
+    #[serde(default)]
+    pub link_off: Vec<String>,
     /// Antigravity 권한 요청 자동 수락(카드 없이). agy_hook 필요.
     ///
     /// 기본값 false.
@@ -224,6 +229,7 @@ impl Default for Config {
             codex_auto_allow: false,
             agy_hook: true,
             agy_hook_defaulted: false,
+            link_off: Vec::new(),
             agy_auto_allow: false,
             lang: default_lang(),
             trusted_dirs: Vec::new(),

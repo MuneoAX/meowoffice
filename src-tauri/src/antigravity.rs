@@ -157,6 +157,27 @@ fn parse_cmdkey(text: &str) -> bool {
     text.lines().filter(|l| l.contains(CRED_TARGET)).count() >= 2
 }
 
+/// CLI 로그인 여부(온보딩 단계 판정용). CLI 와 IDE 는 같은 OS 자격 증명 항목을 쓴다.
+///
+/// Windows 는 자격 증명 관리자 항목 유무(`fresh` 면 캐시 없이 — 로그인 완료를 기다리는 동안). macOS 는 키체인 항목이 보이면 Some(true), 안 보이면 알 수 없음(None).
+///
+/// # 참조
+/// `runner::chat_services` 가 호출.
+pub fn cli_logged_in(fresh: bool) -> Option<bool> {
+    #[cfg(windows)]
+    {
+        Some(if fresh { credential_exists() } else { credential_exists_cached() })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = fresh;
+        // shortcut: 키체인 항목 이름(서비스 gemini·계정 antigravity)은 Windows 항목 이름에서 미룬 것 — 없다고 로그아웃으로 단정하지 않는다. 실제 맥에서 이름이 확인되면 Some(false) 도 돌려줄 것
+        let (svc, acct) = CRED_TARGET.split_once(':')?;
+        let found = std::process::Command::new("/usr/bin/security").args(["find-generic-password", "-s", svc, "-a", acct]).output().is_ok_and(|o| o.status.success());
+        found.then_some(true)
+    }
+}
+
 /// `credential_exists` 결과를 60초(`OK_TTL`) 캐시해 돌려준다 (cmdkey 호출은 프로세스 생성이라 비싸다).
 ///
 /// `RUNNING` 자물쇠로 cmdkey 를 동시에 여러 번 띄우지 않게 한다.

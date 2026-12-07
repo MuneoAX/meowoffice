@@ -45,6 +45,7 @@ mod jobobj;
 mod local;
 mod mcpreg;
 mod oauth;
+mod onboard;
 mod office;
 mod permit;
 mod provider_hook;
@@ -2197,11 +2198,20 @@ fn set_provider_on(name: String, on: bool) -> Result<(), String> {
     let loaded = config::load();
     let mut c = loaded.config;
     let mut list = c.providers_on.take().unwrap_or_default();
+    let was = list.contains(&name);
     list.retain(|x| x != &name);
     if on {
-        list.push(name);
+        list.push(name.clone());
     }
     c.providers_on = Some(list);
+    // 켜져 있던 것을 끄면 "사용자가 끔"으로 기억(자동 연동이 다시 켜지 않게), 켜면 훅도 켜져 있을 때만 지운다. 처음 옮겨 적는 꺼짐(원래 없던 것)은 기억하지 않는다
+    let (svc, hook_on) = if name == "chatgpt" { (runner::Service::Codex, c.codex_hook) } else { (runner::Service::Antigravity, c.agy_hook) };
+    if was && !on {
+        onboard::mark(&mut c, svc, true);
+    } else if on && hook_on {
+        onboard::mark(&mut c, svc, false);
+    }
+    log::debug!("{name} 사무실 표시: {was} → {on} · 사용자가 끔 기억={}", onboard::user_off(&c, svc));
     config::save(&loaded.path, &c).map_err(|e| e.to_string())
 }
 
@@ -2472,9 +2482,17 @@ fn set_provider_hook(name: String, enabled: bool, auto_allow: bool) -> Result<Pr
     if enabled && c.hook_token.is_empty() {
         c.hook_token = config::new_token();
     }
+    let (svc, was) = match p {
+        provider_hook::Provider::Codex => (runner::Service::Codex, c.codex_hook),
+        provider_hook::Provider::Agy => (runner::Service::Antigravity, c.agy_hook),
+    };
     match p {
         provider_hook::Provider::Codex => (c.codex_hook, c.codex_auto_allow) = (enabled, auto_allow && enabled),
         provider_hook::Provider::Agy => (c.agy_hook, c.agy_auto_allow) = (enabled, auto_allow && enabled),
+    }
+    // 켜져 있던 연동을 끄면 "사용자가 끔"으로 기억, 켜면 지운다(로그인 뒤 자동 연동 판정에 씀)
+    if enabled || was {
+        onboard::mark(&mut c, svc, !enabled);
     }
     let mut warning = None;
     if enabled {
@@ -2598,15 +2616,103 @@ fn provider_login(name: String) -> Result<&'static str, String> {
                 Ok("app")
             }
         }
-        "antigravity" => {
-            // 설치 폴더를 못 찾으면(다른 위치에 설치) 예전처럼 링크로
-            if antigravity::open_app().is_err() {
-                open_link("antigravity://")?;
-            }
-            Ok("app")
-        }
+        "antigravity" => open_agy_app().map(|()| "app"),
         _ => Err(i18n::t("err.unknown_service").into()),
     }
+}
+
+/// Antigravity IDE 를 연다. 설치 폴더를 못 찾으면(다른 위치에 설치) 링크로.
+///
+/// # 참조
+/// `provider_login`·`onboard_login` 이 호출.
+fn open_agy_app() -> Result<(), String> {
+    if antigravity::open_app().is_err() {
+        open_link("antigravity://")?;
+    }
+    Ok(())
+}
+
+/// 이 서비스의 연동이 켜져 있는지 — Claude Code: 연동 설정 + settings.json 에 훅 있음, Codex·Antigravity: 사무실 표시 + 훅 연동.
+///
+/// # 참조
+/// `provider_hook_state`, `hook::installed`. `runner::chat_services`·`onboard_link` 가 호출.
+fn svc_linked(svc: runner::Service, c: &config::Config) -> bool {
+    let shown = |n: &str| c.providers_on.as_ref().is_some_and(|l| l.iter().any(|x| x == n));
+    match svc {
+        runner::Service::Claude => c.permission_hook && hook::installed(&config::claude_dir(c)),
+        runner::Service::Codex => shown("chatgpt") && provider_hook_state(provider_hook::Provider::Codex, c).enabled,
+        runner::Service::Antigravity => shown("antigravity") && provider_hook_state(provider_hook::Provider::Agy, c).enabled,
+    }
+}
+
+/// 온보딩의 [로그인] — 서비스가 주는 로그인 수단을 띄운다(사용자가 누르거나, 누른 설치가 끝났을 때만).
+/// Claude Code: 새 콘솔의 `claude auth login`. Codex: 새 콘솔의 `codex login`(CLI 를 못 찾으면 Codex 앱). Antigravity: 새 콘솔의 `agy acp --login`(CLI 가 없으면 IDE 열기).
+/// `provider_login` 과 달리 사무실 표시가 꺼져 있어도 된다(로그인이 먼저, 연동은 그다음 단계).
+///
+/// # 반환
+/// `Ok("cli")`(콘솔에서 로그인 실행) 또는 `Ok("app")`(앱을 엶). Claude Code 를 못 찾으면 `Err("not_installed")`, 실행 실패는 오류 문자열.
+///
+/// # 참조
+/// `claude_login`, `codex::spawn_login`, `agy_login`, `open_agy_app`. UI 의 `invoke('onboard_login')`(onboard.js) 가 호출.
+#[tauri::command(async)] // 메인 스레드 밖에서(macOS 는 osascript 결과를 기다림)
+fn onboard_login(service: runner::Service) -> Result<&'static str, String> {
+    let how = match service {
+        runner::Service::Claude => claude_login().map(|()| "cli"),
+        runner::Service::Codex => codex::spawn_login().and_then(|cli| {
+            if !cli {
+                open_link("codex://")?;
+            }
+            Ok(if cli { "cli" } else { "app" })
+        }),
+        runner::Service::Antigravity => match agy_login() {
+            Err(e) if e == "not_installed" => open_agy_app().map(|()| "app"),
+            r => r.map(|()| "cli"),
+        },
+    };
+    log::debug!("온보딩 로그인({}): {}", service.provider(), how.as_ref().map_or("실패", |h| *h));
+    how
+}
+
+/// 온보딩의 연동 켜기 — Claude Code: 연동 설정 켜고 settings.json 에 훅 등록, Codex·Antigravity: 사무실 표시 + 훅 연동(자동 수락은 그대로).
+/// 로그인이 확인된 뒤 자동으로(`force` false) 부를 때는 사용자가 직접 끈 서비스를 건드리지 않는다. 사용자가 [연동 켜기] 를 누르면(`force` true) 켜고 그 기억을 지운다.
+///
+/// # 반환
+/// 끝난 뒤 연동이 켜져 있으면 true(사용자가 꺼 두어 건너뛰면 false). 훅 파일 수정·저장 실패는 오류 문자열.
+///
+/// # 참조
+/// `onboard::user_off`, `svc_linked`, `hook::apply`, `set_provider_on`, `set_provider_hook`. UI 의 `invoke('onboard_link')`(onboard.js) 가 호출.
+#[tauri::command(async)]
+fn onboard_link(app: AppHandle, service: runner::Service, force: bool) -> Result<bool, String> {
+    let loaded = config::load();
+    let mut c = loaded.config;
+    let (linked, off) = (svc_linked(service, &c), onboard::user_off(&c, service));
+    let go = !linked && (force || !off);
+    log::debug!("온보딩 연동({}): 직접 누름={force} 이미 연동={linked} 사용자가 끔={off} → {}", service.provider(), if go { "켠다" } else { "그대로" });
+    if !go {
+        return Ok(linked);
+    }
+    match service {
+        runner::Service::Claude => {
+            c.permission_hook = true;
+            if c.hook_token.is_empty() {
+                c.hook_token = config::new_token();
+            }
+            onboard::mark(&mut c, service, false);
+            hook::apply(&config::claude_dir(&c), true, c.hook_port, &c.hook_token).map_err(|e| {
+                log::error!("Claude Code 훅 적용 실패: {e}");
+                i18n::tf("err.claude_settings", &[("e", &e.to_string())])
+            })?;
+            config::save(&loaded.path, &c).map_err(|e| e.to_string())?;
+            sync_notify(&app);
+        }
+        runner::Service::Codex | runner::Service::Antigravity => {
+            let auto = if service == runner::Service::Codex { c.codex_auto_allow } else { c.agy_auto_allow };
+            // 훅부터: 실패하면(설정 폴더 없음 등) 사무실 표시도 켜지 않고 오류로 돌려 다시 시도하게
+            set_provider_hook(service.provider().into(), true, auto)?;
+            set_provider_on(service.provider().into(), true)?;
+        }
+    }
+    Ok(true)
 }
 
 /// 클라우드·원격 세션 목록을 돌려준다.
@@ -2807,6 +2913,10 @@ fn save_config(
     c.alerts = !all_off("remote");
     c.local_alerts = !all_off("local");
     c.muted_alert_kinds = muted;
+    // 켜져 있던 Claude Code 연동을 끄면 "사용자가 끔"으로 기억, 켜면 지운다(로그인 뒤 자동 연동 판정에 씀)
+    if permission_hook || c.permission_hook {
+        onboard::mark(&mut c, runner::Service::Claude, !permission_hook);
+    }
     c.permission_hook = permission_hook;
     c.auto_allow = auto_allow;
     c.open_in_desktop = open_in_desktop;
@@ -3307,8 +3417,7 @@ fn open_local_session(id: String, cwd: String, active: bool, tool: Option<String
 /// 실행을 시작했으면 `Ok(())`. claude 를 찾지 못하면 `Err("not_installed")`, 실행 실패(macOS 는 Terminal 자동화 거부 포함)는 오류 문자열.
 ///
 /// # 참조
-/// `find_claude`(Windows), `runner_claude::claude_exe`·`shellpath::run_in_terminal`(macOS). UI 의 `invoke('claude_login')`(office/appbits.js) 가 호출.
-#[tauri::command(async)] // 메인 스레드 밖에서(macOS 는 osascript 결과를 기다림)
+/// `find_claude`(Windows), `runner_claude::claude_exe`·`shellpath::run_in_terminal`(macOS). `onboard_login` 이 호출(메인 스레드 밖 — macOS 는 osascript 결과를 기다림).
 fn claude_login() -> Result<(), String> {
     let cfg = config::load().config;
     // 설정에서 디렉터리를 바꿨으면 로그인 결과도 그곳에 저장되도록.
@@ -3371,8 +3480,7 @@ fn find_claude() -> Option<std::path::PathBuf> {
 /// 실행을 시작했으면 `Ok(())`. agy 를 찾지 못하면 `Err("not_installed")`, 실행 실패는 오류 문자열.
 ///
 /// # 참조
-/// `runner_agy::agy_exe`, `shellpath::run_in_terminal`(macOS). UI 의 `invoke('agy_login')`(office/chat.js) 가 호출.
-#[tauri::command(async)]
+/// `runner_agy::agy_exe`, `shellpath::run_in_terminal`(macOS). `onboard_login` 이 호출.
 fn agy_login() -> Result<(), String> {
     let exe = runner_agy::agy_exe().ok_or("not_installed")?;
     let dir = applog::dir().with_file_name("agy-login");
@@ -3397,8 +3505,7 @@ fn agy_login() -> Result<(), String> {
 /// Claude 폴더의 `.credentials.json` 수정 시각, 파일이 없으면 키체인 항목의 mdat(UNIX epoch 기준 밀리초). 둘 다 못 읽으면 `null`.
 ///
 /// # 참조
-/// UI 의 `invoke('cred_stamp')`(office/appbits.js) 가 2초마다 호출. `oauth::keychain_item`·`oauth::mdat_ms`.
-#[tauri::command]
+/// `oauth::keychain_item`·`oauth::mdat_ms`. `runner::chat_services` 가 호출(다시 로그인했는지 알아보는 표식).
 fn cred_stamp() -> Option<u64> {
     let path = config::claude_dir(&config::load().config).join(".credentials.json");
     let file = std::fs::metadata(path).ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64);
@@ -4052,10 +4159,9 @@ fn main() {
             quit_app,
             open_url,
             open_local_session,
-            claude_login,
-            agy_login,
+            onboard_login,
+            onboard_link,
             install::svc_install,
-            cred_stamp,
             get_alerts,
             dismiss_alert,
             expire_alert,

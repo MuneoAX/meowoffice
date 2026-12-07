@@ -97,7 +97,6 @@ I18N.add('ko', {
   "usage.lim.weekly_all": "주간 · 전체 모델",
   "usage.loading": "불러오는 중…",
   "usage.login.agyBtn": "Antigravity 앱 열기",
-  "usage.login.agyHow": "버튼을 누르면 Antigravity 앱을 엽니다. 앱에서 Google 계정으로 로그인하세요.",
   "usage.login.agyRun": "버튼을 누르면 Antigravity 를 엽니다. 켜지면 사용 한도가 저절로 나타나요.",
   "usage.login.appMsg": "앱을 열었어요. 필요하면 앱에서 로그인하세요. 준비되면 이 화면이 저절로 바뀌어요.",
   "usage.login.cliBtn": "Codex 로그인",

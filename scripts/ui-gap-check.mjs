@@ -25,7 +25,7 @@ const server = http.createServer((q, r) => {
 await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
 const BASE = `http://127.0.0.1:${server.address().port}`;
 
-/** 브라우저 안: 가짜 Tauri (화면을 채울 만큼의 시험 값). opt.plain = 가짜 Tauri 없이 시연 화면, opt.svc 'mixed' = 로그인 안 됨·설치 안 됨, opt.tour = 처음 안내를 띄움, opt.notes = 업데이트 내역 창을 띄움, opt.team = 끝난 팀 방 하나(회의록 포함) */
+/** 브라우저 안: 가짜 Tauri (화면을 채울 만큼의 시험 값). opt.plain = 가짜 Tauri 없이 시연 화면, opt.svc 'mixed' = 로그인 안 됨·설치 안 됨, 'stages' = 서비스마다 다른 온보딩 단계(설치는 실패·로그인 창은 열림으로 답한다), opt.tour = 처음 안내를 띄움, opt.notes = 업데이트 내역 창을 띄움, opt.team = 끝난 팀 방 하나(회의록 포함) */
 function fake(opt) {
   try { localStorage.setItem('meow.lang', opt.lang || 'ko'); if (!opt.tour) localStorage.setItem('office.tour', 'done'); } catch (e) { /* 무시 */ }
   if (opt.plain) return; // 가짜 Tauri 없이: 화면에 든 시연 값으로 (알림 창·설정·사용량 상세)
@@ -38,10 +38,13 @@ function fake(opt) {
   const notes = { version: '9.9.9', notes: '## 새 기능\n- **간격** 정리\n- 확인 창 색\n## 고친 것\n- 좁은 창 겹침' };
   const data = {
     chat_services: opt.svc === 'mixed'
-      ? [{ service: 'claude', installed: true, logged_in: false }, { service: 'codex', installed: false, logged_in: null }, { service: 'antigravity', installed: false, logged_in: null }]
-      : [{ service: 'claude', installed: true, logged_in: true }, { service: 'codex', installed: true, logged_in: true }, { service: 'antigravity', installed: true, logged_in: null }],
+      ? [{ service: 'claude', installed: true, logged_in: false, stage: 'logged_out' }, { service: 'codex', installed: false, logged_in: null, stage: 'not_installed' }, { service: 'antigravity', installed: false, logged_in: null, stage: 'not_installed' }]
+      : opt.svc === 'stages'
+        ? [{ service: 'claude', installed: true, logged_in: false, stage: 'logged_out' }, { service: 'codex', installed: false, logged_in: null, stage: 'not_installed' }, { service: 'antigravity', installed: true, logged_in: true, stage: 'user_off' }]
+        : [{ service: 'claude', installed: true, logged_in: true, linked: true, stage: 'linked' }, { service: 'codex', installed: true, logged_in: true, stage: 'link_off' }, { service: 'antigravity', installed: true, logged_in: null, linked: true, stage: 'linked' }],
+    svc_install: { ok: false, tail: 'curl: (6) Could not resolve host: example.invalid' }, onboard_login: 'cli', onboard_link: true,
     skill_presets: ['status-report', 'copywriting', 'write-spec', 'svg-diagram', 'draft-response', 'variance-analysis', 'onboarding', 'review-contract', 'summarize-meeting'].map((id) => ({ id, body: '…' })),
-    get_config: {}, get_cloud: [], get_permits: [],
+    get_config: {}, get_cloud: [], get_permits: [], get_web_services: [],
     team_store_load: !opt.team ? null : JSON.stringify({ savedAt: Date.now(), rooms: [{ id: 't1', ended: true, createdAt: Date.now(), lastAt: Date.now(), parts: [{ key: 'L:res1', service: 'claude', name: '나비' }, { key: 'L:m1', service: 'codex', name: '모네' }],
       log: [{ who: 0, text: '배포 일정을 정해요. 금요일이 어때요?', at: Date.now() }, { who: 1, text: '검수가 남아 월요일이 안전해요.', at: Date.now() }],
       minutes: [{ at: Date.now(), by: '나비', svc: 'claude', file: 'C:/x/회의록-1.md', pos: 2, text: '## 요약\n배포 일정을 정했다.\n\n## 결정\n- 월요일에 배포한다\n- 검수는 금요일까지\n\n## 할 일\n- 나비: 검수 목록\n\n## 남은 쟁점\n없음' }] }] }),
@@ -133,6 +136,16 @@ const SCENES = [
     await p.locator('.chat-modal select.chat-in').first().selectOption('custom'); await p.waitForTimeout(300); await check('resident-custom');
   }],
   ['new-chat-mixed', OFFICE, { svc: 'mixed' }, async (p, check) => { await p.evaluate(() => OfficeChat.openNew()); await p.waitForTimeout(1200); await check('login-install'); }],
+  ['onboard', OFFICE, { svc: 'stages' }, async (p, check) => { // 설정 › AI 서비스 맨 위 카드: 로그인 필요 · 설치 필요 · 직접 끔, 그리고 설치 실패 · 로그인 기다림
+    await click(p, '.sb-rep'); await p.waitForTimeout(800);
+    for (const pane of ['claude', 'chatgpt', 'antigravity']) { await click(p, `.set-nav button[data-pane="${pane}"]`); await p.waitForTimeout(400); await check(pane); }
+    await click(p, '.set-nav button[data-pane="chatgpt"]'); await click(p, '#ob-chatgpt [data-ob]'); await p.waitForTimeout(600); await check('install-fail');
+    await click(p, '.set-nav button[data-pane="claude"]'); await click(p, '#ob-claude [data-ob]'); await p.waitForTimeout(600); await check('login-wait');
+  }],
+  ['onboard-done', OFFICE, {}, async (p, check) => { // 연동됨 · 연동 전(연동하기) · 로그인 여부 모름
+    await click(p, '.sb-rep'); await p.waitForTimeout(800);
+    for (const pane of ['claude', 'chatgpt', 'antigravity']) { await click(p, `.set-nav button[data-pane="${pane}"]`); await p.waitForTimeout(400); await check(pane); }
+  }],
   ['dock', OFFICE, {}, async (p, check) => {
     for (const tab of ['chat', 'info', 'jobs']) { await p.evaluate((t) => OfficeChat.show('L:res1', t), tab); await p.waitForTimeout(1200); await check(tab); }
     await click(p, '.res-pane .chat-btn', '+'); await p.waitForTimeout(300); await check('job-form');
