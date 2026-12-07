@@ -19,7 +19,7 @@ const OfficeCatPreview = (() => {
    * @returns {{show: function(HTMLCanvasElement, string): void, set: function(string): void, hide: function(): void, turn: function(number, number): void}}
    */
   function create(scene) {
-    let cat = null, canvas = null, ctx = null, rtt = null, cam = null, light = null, key = null, stool = null, obs = null, busy = false, last = 0, angle = 0, img = null, pitch = 0.16, hold = 0; // pitch: 카메라 올려다보는 각(rad), hold: 손으로 돌린 뒤 저절로 돌기를 쉬는 남은 시간(초)
+    let wanted = '', cat = null, canvas = null, ctx = null, rtt = null, cam = null, light = null, key = null, stool = null, obs = null, busy = false, last = 0, angle = 0, img = null, pitch = 0.16, hold = 0; // pitch: 카메라 올려다보는 각(rad), hold: 손으로 돌린 뒤 저절로 돌기를 쉬는 남은 시간(초)
     const excluded = []; // [조명, 메시] — 닫을 때 되돌린다
     const swapped = []; // [메시, 원래 재질, 미리보기용 사본] — 고양이를 치울 때 되돌린다
     /**
@@ -53,6 +53,8 @@ const OfficeCatPreview = (() => {
       if (!rtt) return;
       dropCat();
       const any = !breed; // '아무나': 어느 고양이인지 모르는 회색 실루엣(물음표 밑에 깔린다)
+      // 품종 모델이 아직 덜 불러와졌으면 일반형(옛 모양)으로 대신 나온다 — 다 불러오면 다시 그리게 기억해 둔다
+      wanted = breed && typeof CatModel !== 'undefined' && !CatModel.breeds().includes(breed) ? breed : '';
       if (typeof CatModel !== 'undefined' && CatModel.ready()) {
         cat = OfficeCat.create(scene, { id: '__preview', breed: breed || 'korean_cheese' });
         cat.root.position.copyFrom(SPOT);
@@ -118,6 +120,12 @@ const OfficeCatPreview = (() => {
         const dt = Math.min(0.1, scene.getEngine().getDeltaTime() / 1000);
         if (hold > 0) hold -= dt; else angle += dt * 0.9; // 약 7초에 한 바퀴 (손으로 돌린 직후에는 잠깐 멈춘다)
         if (cat) { cat.heading = angle; cat.root.rotation.y = angle; cat.root.position.x = SPOT.x; cat.root.position.z = SPOT.z; OfficeCat.update(cat, dt); cat.root.rotation.y = angle; }
+        if (wanted && CatModel.breeds().includes(wanted)) { set(wanted); return; }
+        // 품종 무늬는 고양이를 만든 뒤에 늦게 끼워질 수 있다 — 사본이 옛(빈) 텍스처를 쥐고 실루엣으로 남지 않게 원본을 따라간다
+        for (const [, orig, copy] of swapped) {
+          const tex = orig.diffuseTexture || orig.albedoTexture || null;
+          if (copy.diffuseTexture !== tex && !copy.disableLighting) copy.diffuseTexture = tex;
+        }
         stool.rotation.y = angle;
       });
       rtt.onAfterRenderObservable.add(() => {
@@ -156,7 +164,7 @@ const OfficeCatPreview = (() => {
      */
     function turn(dx, dy) {
       if (!rtt) return;
-      angle += dx * 0.012; // 끄는 쪽으로 고양이 앞면이 따라온다
+      angle -= dx * 0.012; // 끄는 쪽으로 고양이 앞면이 따라온다(마우스를 오른쪽으로 끌면 오른쪽으로 돈다)
       pitch = Math.max(-0.15, Math.min(0.9, pitch + dy * 0.006));
       hold = 2.5;
       aim();
@@ -167,6 +175,7 @@ const OfficeCatPreview = (() => {
      */
     function hide() {
       if (!rtt) return;
+      wanted = '';
       if (obs) { scene.onBeforeRenderObservable.remove(obs); obs = null; }
       dropCat();
       const i = scene.customRenderTargets.indexOf(rtt);
