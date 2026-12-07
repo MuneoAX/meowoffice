@@ -74,6 +74,14 @@ for (const file of files) {
     problem("7 비다양체 모서리(면 3개 이상이 맞닿음)", [...edges.values()].filter((n) => n > 2).length);
     const openComps = [...comp.values()].filter((c) => c.open).length;
     problem("7 의도 밖 열린 조각", ext.open != null ? Math.max(0, openComps - ext.open) : openComps, `열린 조각 ${openComps}개[${[...comp.values()].filter((c) => c.open).map((c) => c.tris.length).join(" ")}], 의도 ${ext.open ?? "?"}개(눈 가장자리, 머리 속에서 잘라 낸 뿌리, 귀 구멍 테와 귓속)`);
+    // 의도한 열린 조각이라도 그 열린 모서리는 머리 속에 묻혀 있어야 한다(잘라 낸 뿌리). 머리 겉면에서 4mm 넘게 밖에 있는 열린 모서리는 눈에 보이는 구멍이다(눈 가장자리는 겉면 2mm 위라 걸리지 않는다)
+    const head = closed.filter((c) => /Head$/.test(c.main)).sort((a, b) => b.tris.length - a.tris.length)[0];
+    if (head) {
+      const wrep = new Int32Array(wmap.size); for (let i = nv - 1; i >= 0; i--) wrep[wid[i]] = i;
+      const hc = [0, 1, 2].map((k) => head.verts.reduce((s, i) => s + P[i * 3 + k], 0) / head.verts.length); let holes = 0;
+      for (const [ek, n] of edges) { if (n !== 1) continue; const [a, b] = ek.split(",").map((x) => pos(wrep[+x])), m = a.map((v, k) => (v + b[k]) / 2), d = Math.hypot(...sub(m, hc)); if (!inside(m, head) && !inside(m.map((v, k) => v + (hc[k] - v) * 0.004 / d), head)) holes++; }
+      problem("7 머리 밖으로 드러난 열린 모서리(구멍)", holes);
+    }
     // 리깅
     if (J) {
       let sumBad = 0, zero = 0, cross2 = 0, asym = 0; const byPos = new Map();

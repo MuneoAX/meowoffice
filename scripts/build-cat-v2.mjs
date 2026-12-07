@@ -117,7 +117,7 @@ const CELL = {
  */
 const G = {
   head: { cy: 0.622, cz: 0.0065, rx: 0.317, ryU: 0.245, ryD: 0.25, rzF: 0.259, rzB: 0.293, eN: 0.95, eND: 0.8288, eE: 0.75, eEB: 1, cheek: 0.0025, tilt: 0.0825, plan: 0.35, sh: 0.06, shY: 0.4, crown: 0.01 },
-  ear: { bx: 0.156, by: 0.733, bz: -0.0065, tx: 0.265, ty: 0.99, tz: 0.035, w: 0.193, t: 0.214, pow: 0.5375, flat: 0.2838, powT: 0.3849, bend: [-0.0165, 0, -0.006], yaw: 0.38, rim: [0.635, 0.12, 0.7775, 0.45, -0.03, 0.1975, 0.314, 0.04], bowl: 0.35, lip: 0.12, flF: 0.1 },
+  ear: { bx: 0.156, by: 0.733, bz: -0.0065, tx: 0.265, ty: 0.99, tz: 0.035, w: 0.193, t: 0.214, pow: 0.5375, flat: 0.2838, powT: 0.3849, bend: [-0.0165, 0, -0.006], yaw: 0.38, rim: [0.635, 0.16, 0.7775, 0.45, -0.03, 0.1975, 0.324, 0.04], bowl: 0.5, lip: 0.12, flF: 0.1 },
   eye: { x: 0.155, y: -0.044, rx: 0.089, ry: 0.0955 },
   face: { noseY: -0.11, noseOut: 0.001, noseR: [0.03, 0.015, 0.02], muzX: 0.016, muzY: -0.137, muzOut: 0.004, muzR: [0.019, 0.018, 0.02] },
   whisker: [[0.2375, 0.52, 0.13, 0.346, 0.518, 0.037], [0.2275, 0.495, 0.1355, 0.32, 0.457, 0.05], [0.1905, 0.4805, 0.147, 0.275, 0.418, 0.073]], whiskerR: 0.014,
@@ -198,7 +198,7 @@ function build(v) {
   /** 플레어: 겉면에서 R 안쪽 높이의 살을 겉면을 따라 바깥(축 반대쪽)으로 벌려(4분원 필렛) 겉면에 접하게 한다. axis = 조각 축 위의 가까운 점 */
   const flare = (p, { up: hh, n }, axis, R) => { if (hh >= R) return p; let dir = sub(p, axis); dir = sub(dir, mul(n, dot(dir, n))); const t = R - Math.max(0, hh); return add(p, mul(norm(dir), R - Math.sqrt(Math.max(0, R * R - t * t)))); };
   // 귀 밑단 플레어: 겉면에서 FL 안쪽 높이는 귀 살을 머리 겉면을 따라 바깥으로 벌려(4분원 필렛) 겉면에 접하게 붙인다 — 이음선에 꺾인 그늘이 생기지 않는다
-  const FL = 0.04, flAt = (a) => FL * (1 - (1 - G.ear.flF) * Math.max(smooth(0, 0.5, Math.sin(a * TAU)), smooth(0.2, -0.6, Math.cos(a * TAU)))); // 앞면과 안쪽(가운데선 쪽)은 작게 벌린다(flF 배): 머리 위 둥근 면이 귀 뿌리 앞을 가리고, 두 귀의 밑단이 가운데서 만나 V 골을 만들지 않게
+  const FL = 0.04, flAt = (a) => FL * (1 - (1 - (v.fold ? 1 : G.ear.flF)) * Math.max(smooth(0, 0.5, Math.sin(a * TAU)), smooth(0.2, -0.6, Math.cos(a * TAU)))); // 앞면과 안쪽(가운데선 쪽)은 작게 벌린다(flF 배): 머리 위 둥근 면이 귀 뿌리 앞을 가리고, 두 귀의 밑단이 가운데서 만나 V 골을 만들지 않게. 접힌귀는 줄이지 않는다(머리 위로 누운 귀와 머리 사이에 틈이 비친다)
   // 밑단 내리기: 귀 뿌리 둘레(b = 0)가 머리 옆·뒤에서는 겉면 위에 뜬다(머리가 둥글게 내려가서). 뜬 만큼 + 3mm 를 머리 법선 반대로 내리고, 위로 갈수록(b 0.25 까지) 덜 내린다
   const drops = new Map(), drop = (a) => { if (!drops.has(a)) { const at = headAt(earRaw(a, 0)); drops.set(a, mul(at.n, -Math.max(0, at.up + 0.003))); } return drops.get(a); };
   const earP = (a, b, k = 1) => { const p = add(earRaw(a, b), mul(drop(a), smooth(0.25, 0, b))); return k ? lerp(p, flare(p, headAt(p), eAxis(b * (2 - b)), flAt(a)), k) : p; }; // k = 플레어를 얼마나 적용할지
@@ -433,7 +433,7 @@ function mesh(parts, boneIndex) {
     const flip = part.oneSign ? out(rawN(...part.oneSign), ...part.oneSign) : 0;
     for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) {
       const a = i / nu, b = j / nv, p = P(a, b), bb = Math.min(1 - 0.02, Math.max(0.02, b)); // 극점에선 둘레 기울기가 0 이라 조금 안쪽에서 잰다
-      let n = rawN(a, bb);
+      let n = rawN(part.oneSign ? Math.min(1 - E, Math.max(E, a)) : a, bb); // 귓속 조각의 가장자리는 조각 안쪽에서만 잰다(밖은 귀 앞면이라 벽 법선이 틀어진다)
       if ((flip || out(n, a, bb)) < 0) n = mul(n, -1);
       if (part.blendN) { const [n2, w] = part.blendN(p, a); n = norm(lerp(n, n2, w)); }
       pos.push(...p); nor.push(...n);
@@ -451,7 +451,7 @@ function mesh(parts, boneIndex) {
         if (Math.hypot(...fn) < 1e-12 || near(t[0], t[1]) || near(t[1], t[2]) || near(t[0], t[2])) continue; // 극점·모서리의 넓이 0 삼각형
         if (headTris && t.every(buried)) { cut = true; continue; } // 머리 속에 묻혀 밖에서 안 보이는 면
         const vn = add(add(nor.slice(t[0] * 3, t[0] * 3 + 3), nor.slice(t[1] * 3, t[1] * 3 + 3)), nor.slice(t[2] * 3, t[2] * 3 + 3));
-        idx.push(...(dot(fn, vn) < 0 ? [t[0], t[2], t[1]] : t)); // 앞면이 바깥을 보게
+        idx.push(...((flip ? flip < 0 : dot(fn, vn) < 0) ? [t[0], t[2], t[1]] : t)); // 앞면이 바깥을 보게. 방향을 한 곳에서 정한 조각(oneSign)은 격자 순서대로 — 구멍의 짧은 벽은 정점 법선이 면과 거의 직각이라 법선으로 고르면 뒤집힌다
       }
     }
     if (cut) open++;
