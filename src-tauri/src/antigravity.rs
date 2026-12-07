@@ -228,7 +228,7 @@ struct Hub {
 /// `parse_hub`, `pid_alive`. `fetch_remote_uncached`·`probe_health` 가 호출. 읽는 파일: daemon/hub_*.json
 fn find_hubs(dir: &Path) -> Vec<Hub> {
     let Ok(rd) = std::fs::read_dir(dir.join("daemon")) else {
-        log::debug!("agy hub 파일: daemon 폴더 없음");
+        log_changed("hubs", "agy hub 파일: daemon 폴더 없음".into());
         return vec![];
     };
     let mut files: Vec<(std::time::SystemTime, PathBuf)> = rd
@@ -248,9 +248,25 @@ fn find_hubs(dir: &Path) -> Vec<Hub> {
     }
     // 포트·lsVersion 만 남긴다(CSRF 는 절대 남기지 않음)
     let info: Vec<String> = live.iter().map(|h| format!("{}/{}", h.port, h.ls_version)).collect();
-    log::debug!("agy hub 파일 {n}개: 해석 실패 {bad}, pid 죽음 {dead}, 살아 있음 {} (포트/lsVersion {info:?})", live.len());
+    log_changed("hubs", format!("agy hub 파일 {n}개: 해석 실패 {bad}, pid 죽음 {dead}, 살아 있음 {} (포트/lsVersion {info:?})", live.len()));
     live.truncate(4);
     live
+}
+
+/// 같은 `key` 의 직전 줄과 다를 때만 debug 로그를 남긴다 (15초·60초 주기 조회가 같은 줄을 하루 수천 번 쓰지 않게).
+///
+/// # 참조
+/// `find_hubs`·`fetch_remote_uncached`·`parse_quota_summary`·`cli_fill` 이 호출.
+fn log_changed(key: &'static str, line: String) {
+    /// 키별 마지막으로 남긴 줄.
+    static LAST: Mutex<Vec<(&str, String)>> = Mutex::new(Vec::new());
+    let Ok(mut g) = LAST.lock() else { return };
+    match g.iter_mut().find(|(k, _)| *k == key) {
+        Some((_, l)) if *l == line => return,
+        Some((_, l)) => *l = line.clone(),
+        None => g.push((key, line.clone())),
+    }
+    log::debug!("{line}");
 }
 
 /// hub 파일을 쓸 수 없는 까닭 (`find_hubs` 가 개수를 로그에 남긴다).
@@ -428,7 +444,7 @@ fn fetch_remote_uncached(dir: &Path) -> (Remote, Duration) {
     let hubs = find_hubs(dir);
     // 폴더 이름만 남긴다(전체 경로엔 사용자 이름이 들어 있음)
     let folder = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    log::debug!("agy 원격 조회: 폴더 ~/.gemini/{folder}, 살아 있는 hub {}개", hubs.len());
+    log_changed("remote", format!("agy 원격 조회: 폴더 ~/.gemini/{folder}, 살아 있는 hub {}개", hubs.len()));
     if hubs.is_empty() {
         r.error = i18n::t("agy.err.not_running").into();
         // hub 찾기는 폴더 훑기뿐이라 짧게 — IDE 를 켜면 몇 초 안에 사용량이 뜨게
@@ -465,7 +481,7 @@ fn fetch_remote_uncached(dir: &Path) -> (Remote, Duration) {
     if !matches!(status, Err(CallErr::Net)) {
         for m in ["RetrieveUserQuotaSummary", "GetUserQuotaSummary"] {
             let sum = ls_call(&hub, m);
-            log::debug!("agy 쿼터 요약 {m}: {}", if let Err(e) = &sum { format!("{e:?}") } else { "응답".into() });
+            log_changed(m, format!("agy 쿼터 요약 {m}: {}", if let Err(e) = &sum { format!("{e:?}") } else { "응답".into() }));
             match sum {
                 Ok(v) => {
                     r.limits = merge_limits(parse_quota_summary(&v), std::mem::take(&mut r.limits));
@@ -480,7 +496,7 @@ fn fetch_remote_uncached(dir: &Path) -> (Remote, Duration) {
         r.error =
             if status.is_err() { i18n::t("agy.err.no_response") } else { i18n::t("agy.err.no_limits") }.into();
     }
-    log::debug!("agy 원격 조회 결과: 상태 응답 {}, 로그인 {}, 요금제 '{}', 한도 {}개", status.is_ok(), r.signed_in, r.plan, r.limits.len());
+    log_changed("result", format!("agy 원격 조회 결과: 상태 응답 {}, 로그인 {}, 요금제 '{}', 한도 {}개", status.is_ok(), r.signed_in, r.plan, r.limits.len()));
     (r, if status.is_err() { FAIL_TTL } else { OK_TTL })
 }
 
@@ -498,6 +514,48 @@ type CliResult = Result<Vec<Limit>, CallErr>;
 static CLI_CACHE: Mutex<Option<(Instant, Duration, CliResult)>> = Mutex::new(None);
 /// `agy usage` 를 동시에 여러 번 띄우지 않게 하는 자물쇠.
 static CLI_FETCHING: Mutex<()> = Mutex::new(());
+/// `agy usage` 가 끝난 뒤에도 그 실행이 바꾼 수정 시각으로 보는 여유 (5초).
+const CLI_TOUCH_GRACE: Duration = Duration::from_secs(5);
+/// 마지막 `agy usage` 실행 기록: (시작, 끝 + 여유, 실행 전 대화 파일 수정 시각).
+type CliTouch = (SystemTime, SystemTime, HashMap<PathBuf, SystemTime>);
+/// `CliTouch` 저장소 (`cli_usage` 가 쓰고 `activity_time` 이 읽는다).
+static CLI_TOUCH: Mutex<Option<CliTouch>> = Mutex::new(None);
+
+/// ~/.gemini 아래 `DATA_DIRS` 의 conversations/* 수정 시각 (agy usage 가 어느 폴더를 건드릴지 몰라 둘 다).
+fn conv_mtimes() -> HashMap<PathBuf, SystemTime> {
+    let Some(g) = directories::BaseDirs::new().map(|b| b.home_dir().join(".gemini")) else { return HashMap::new() };
+    DATA_DIRS
+        .iter()
+        .filter_map(|n| std::fs::read_dir(g.join(n).join("conversations")).ok())
+        .flat_map(|rd| rd.flatten())
+        .filter_map(|e| Some((e.path(), e.metadata().ok()?.modified().ok()?)))
+        .collect()
+}
+
+/// 대화 파일의 수정 시각을 활동 시각으로 바꾼다: `agy usage` 실행 중(+여유)에 바뀐 시각이면 실행 전 시각, 그 전에 없던 파일이면 None.
+///
+/// # 인자
+/// - `touch`: 마지막 `agy usage` 실행 기록
+/// - `p`: 대화 파일 경로
+/// - `t`: 지금 수정 시각
+///
+/// # 참조
+/// `activity_time` 이 호출.
+fn untouched_time(touch: Option<&CliTouch>, p: &Path, t: SystemTime) -> Option<SystemTime> {
+    match touch {
+        Some((a, b, before)) if t >= *a && t <= *b => before.get(p).copied(),
+        _ => Some(t),
+    }
+}
+
+/// `untouched_time` 을 마지막 `agy usage` 실행 기록(`CLI_TOUCH`)으로 부른다.
+///
+/// # 참조
+/// `sessions_from_files` 가 호출.
+fn activity_time(p: &Path, t: SystemTime) -> Option<SystemTime> {
+    let g = CLI_TOUCH.lock().ok();
+    untouched_time(g.as_ref().and_then(|g| g.as_ref()), p, t)
+}
 
 /// `CLI_CACHE` 가 아직 유효하면 그 결과.
 fn cli_fresh() -> Option<CliResult> {
@@ -532,11 +590,17 @@ fn cli_usage(run: bool) -> Option<CliResult> {
     // CLI 설치본(PATH 포함), 없으면 IDE 가 받아 두는 ~/.gemini/bin/agy (대화 실행기의 agy_exe 판정은 그대로 둠)
     let ide_agy = || directories::BaseDirs::new().map(|b| b.home_dir().join(".gemini").join("bin").join(if cfg!(windows) { "agy.exe" } else { "agy" }));
     let Some(exe) = crate::runner_agy::agy_exe().or_else(|| ide_agy().filter(|p| p.is_file())) else {
-        log::debug!("agy usage 대체 경로: agy 실행 파일 없음");
+        log_changed("cli_exe", "agy usage 대체 경로: agy 실행 파일 없음".into());
         return None;
     };
     let t0 = Instant::now();
+    // agy 는 시작하며 대화 파일을 다시 맞춰(reconcile) 수정 시각을 바꾼다 — 실행 전 시각을 기억해 활동으로 치지 않게
+    let before = conv_mtimes();
+    let start = SystemTime::now();
     let r = run_cli_usage(&exe).and_then(|(out, err)| parse_cli_usage(&out, &err));
+    if let Ok(mut g) = CLI_TOUCH.lock() {
+        *g = Some((start, SystemTime::now() + CLI_TOUCH_GRACE, before));
+    }
     log::debug!(
         "agy usage 대체 경로 실행: {} ({}ms)",
         match &r {
@@ -628,14 +692,13 @@ fn parse_cli_usage(out: &str, err: &str) -> CliResult {
 /// `cli_usage`. `snapshot` 이 호출.
 fn cli_fill(r: &mut Remote, run: bool) {
     let res = cli_usage(run);
-    log::debug!(
-        "agy hub 없음 → agy usage 대체 경로: 실행 허용 {run}, 결과 {}",
-        match &res {
-            None => "없음(실행 안 함)".to_string(),
-            Some(Ok(l)) => format!("한도 {}개", l.len()),
-            Some(Err(e)) => format!("{e:?}"),
-        }
-    );
+    let kind = match &res {
+        None => "없음(실행 안 함)".to_string(),
+        Some(Ok(l)) => format!("한도 {}개", l.len()),
+        Some(Err(e)) => format!("{e:?}"),
+    };
+    // 오피스가 보이면 주기 조회(false)와 화면 조회(true)가 번갈아 오므로 허용 여부마다 따로 비교
+    log_changed(if run { "cli_run" } else { "cli" }, format!("agy hub 없음 → agy usage 대체 경로: 실행 허용 {run}, 결과 {kind}"));
     match res {
         Some(Ok(l)) if !l.is_empty() => {
             r.limits = l;
@@ -776,7 +839,7 @@ fn parse_model_quotas(v: &Value) -> Vec<Limit> {
         }
         let reset = norm_reset(q.get("resetTime"));
         let Some(remaining) = remaining_of(q, &reset) else { continue };
-        out.push(Limit { kind: slug(&label), label, percent: Some(fraction_to_percent(remaining)), resets_at: reset });
+        out.push(Limit { kind: slug(&label), label, percent: Some(fraction_to_percent(remaining)), resets_at: reset.filter(|_| remaining < 1.0) }); // 안 쓴 창은 agy 가 초기화 시각을 "지금+창 길이"로 줘 매번 밀리므로 숨김
     }
     out
 }
@@ -838,10 +901,10 @@ fn parse_quota_summary(v: &Value) -> Vec<Limit> {
                 continue;
             }
             let id = Some(first_str(b, &["bucketId", "id"])).filter(|s| !s.is_empty()).map(slug).unwrap_or_else(|| slug(&label));
-            out.push(Limit { kind: id, label, percent: Some(fraction_to_percent(remaining)), resets_at: reset });
+            out.push(Limit { kind: id, label, percent: Some(fraction_to_percent(remaining)), resets_at: reset.filter(|_| remaining < 1.0) }); // 안 쓴 창(100% 남음)은 초기화 시각이 매번 밀리므로 숨김
         }
     }
-    log::debug!("agy 쿼터 요약 bucket: 창별 개수 {windows:?}, 한도 {}개", out.len());
+    log_changed("buckets", format!("agy 쿼터 요약 bucket: 창별 개수 {windows:?}, 한도 {}개", out.len()));
     out
 }
 
@@ -1288,7 +1351,7 @@ fn file_created(p: &Path) -> Option<String> {
 
 /// DB 를 못 읽을 때의 대체로 파일에서 세션 목록을 만든다.
 ///
-/// conversations/*.db(예전 .pb) 의 수정 시각을 마지막 활동으로 보고, 같은 id 는 한 번만 센다. `RECENT_HOURS` 보다 오래된 파일은 뺀다.
+/// conversations/*.db(예전 .pb) 의 수정 시각을 마지막 활동으로 보고(`agy usage` 실행이 바꾼 시각은 빼고 — `activity_time`), 같은 id 는 한 번만 센다. `RECENT_HOURS` 보다 오래된 파일은 뺀다.
 /// 제목은 brain/<id>/*.md 의 첫 제목(`brain_title`), 상태는 `session_status`(응답 중 신호 없음).
 ///
 /// # 인자
@@ -1313,7 +1376,7 @@ fn sessions_from_files(dir: &Path, now: DateTime<Utc>) -> Vec<PSession> {
         if !seen.insert(id.clone()) {
             continue; // .db 와 .pb 가 같이 있어도 한 번만
         }
-        let Some(last) = e.metadata().ok().and_then(|m| m.modified().ok()).map(DateTime::<Utc>::from) else { continue };
+        let Some(last) = e.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| activity_time(&p, t)).map(DateTime::<Utc>::from) else { continue };
         if now - last > CDuration::hours(RECENT_HOURS) {
             continue;
         }
@@ -1853,6 +1916,19 @@ mod tests {
         assert_eq!(parse_hub(r#"{"pid": 10, "httpPort": 2, "csrfToken": ""}"#, |_| true).err(), Some(HubErr::Bad));
     }
 
+    /// agy usage 실행 중(+여유)에 바뀐 대화 파일 수정 시각은 실행 전 시각으로, 그 전에 없던 파일은 활동 아님.
+    #[test]
+    fn cli_touch_is_not_activity() {
+        let t = |s: u64| SystemTime::UNIX_EPOCH + Duration::from_secs(s);
+        let (old, new) = (Path::new("c/old.db"), Path::new("c/new.db"));
+        let touch: CliTouch = (t(100), t(120), HashMap::from([(old.to_path_buf(), t(50))]));
+        assert_eq!(untouched_time(Some(&touch), old, t(110)), Some(t(50)));
+        assert_eq!(untouched_time(Some(&touch), new, t(110)), None);
+        assert_eq!(untouched_time(Some(&touch), old, t(130)), Some(t(130)), "실행 뒤의 진짜 활동은 그대로");
+        assert_eq!(untouched_time(Some(&touch), old, t(90)), Some(t(90)));
+        assert_eq!(untouched_time(None, old, t(110)), Some(t(110)));
+    }
+
     #[test]
     fn cmdkey_output() {
         assert!(parse_cmdkey(
@@ -1918,7 +1994,10 @@ mod tests {
         let out = r#"{"conversation_id":"","status":"SUCCESS","response":"Gemini Models\tWeekly Limit Remaining\t100%\n","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":1,"reset_time":"2026-12-14T01:51:12Z"}]}]}}}"#;
         let l = parse_cli_usage(out, "").unwrap();
         assert_eq!((l.len(), l[0].kind.as_str(), l[0].label.as_str(), l[0].percent), (1, "gemini-weekly", weekly.as_str(), Some(0.0)));
-        assert_eq!(l[0].resets_at.as_deref(), Some("2026-12-14T01:51:12+00:00"));
+        assert_eq!(l[0].resets_at, None, "안 쓴 창(100% 남음)의 초기화 시각은 매번 밀리므로 숨김");
+        let used = out.replace(r#""remaining_fraction":1,"#, r#""remaining_fraction":0.5,"#);
+        let l = parse_cli_usage(&used, "").unwrap();
+        assert_eq!((l[0].percent, l[0].resets_at.as_deref()), (Some(50.0), Some("2026-12-14T01:51:12+00:00")));
         assert_eq!(parse_cli_usage("", "Error: You are not logged into Antigravity.").err(), Some(CallErr::Auth));
         assert_eq!(parse_cli_usage("garbage", "").err(), Some(CallErr::Other));
 
