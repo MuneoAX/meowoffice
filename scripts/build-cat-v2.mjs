@@ -263,7 +263,8 @@ function build(v) {
   const LEG = ["mixamorig:LeftLeg", "mixamorig:LeftUpLeg"], legY = [legH * 0.22, legH * 0.55]; // 짧은 다리: 무릎 하나만 넓게 섞는다(발목 뼈엔 살을 묶지 않음 — 좁게 섞으면 앉을 때 사탕 포장지처럼 꼬인다)
   // 몸통 이음: 다리 윗동을 몸통 겉면에 접하게 벌리고 법선도 몸통에 맞춘다 — 몸통 벽이 턱 없이 다리로 이어진다
   const FLL = 0.03, legJoin = (a, b) => { const p = legP(a, b), q = flare(p, bodyAt(p), [lx, p[1], lerp(lA, lB, 0.5)[2]], FLL); q[0] = Math.max(q[0], p[0]); return q; }; // 안쪽(가랑이)으로는 벌리지 않는다: 두 다리 사이 틈이 메워지고 가운데선을 넘는다
-  pair("leg", "limb", 28, 22, legJoin, (p) => chain(LEG, [legY[1]], p[1], legH * 0.4), lerp(lA, lB, 0.5));
+  // 다리 윗동은 몸통(엉덩이 뼈)에 섞어 묶는다: 몸통 벽에 맞춰 벌려 둔 윗동이 허벅지와 함께 돌면 앉을 때 몸에서 떨어져 뒤가 비친다
+  pair("leg", "limb", 28, 22, legJoin, (p) => { const ws = chain(LEG, [legY[1]], p[1], legH * 0.4), h = smooth(legH - 0.061, 1.2 * legH, p[1]); return h ? [...ws.map(([n, w]) => [n, w * (1 - h)]), ["mixamorig:Hips", h]] : ws; }, lerp(lA, lB, 0.5));
 
   // 꼬리: 방울(장모는 크고 길쭉). 마디 네 개에 뒤로 가며 나눠 묶어 흔들면 살짝 휜다
   const T = g.tail, ty = legH + (v.fluff ? 0.06 : T.y), tz = v.fluff ? -0.185 : T.z, tr = v.fluff ? [0.075, 0.085, 0.1] : [T.r, T.r, T.r];
@@ -272,7 +273,8 @@ function build(v) {
   part("tail", "fur", 28, 16, ell(tc, tr, v.fluff ? (p, d) => { p[1] += 0.05 * smooth(-0.2, 1, -d[2]); } : null), (p) => chain(TAIL, TAILZ.slice(1).map((z) => -z), -p[2], 0.012), tc);
 
   // 뼈: [이름, 부모, 월드 자리]. 회전은 모두 0(월드 축 그대로)이고 꼬리 마디만 +Y 가 뒤(-Z)를 향한다(앱이 마디 축 기준으로 흔든다)
-  const hipY = legH + 0.01, sh = up([0.05, 0.375, 0]);
+  // 허벅지가 도는 축(hipJ)은 다리 뿌리보다 위: 앉으면 다리 전체가 앞으로 나오고(발이 의자 앞쪽으로) 엉덩이 뒤로 살이 튀어나오지 않는다
+  const hipY = legH + 0.01, hipJ = legH + 0.042 + (0.13 - legH) * 0.3, sh = up([0.05, 0.375, 0]);
   const bones = [
     ["Root", null, [0, 0, 0]], ["mixamorig:Hips", "Root", [0, hipY, 0]],
     ["mixamorig:Spine", "mixamorig:Hips", [0, spineY[0], 0]], ["mixamorig:Spine1", "mixamorig:Spine", [0, spineY[1], 0]], ["mixamorig:Spine2", "mixamorig:Spine1", [0, spineY[2], 0]],
@@ -281,7 +283,7 @@ function build(v) {
   for (const [side, m] of [["Left", (p) => p], ["Right", mirror]]) {
     const n = (s) => `mixamorig:${side}${s}`;
     bones.push([n("Shoulder"), "mixamorig:Spine2", m(sh)], [n("Arm"), n("Shoulder"), m(aA)], [n("ForeArm"), n("Arm"), m(lerp(aA, aB, 0.5))], [n("Hand"), n("ForeArm"), m(lerp(aA, aB, 0.95))]);
-    bones.push([n("UpLeg"), "mixamorig:Hips", m([lx, hipY, 0])], [n("Leg"), n("UpLeg"), m([lx, legY[1], 0.002])], [n("Foot"), n("Leg"), m([lx, legY[0], 0.004])], [n("ToeBase"), n("Foot"), m([lx, 0.01, 0.045])]);
+    bones.push([n("UpLeg"), "mixamorig:Hips", m([lx, hipJ, 0])], [n("Leg"), n("UpLeg"), m([lx, legY[1], 0.002])], [n("Foot"), n("Leg"), m([lx, legY[0], 0.004])], [n("ToeBase"), n("Foot"), m([lx, 0.01, 0.045])]);
   }
   bones.push(["tail_root", "mixamorig:Hips", [0, ty, -0.08]]);
   TAIL.forEach((n, i) => bones.push([n, i ? TAIL[i - 1] : "tail_root", [0, ty, TAILZ[i]]]));
@@ -523,13 +525,16 @@ function anims(file, old) {
   run("calm-ai-stand.mjs", file, file, "idle,hold,raise_hand,walk");
 }
 /**
- * 옮긴 동작의 팔을 큰 머리·짧은 팔에 맞게 손본다(동작 파일의 키를 고쳐 쓴다).
+ * 옮긴 동작의 팔·다리를 큰 머리·짧은 팔다리에 맞게 손본다(동작 파일의 키를 고쳐 쓴다).
  * - 앞발 들고 앉기(sit_up): 팔이 머리 속으로 파고든다 → 팔만 앉기(sit) 첫 자세로.
  * - 마시기·그루밍: 손이 입에 닿게, 손들기: 손이 머리 옆 바깥에 오게 — 손이 올라간 만큼(w) 팔을 그쪽으로 보내고 모자라면 만화처럼 늘인다(최대 1.6배, 입까지는 2배). 마시기에서 손이 거의 안 올라가는 체형은 그루밍처럼 왼손을 입에 댄다.
  * - 손들기·네 발 걷기: 손목·아래팔이 머리 속(머리 덩이 + 손 두께)에 들어가는 키는 머리 밖으로 밀어낸다.
+ * - 다리: 의자에 앉는 동작은 앉는 높이를 체형과 무관하게 맞추고, 허벅지가 앞을 보는 키는 무릎을 편다.
+ * - 모든 동작: 손목·팔 가운데·팔꿈치가 쉬는 자세보다 몸통 속으로 깊이 들어가는 키는 몸통 밖으로 밀어낸다 — 옛 동작은 팔을 곧게 내리거나 배 앞으로 모으는데, 이 체형은 몸이 통통하고 어깨가 몸 옆면 안쪽이라 그대로 두면 팔이 몸통 속에 숨는다.
  * 늘이기는 아래팔·손목 뼈의 자리(이동)를 길이 방향으로 옮기는 것이라 굵기는 그대로다. 동작을 바꿀 때 길이가 남지 않게 모든 동작에 두 뼈의 이동 채널을 둔다.
  */
-async function fitArms(file) {
+const SEAT = 0.08, LEG_UNDER = 0.092; // 앉았을 때 다리 밑면 높이(m), 엉덩이 관절에서 뻗은 다리 밑면까지(m, check-cat-poses 의 앉은 동작 "바닥" 으로 확인)
+async function fitArms(file, v) {
   const doc = await io.read(file), R = doc.getRoot(), buf = R.listBuffers()[0], node = (n) => R.listNodes().find((x) => x.getName() === n);
   const find = (n) => R.listAnimations().find((a) => a.getName() === n), sit = find("sit");
   for (const ch of find("sit_up").listChannels()) {
@@ -547,33 +552,58 @@ async function fitArms(file) {
   const restPos = (n) => { let p = [0, 0, 0]; for (let x = n; x; x = x.getParentNode()) p = add(p, x.getTranslation()); return p; }; // 쉬는 자세는 팔·머리 뼈 축이 월드와 같다
   const headRest = restPos(head), h = G.head, hc = [0, h.cy - 0.44, h.cz], M = 0.06; // 머리 덩이 가운데(머리 뼈 기준), M = 손 두께
   const outOfHead = (p) => { const q = sub(p, hc), r = [h.rx + M, (q[1] > 0 ? h.ryU : h.ryD) + M, (q[2] > 0 ? h.rzF : h.rzB) + M], d = Math.hypot(q[0] / r[0], q[1] / r[1], q[2] / r[2]); return d >= 1 ? p : add(hc, mul(q, 1 / d)); };
+  // 몸통 덩이(가슴 뼈 기준 타원체). bodyD = 가운데 0, 겉면 1
+  const spine = node("mixamorig:Spine1"), B = G.body, fat = v.fluff ? 1.1 : 1, bc = [0, B.cy + 0.13 * ((v.leg || 1) - 1), B.cz], bcL = sub(bc, restPos(spine));
+  const bodyD = (q) => Math.hypot(q[0] / (B.rx * fat), q[1] / (q[1] > 0 ? B.ryU : B.cy - B.bottom), q[2] / ((q[2] > 0 ? B.rzF : B.rzB) * fat));
   for (const anim of R.listAnimations()) {
     const name = anim.getName(), chans = anim.listChannels(), input = chans[0].getSampler().getInput(), n = input.getCount(); // 옮긴 동작은 채널이 모두 같은 시각 배열을 쓴다
     const rot = new Map(), tra = new Map();
     for (const c of chans) (c.getTargetPath() === "rotation" ? rot : tra).set(c.getTargetNode(), c.getSampler().getOutput());
     const world = (nd, k) => { const p = nd.getParentNode(), t = tra.has(nd) ? Array.from(tra.get(nd).getArray().slice(k * 3, k * 3 + 3)) : nd.getTranslation(), q = rot.has(nd) ? Array.from(rot.get(nd).getArray().slice(k * 4, k * 4 + 4)) : nd.getRotation(); if (!p) return { p: t, q }; const w = world(p, k); return { p: add(w.p, qrot(w.q, t)), q: qmul(w.q, q) }; };
+    if (/^(sit|sit_type|sit_talk|drink)$/.test(name)) { // 의자에 앉는 동작: 앞으로 뻗은 다리 밑면이 원점 위 SEAT 에 오게 엉덩이 높이를 맞춘다 — 체형(다리 길이)이 달라도 앱은 좌판에서 같은 값(catmodel.js BODIES.ai.sitDrop)만큼 내린다
+      const hips = node("mixamorig:Hips"), o = tra.get(hips), a = o.getArray(), d = SEAT - (world(node("mixamorig:LeftUpLeg"), 0).p[1] - LEG_UNDER);
+      for (let k = 0; k < n; k++) a[k * 3 + 1] += d;
+      o.setArray(a);
+    }
+    for (const side of ["Left", "Right"]) { // 앉은 다리: 허벅지가 앞을 볼수록 무릎을 편다 — 짧고 굵은 다리는 무릎을 접으면 구겨지고 발이 엉덩이 밑에 남는다. 펴면 발이 앞으로 나온다
+      const uR = rot.get(node(`mixamorig:${side}UpLeg`)).getArray(), kO = rot.get(node(`mixamorig:${side}Leg`)), kR = kO.getArray();
+      for (let k = 0; k < n; k++) kR.set(slerp(Array.from(kR.slice(k * 4, k * 4 + 4)), [0, 0, 0, 1], smooth(0.5, 0.9, qrot(Array.from(uR.slice(k * 4, k * 4 + 4)), [0, -1, 0])[2])), k * 4);
+      kO.setArray(kR);
+    }
     for (const [side, sx] of [["Left", 1], ["Right", -1]]) {
       const arm = node(`mixamorig:${side}Arm`), fore = node(`mixamorig:${side}ForeArm`), hand = node(`mixamorig:${side}Hand`);
       const tF = fore.getTranslation(), tH = hand.getTranslation(), len = Math.hypot(...tF) + Math.hypot(...tH), restDir = norm(tF);
       const aR = rot.get(arm).getArray(), fR = rot.get(fore).getArray(), outF = new Float32Array(n * 3), outH = new Float32Array(n * 3);
-      const frames = []; for (let k = 0; k < n; k++) frames.push({ S: world(arm, k), Wp: world(hand, k).p, H: world(head, k), P: world(arm.getParentNode(), k) });
+      const frames = []; for (let k = 0; k < n; k++) frames.push({ S: world(arm, k), Wp: world(hand, k).p, H: world(head, k), P: world(arm.getParentNode(), k), B: world(spine, k) });
+      const rS = restPos(arm), rW = restPos(hand), dW = bodyD(sub(rW, bc)) * fat, dM = bodyD(sub(lerp(rS, rW, 0.6), bc)) * fat; // 쉬는 자세의 손목·팔 가운데 깊이. 통통한 몸(장모)은 쉬는 자세부터 팔이 더 묻혀 있어 일반형만큼 나오게 한다
       const up = frames.map((f) => f.Wp[1] - f.S.p[1]), lo = Math.min(...up), hi = Math.max(...up);
       const target = name === "drink" || name === "groom" ? add(sub(mouth, headRest), [sx * 0.035, -0.035, 0.035]) : name === "raise_hand" ? [sx * 0.35, -0.03, 0.03] : null; // 머리 뼈 기준
       // w = 손을 목표로 보내는 정도. 그루밍은 손이 거의 안 움직인다(고개를 숙여 핥음) → 왼손을 입에 대고 있게
       frames.forEach((f, k) => {
-        let D = f.Wp;
-        if (target) { const w = name === "groom" || (name === "drink" && hi - lo < 0.04) ? +(sx > 0) : hi - lo < 0.02 ? 0 : smooth(lo + 0.25 * (hi - lo), lo + 0.8 * (hi - lo), up[k]); D = lerp(f.Wp, add(f.H.p, qrot(f.H.q, target)), w); }
-        if (name === "raise_hand" || name === "walk4") { // 머리 관통이 있던 동작만(누운 동작은 머리에 닿는 것이 자연스럽다)
+        let D = f.Wp, toFace = 0; // toFace = 손을 입·머리 옆으로 보내는 정도
+        if (target) { const w = toFace = name === "groom" || (name === "drink" && hi - lo < 0.04) ? +(sx > 0) : hi - lo < 0.02 ? 0 : smooth(lo + 0.25 * (hi - lo), lo + 0.8 * (hi - lo), up[k]); D = lerp(f.Wp, add(f.H.p, qrot(f.H.q, target)), w); }
+        const bend = (name === "drink" || name === "groom") && toFace > 0; // 입에 대지 않는 쪽 팔은 다른 동작처럼 다룬다
+        const outB = (p, dmin) => { // 높이는 두고 옆·앞으로 민다(가운데에서 곧게 밀면 위로 올라가 머리에 박힌다)
+          const q = sub(qrot(qinv(f.B.q), sub(p, f.B.p)), bcL), d = bodyD(q); if (d >= dmin) return p;
+          const h = dmin * dmin - bodyD([0, q[1], 0]) ** 2, dxz = bodyD([q[0], 0, q[2]]), k = h > 0 && dxz > 1e-6 ? Math.sqrt(h) / dxz : 0;
+          return add(f.B.p, qrot(f.B.q, add(bcL, k ? [q[0] * k, q[1], q[2] * k] : mul(q, dmin / (d || 1e-9)))));
+        };
+        if (!bend) for (let i = 0; i < 3; i++) { // 손목, 그다음 팔 가운데가 묻힌 만큼 손목을 더 민다. 팔 길이는 그대로
+          const l = Math.hypot(...sub(D, f.S.p)) || 1e-9; D = outB(D, dW);
+          const mid = lerp(f.S.p, D, 0.6); D = add(D, mul(sub(outB(mid, dM), mid), 1.7));
+          D = add(f.S.p, mul(norm(sub(D, f.S.p)), l));
+        }
+        if (!/^(drink|groom|sleep|roll)$/.test(name)) { // 누운 동작·입에 대는 동작은 머리에 닿는 것이 자연스럽다
           const out = (p) => add(f.H.p, qrot(f.H.q, outOfHead(qrot(qinv(f.H.q), sub(p, f.H.p)))));
           D = out(D);
           const mid = lerp(f.S.p, D, 0.6); D = add(D, mul(sub(out(mid), mid), 1.7)); // 아래팔 가운데가 머리에 묻히면 그만큼 손목을 더 민다
         }
-        const move = Math.hypot(...sub(D, f.Wp)), b = clamp01(move / 0.03), to = sub(D, f.S.p), dist = Math.hypot(...to), bend = name === "drink" || name === "groom", s = 1 + (Math.max(0.6, Math.min(bend ? 2 : 1.6, dist * (bend ? 1.2 : 1) / len)) - 1) * b; // 입까지는 팔이 짧아 2배까지
+        const move = Math.hypot(...sub(D, f.Wp)), b = clamp01(move / 0.03), to = sub(D, f.S.p), dist = Math.hypot(...to), s = 1 + (Math.max(0.6, Math.min(bend ? 2 : 1.6, dist * (bend ? 1.2 : 1) / len)) - 1) * b; // 입까지는 팔이 짧아 2배까지
         if (b > 0) {
           let qa = fromTo(restDir, norm(to)), qf = [0, 0, 0, 1];
           if (bend) { // 입으로 가는 팔은 팔꿈치를 아래·앞으로 굽혀 턱 밑을 돌아간다(곧게 뻗으면 턱 속을 지난다)
             const L1 = Math.hypot(...tF) * s, L2 = Math.hypot(...tH) * s, d = Math.min(dist, L1 + L2 - 1e-4), dir = norm(to), a = (L1 * L1 - L2 * L2 + d * d) / (2 * d);
-            const pole = norm(sub([0, -0.6, 0.8], mul(dir, dot([0, -0.6, 0.8], dir)))), E = add(add(f.S.p, mul(dir, a)), mul(pole, Math.sqrt(Math.max(0, L1 * L1 - a * a))));
+            const pole = norm(sub([0, -0.6, 0.8], mul(dir, dot([0, -0.6, 0.8], dir)))), E = outB(add(add(f.S.p, mul(dir, a)), mul(pole, Math.sqrt(Math.max(0, L1 * L1 - a * a)))), dM);
             qa = fromTo(restDir, norm(sub(E, f.S.p))); qf = qmul(qinv(qa), fromTo(norm(tH), norm(sub(D, E))));
           }
           aR.set(slerp(Array.from(aR.slice(k * 4, k * 4 + 4)), qmul(qinv(f.P.q), qa), b), k * 4);
@@ -591,7 +621,7 @@ async function fitArms(file) {
   await io.write(file, doc);
 }
 
-export { build, VARIANTS, G }; // 모양을 참고 그림과 수치로 견주는 도구가 가져다 쓴다
+export { build, VARIANTS, G, COATS }; // 모양을 참고 그림과 수치로 견주는 도구가 가져다 쓴다
 
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
 const args = process.argv.slice(2);
@@ -599,14 +629,14 @@ if (path.resolve(process.argv[1] || "") !== fileURLToPath(import.meta.url)) ; //
 else if (args[0] === "--ref") {
   const v = VARIANTS.korean_cheese, { parts } = build(v), { doc } = document(v, await paint(REF, parts));
   await io.write(args[1], doc);
-  anims(args[1], v.old); await fitArms(args[1]);
+  anims(args[1], v.old); await fitArms(args[1], v);
 } else {
   for (const [name, v] of Object.entries(VARIANTS)) {
     if (args.length && !args.includes(name)) continue;
     const file = path.join(OUT, name + ".glb");
     const { doc, parts, verts, tris } = document(v, await paint(COATS[name], build(v).parts));
     await io.write(file, doc);
-    anims(file, v.old); await fitArms(file);
+    anims(file, v.old); await fitArms(file, v);
     console.log(`${name}: 정점 ${verts}, 삼각형 ${tris}, ${(fs.statSync(file).size / 1024).toFixed(0)}KB`);
     for (const [breed, C] of Object.entries(COATS)) if (C.v === name && breed !== name) fs.writeFileSync(path.join(OUT, "skins", breed + ".webp"), await paint(C, parts));
   }

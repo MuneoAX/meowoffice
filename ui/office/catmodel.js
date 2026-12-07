@@ -106,7 +106,7 @@ const CatModel = (() => {
     foldear: { file: 'cat_foldear.glb', sitDrop: 0.12, ear: 0.3, quad: true, gait: { walk: [1.0, 0.207], carry: [1.0, 0.211], walk4: [0.8, 0.199] } },
     longhair: { file: 'cat_longhair.glb', sitDrop: 0.10, ear: 1, quad: false, gait: { walk: [1.0, 0.187], carry: [1.0, 0.19], walk4: [0.8, 0.187] } },
     // ai: 지금 쓰는 고양이 v2(봉제 인형 치비, scripts/build-cat-v2.mjs 가 체형 4개와 품종 무늬를 만든다. 사람형 뼈 이름, 체형마다 파일·자체 텍스처). 뼈 회전·크기·위치는 코드로 손대지 않고 동작만 재생한다. speed = 걷는 속도(m/s), 동작 이름은 AI_CLIP 으로 옮긴다
-    ai: { file: null, ai: true, sitDrop: 0.065, ear: 0, quad: false, gait: { walk: [1.0, 0.32], carry: [1.0, 0.32], walk4: [0.8, 0.31] } }, // 옛 동작을 옮겨 씀(scripts/retarget-old-anims.mjs): 앉기는 엉덩이를 그대로 두고 다리만 접으므로 모델째 내림, 보폭 = 옛 보폭 × 엉덩이 높이 비
+    ai: { file: null, ai: true, sitDrop: 0.08, ear: 0, quad: false, gait: { walk: [1.0, 0.44], carry: [1.0, 0.44], walk4: [0.8, 0.31] } }, // 옛 동작을 옮겨 씀(scripts/retarget-old-anims.mjs): 앉기는 다리를 앞으로 뻗고 그 밑면이 원점 위 sitDrop 에 온다(scripts/build-cat-v2.mjs SEAT 와 같은 값), 보폭 = 옛 보폭 × 엉덩이 높이 비 × 발 이동 폭 비(엉덩이 축을 올려 넓어짐)
     shortleg: { file: 'cat_shortleg.glb', sitDrop: 0.06, ear: 1, quad: false, legScale: 0.7, gait: { walk: [1.0, 0.15], carry: [1.0, 0.151], walk4: [0.8, 0.15] } },
   };
   /**
