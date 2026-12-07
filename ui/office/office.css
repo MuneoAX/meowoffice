@@ -659,7 +659,8 @@ body.has-sb #stage { height: calc(100% - var(--sb-h)); }
 #statusbar .sb-u b { font-weight: 600; }
 #statusbar .sb-u .sb-na { color: var(--muted); opacity: 0.7; } /* 연동 안 됨·값 없음 */
 #statusbar .sb-u .pv-logo { width: 11px; height: 11px; vertical-align: 0; --ring-out: 4px; margin: 0 4px 0 5px; }
-@media (prefers-color-scheme: dark) { #statusbar { --ring-track: #454a59; --sb-cpu: #3fd0c2; --sb-mem: #f5a04a; } #statusbar .use-lo { color: #b7a6ff; } #statusbar .use-mid { color: #e3a43a; } #statusbar .use-hi { color: #ff9189; } }
+@media (prefers-color-scheme: dark) { #statusbar { --ring-track: #454a59; --sb-cpu: #3fd0c2; --sb-mem: #f5a04a; } #statusbar .use-lo { color: #b7a6ff; } #statusbar .use-mid { color: #e3a43a; } #statusbar .use-hi { color: #ff9189; }
+  #statusbar .sb-off .sb-na { opacity: 1; } #statusbar .sb-off .pv-logo { filter: brightness(0) invert(0.72); } } /* 연동 안 됨: 어두운 바탕에 묻히는 로고(검정 ChatGPT 등)를 밝은 회색 한 색으로 */
 #statusbar .sb-it { position: relative; display: inline-flex; align-items: center; gap: 6px; height: calc(var(--sb-h) - 1px); padding: 0 11px; }
 #statusbar .sb-it::before { content: ""; position: absolute; left: 0; top: 50%; height: 14px; margin-top: -7px; border-left: 1px solid var(--line); } /* 칸 사이 세로 줄 */
 #statusbar .sb-it em { font-style: normal; }
@@ -672,6 +673,10 @@ body.has-sb #stage { height: calc(100% - var(--sb-h)); }
 #statusbar .sb-bat .o { fill: none; stroke: currentColor; stroke-width: 1.2; opacity: 0.6; }
 #statusbar .sb-bat .n { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; opacity: 0.6; }
 #statusbar .sb-bat .l { fill: currentColor; }
+#statusbar .sb-ic { flex: none; color: var(--panel-fg); } /* CPU 칩·RAM 스틱: 배터리 그림과 같은 높이(12px)·선 굵기 */
+#statusbar .sb-ic > * { opacity: 0.6; }
+#statusbar .sb-ic .l { fill: currentColor; stroke: none; opacity: 1; }
+#statusbar .sb-ic .g { stroke: #f5a623; opacity: 1; } /* 금색 접점 */
 #statusbar .sb-bolt { order: 1; flex: none; width: 12px; height: 12px; margin-left: -3px; fill: #f5a623; } /* 충전 번개: 숫자 뒤 */
 #statusbar .sb-it[data-lv="mid"] .sb-sp, #statusbar .sb-it[data-lv="mid"] .sb-bat .l { color: var(--st-waiting); fill: var(--st-waiting); } /* 경고 단계: 사용률 80%↑·배터리 20%↓ */
 #statusbar .sb-it[data-lv="hi"] .sb-sp, #statusbar .sb-it[data-lv="hi"] .sb-bat .l { color: var(--st-permission); fill: var(--st-permission); } /* 92%↑·10%↓ */
@@ -703,6 +708,7 @@ body.has-sb #stage { height: calc(100% - var(--sb-h)); }
 #statusbar[data-fit*="4"] .sb-rep { padding: 0 7px; }
 #statusbar[data-fit*="5"] .sb-u em { display: none; } /* 로고 + % */
 #statusbar[data-fit*="6"] .sb-ov span { display: none; }
+#statusbar[data-fit*="6"] .zn-r { width: 32px; } /* 부품 그림만큼 모자란 폭을 확대 막대에서 낸다 */
 
 /* 간식 주기 단추 (office.js placeFeed): 고른 고양이 머리 위 동전 바로 왼쪽. 오른쪽 끝이 동전에 닿게 */
 .feed-btn { position: absolute; transform: translate(-100%, -50%); pointer-events: auto; border: 0; border-radius: 14px; padding: 6px 12px;

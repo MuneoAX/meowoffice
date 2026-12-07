@@ -922,7 +922,7 @@ const OfficePanel = (() => {
     ovUse.setAttribute('aria-label', label);
     ovUse.innerHTML = Object.entries(PROVIDER).map(([k, [nm]]) => {
       const u = use[k];
-      return `<span class="sb-it sb-u" title="${esc(u ? u.tip : t('panel.ov.noAccount', { name: nm }))}">${logo(k)}<em>${nm}</em><b class="${u ? useCls(u.p) : 'sb-na'}">${u ? Math.round(u.p) + '%' : '—'}</b></span>`;
+      return `<span class="sb-it sb-u${u ? '' : ' sb-off'}" title="${esc(u ? u.tip : t('panel.ov.noAccount', { name: nm }))}">${logo(k)}<em>${nm}</em><b class="${u ? useCls(u.p) : 'sb-na'}">${u ? Math.round(u.p) + '%' : '—'}</b></span>`;
     }).join('');
     const dot = root.querySelector('.pill.live');
     dot.classList.toggle('on', live);

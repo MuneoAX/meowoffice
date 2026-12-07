@@ -13,14 +13,27 @@ const OfficeStatusBar = (() => {
   const BAT = '<svg class="sb-bat" viewBox="0 0 25 12" aria-hidden="true"><rect class="o" x="0.6" y="0.6" width="20.8" height="10.8" rx="3"/><rect class="l" x="2.5" y="2.5" height="7" rx="1.2"/><path class="n" d="M23.6 4.2v3.6"/></svg>'
     + '<svg class="sb-bolt" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M13.5 1.5 4 13.5h6.5l-1 9 9.5-12h-6.5z"/></svg>';
   /**
-   * 사용률 칸 하나: 이름 + 그림(선 그래프·배터리) + 숫자.
+   * 부품 그림(배터리 그림과 같은 높이·선 굵기). 이름표가 숨는 좁은 창에서는 이 그림이 숫자의 이름이다.
+   * @param {string} i18nKey 그림 이름(읽어 주는 말)의 번역 키
+   * @param {number} w 그림 너비(높이는 12)
+   * @param {string} body SVG 안쪽
+   * @returns {string} HTML
+   */
+  const part = (i18nKey, w, body) => `<svg class="sb-ic" viewBox="0 0 ${w} 12" width="${w}" height="12" role="img" data-i18n-aria-label="${i18nKey}" aria-label="${t(i18nKey)}" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round">${body}</svg>`;
+  // CPU: 다리 핀이 사방으로 나온 정사각 칩
+  const CHIP = '<rect x="2.6" y="2.6" width="6.8" height="6.8" rx="1.4"/><rect class="l" x="4.7" y="4.7" width="2.6" height="2.6" rx="0.5"/><path d="M4.5 .6v2M7.5 .6v2M4.5 9.4v2M7.5 9.4v2M.6 4.5h2M.6 7.5h2M9.4 4.5h2M9.4 7.5h2"/>';
+  // 메모리: 칩 둘이 얹힌 RAM 스틱, 아래에 금색 접점 줄(가운데는 홈)
+  const RAM = '<rect x=".6" y="1.1" width="14.8" height="7" rx="1.2"/><path class="l" d="M3.2 3.4h3.4v2.4H3.2zM9.4 3.4h3.4v2.4H9.4z"/><path class="g" d="M2.8 8.6v2.6M5 8.6v2.6M7.2 8.6v2.6M11 8.6v2.6M13.2 8.6v2.6"/>';
+  /**
+   * 사용률 칸 하나: (부품 그림 +) 이름 + 그림(선 그래프·배터리) + 숫자.
    * @param {string} key 칸 이름(data-k)
    * @param {string} label 보이는 이름
    * @param {string} i18nKey 이름의 번역 키 (없으면 '')
    * @param {string} gfx 이름과 숫자 사이 그림(SVG)
+   * @param {string} [ic] 이름 앞 부품 그림(SVG)
    * @returns {string} HTML
    */
-  const meter = (key, label, i18nKey, gfx) => `<span class="sb-it" data-k="${key}" hidden><em${i18nKey ? ` data-i18n="${i18nKey}"` : ''}>${label}</em>${gfx}<span class="sb-v"></span></span>`;
+  const meter = (key, label, i18nKey, gfx, ic = '') => `<span class="sb-it" data-k="${key}" hidden>${ic}<em${i18nKey ? ` data-i18n="${i18nKey}"` : ''}>${label}</em>${gfx}<span class="sb-v"></span></span>`;
 
   /**
    * 칸 값 쓰기. 값이 없으면 칸을 숨긴다.
@@ -69,12 +82,12 @@ const OfficeStatusBar = (() => {
   function init(o) {
     const bar = document.createElement('footer');
     bar.id = 'statusbar';
-    bar.innerHTML = `<div class="sb-sys">${meter('cpu', 'CPU', '', SPARK)}${meter('mem', t('status.bar.mem'), 'status.bar.mem', SPARK)}${meter('bat', t('status.bar.bat'), 'status.bar.bat', BAT)}<span class="sb-it" data-k="fps" data-i18n-title="status.bar.fpsTip" title="${t('status.bar.fpsTip')}"><span class="sb-v">–</span></span></div><div class="sb-zoom"></div>`;
+    bar.innerHTML = `<div class="sb-sys">${meter('cpu', 'CPU', '', SPARK, part('status.bar.cpuTip', 12, CHIP))}${meter('mem', t('status.bar.mem'), 'status.bar.mem', SPARK, part('status.bar.mem', 16, RAM))}${meter('bat', t('status.bar.bat'), 'status.bar.bat', BAT)}<span class="sb-it" data-k="fps" data-i18n-title="status.bar.fpsTip" title="${t('status.bar.fpsTip')}"><span class="sb-v">–</span></span></div><div class="sb-zoom"></div>`;
     document.body.appendChild(bar);
     document.body.classList.add('has-sb');
     /**
      * 창이 좁아 넘치면 덜 중요한 것부터 한 단계씩 줄인다 (data-fit 에 단계 숫자를 이어 쓴다 — office.css 가 [data-fit*="n"] 로 읽는다).
-     * 1 선 그래프 → 2 CPU·메모리·배터리 이름표 → 3 배터리 칸 → 4 확대 막대 길이·오류 제보 글자 → 5 서비스 이름(로고만) → 6 현황 글자. 서비스 칸과 fps 칸은 끝까지 남는다.
+     * 1 선 그래프 → 2 CPU·메모리·배터리 이름표(부품 그림 + 숫자만 남는다) → 3 배터리 칸 → 4 확대 막대 길이·오류 제보 글자 → 5 서비스 이름(로고만) → 6 현황 글자. 서비스 칸과 fps 칸은 끝까지 남는다.
      * @returns {void}
      */
     const fit = () => { let n = 0; do { bar.dataset.fit = '123456'.slice(0, n); } while (bar.scrollWidth > bar.clientWidth && ++n <= 6); };
