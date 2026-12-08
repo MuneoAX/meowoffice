@@ -42,10 +42,11 @@ Other versions: [all releases](https://github.com/MuneoAX/meowoffice/releases). 
 ## Features
 
 - **Cat office**: one cat clocks in per session — it works, brings approvals (permission requests) to you, and levels up when you give it treats. Weather and seasons follow your real location. Approvals, treats, cat sounds, graphics, alerts, and help live in the **☰ menu** at the top, and the **Report a problem** button on the status bar at the bottom lets you report an issue right away
+- **Always-on session cats**: call in up to 10 cats that stay in the office and give each a position (General Office · PR & Marketing · Planning · Design · Tech Support · Finance · HR · Legal · Management); they work with a skill preset that fits the position. Set up **scheduled jobs** and they run them on time by themselves (while the app is running). Sessions that come and go clock in as **temporary session cats**
 - **Team meetings · minutes**: in a **team chat room**, 2 to 6 cats (Claude Code · Codex · Antigravity can be mixed) gather in a meeting room and answer in turn in one room; each cat sees the answers before it. Press **Minutes** and one participant acts as the note-taker, summarizing the conversation into summary, discussion, decisions, to-dos, and open issues, saved as a file. Decisions show as collapsible **decision cards** (accordion): what was chosen, the rejected options, and why they were rejected are visible even when collapsed; expand to see who proposed each option and when to revisit it
-- **Chat**: 1:1 chats with Claude Code · Codex · Antigravity sessions inside the office (uses the CLIs you already have installed). If a CLI is missing, one click on **Install** runs that service's official install command, and **Sign in** starts the sign-in when needed
+- **Chat**: 1:1 chats with Claude Code · Codex · Antigravity sessions inside the office (uses the CLIs you already have installed). If you don't pick a working folder, it starts in your Documents folder. If a CLI is not installed, signed in, or linked yet, it shows one button for the current step of **Install → Sign in → Link**, which runs that service's official install command or sign-in right away
 - **Alerts · approvals**: cards for finished replies, waiting for input, and waiting for review; accept/deny permission requests right from the card (optional)
-- **Usage**: in the tray, 5-hour and weekly limit ring gauges, per-model token usage (from this PC's logs), time until reset
+- **Usage**: the status bar at the bottom of the office always shows Claude · ChatGPT · Antigravity usage at a glance, and a ring fills around each AI icon as you use up the limit. Press **Overview** for 5-hour and weekly limits, per-model token usage (from this PC's logs), and time until reset. Antigravity's weekly limit is shown too (even with just the CLI, no IDE). Also available from the tray
 - **Languages**: Korean, English, and Japanese (follows your system language; change it in Settings)
 
 <table>
@@ -66,7 +67,7 @@ Download from the [latest release](https://github.com/MuneoAX/meowoffice/release
 - macOS: `*.dmg` (not notarized, so the first launch is blocked — try opening it once, then click **Open Anyway** at the bottom of **System Settings › Privacy & Security**. On macOS 14 and earlier, right-click → Open in Finder also works)
 
 To see usage, each service's CLI must be **signed in with your own account** (Claude Code: `claude` → `/login`, Codex: `codex login`).
-The app has no account of its own. If a CLI is missing or not signed in, the **Install** and **Sign in** buttons in the new chat window install it and start the sign-in for you. Updates install automatically from the app.
+The app has no account of its own. If a CLI is missing or not signed in, the **Install → Sign in → Link** buttons in the new chat window walk you through it step by step. Updates install automatically from the app.
 
 ### Uninstall
 
@@ -104,6 +105,7 @@ Remove-Item -Recurse -Force -ErrorAction SilentlyContinue `
 
 The addresses used to read usage — `api.anthropic.com/api/oauth/*`, `/v1/sessions`, `chatgpt.com/backend-api/wham/usage` —
 are **undocumented endpoints** that each CLI uses internally.
+Antigravity limits are read from internal calls (`GetUserStatus`, `RetrieveUserQuotaSummary`) to the Antigravity language server running on this PC, or from `agy usage --json` when it isn't running.
 
 - They may change without notice and break the usage display.
 - There is no guarantee they are allowed under each service's terms. Any risk of account restrictions is yours.
@@ -142,7 +144,8 @@ Please report bugs and ideas in [Issues](https://github.com/MuneoAX/meowoffice/i
 
 - Code: [MIT](LICENSE) © 2026 Muneo AI Co., Ltd.
 - 3D models, sounds, and other third-party assets: each source's license (mostly CC0) — [assets/licenses/](assets/licenses/)
-- Cat 3D models: generated with **Tripo** from our own concept art, then rigged and refined in Blender
+- Cat 3D models (v2): built from our own concept art by `scripts/build-cat-v2.mjs`, which generates the mesh, skeleton and coat patterns from formulas, then checked in Blender
+- Special thanks: cat character design — [@yoonbang.ai](https://www.threads.com/@yoonbang.ai)
 - Bundled Babylon.js: Apache-2.0 — [ui/vendor/babylon/license.md](ui/vendor/babylon/license.md)
 - Bundled Noto Sans JP (Japanese UI font): SIL OFL 1.1 — [ui/vendor/noto-sans-jp/LICENSE](ui/vendor/noto-sans-jp/LICENSE)
 - Service names and logos: trademarks of their owners — [NOTICE.md](NOTICE.md)

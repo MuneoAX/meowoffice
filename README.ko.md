@@ -42,10 +42,11 @@ Windows 10/11 · macOS (Rust + Tauri v2, 바닐라 HTML·CSS·JS, Babylon.js)
 ## 주요 기능
 
 - **고양이 사무실**: 세션마다 고양이 한 마리가 출근해 일하고, 결재(권한 승인)를 받으러 오고, 간식을 받으면 레벨이 오릅니다. 날씨·계절이 실제 위치를 따라갑니다. 결재함·간식·고양이 소리·화질·알림·도움말은 위쪽 **☰ 메뉴**에 있고, 아래 상태 바의 **오류 제보** 단추로 문제를 바로 알릴 수 있습니다
+- **상시 세션 고양이**: 사무실에 늘 있는 고양이를 최대 10마리까지 불러와 포지션(일반사무·홍보·기획·디자인·기술지원·재무·인사·법무·관리)을 정하면, 포지션에 맞는 스킬 프리셋으로 일합니다. **예약 업무**를 걸어 두면 정한 시각에 알아서 실행합니다(앱이 켜져 있을 때). 그때그때 생겼다 사라지는 세션은 **임시 세션 고양이**로 출근합니다
 - **팀 회의·회의록**: **팀 채팅방**에 고양이 2~6마리(Claude Code · Codex · Antigravity 를 섞어도 됨)가 회의실로 모여 한 방에서 차례로 답하고, 뒤에 답하는 고양이는 앞 고양이의 답을 봅니다. **회의록** 단추를 누르면 참가자 한 명이 서기가 되어 대화를 요약·논의 내용·결정 사항·할 일·남은 쟁점으로 정리해 파일로 저장합니다. 결정 사항은 결정마다 접히는 **결정 카드**(아코디언)로 보여 주며, 고른 것과 버린 선택지·버린 이유가 접힌 채로도 보이고 펼치면 후보를 낸 사람과 다시 볼 조건이 보입니다
-- **대화**: 사무실 안에서 Claude Code · Codex · Antigravity 세션과 1:1 대화(설치된 CLI 를 그대로 사용). CLI 가 없으면 **설치** 단추 한 번으로 각 서비스의 공식 설치 명령을 실행하고, 로그인이 필요하면 **로그인** 단추로 바로 시작합니다
+- **대화**: 사무실 안에서 Claude Code · Codex · Antigravity 세션과 1:1 대화(설치된 CLI 를 그대로 사용). 작업 폴더를 고르지 않으면 내 문서 폴더에서 시작합니다. CLI 설치·로그인·연동이 안 돼 있으면 **설치 → 로그인 → 연동** 중 지금 할 단계의 단추 하나만 보여 주고, 누르면 각 서비스의 공식 설치 명령이나 로그인을 바로 실행합니다
 - **알림·결재**: 응답 완료·입력 대기·검토 대기 카드, 권한 요청을 카드에서 수락/거절(선택 기능)
-- **사용량**: 트레이에서 5시간·주간 한도 링 게이지, 모델별 토큰 사용량(이 PC 의 로그 기준), 초기화까지 남은 시간
+- **사용량**: 사무실 아래 상태 바에 Claude · ChatGPT · Antigravity 사용률이 늘 한눈에 보이고, AI 아이콘 둘레에 한도를 쓴 만큼 링이 차오릅니다. **현황** 단추를 누르면 5시간·주간 한도, 모델별 토큰 사용량(이 PC 의 로그 기준), 초기화까지 남은 시간을 자세히 봅니다. Antigravity 주간 한도도 보여 줍니다(IDE 없이 CLI 만 써도 됨). 트레이에서도 볼 수 있습니다
 - **언어**: 한국어·영어·일본어(시스템 언어를 따르고, 설정에서 바꿀 수 있음)
 
 <table>
@@ -66,7 +67,7 @@ Windows 10/11 · macOS (Rust + Tauri v2, 바닐라 HTML·CSS·JS, Babylon.js)
 - macOS: `*.dmg` (공증이 없어 처음 열면 막힙니다. 한 번 열어 본 뒤 **시스템 설정 › 개인정보 보호 및 보안** 아래쪽의 **그래도 열기**. macOS 14 이하는 Finder 에서 우클릭 → 열기도 됩니다)
 
 사용량을 보려면 각 서비스 CLI 에 **자기 계정으로 로그인**돼 있어야 합니다(Claude Code: `claude` → `/login`, Codex: `codex login`).
-앱 자체 계정은 없습니다. CLI 가 없거나 로그인이 안 돼 있으면 새 대화 창의 **설치**·**로그인** 단추로 바로 설치하고 로그인을 시작할 수 있습니다. 업데이트는 앱이 알아서 설치합니다.
+앱 자체 계정은 없습니다. CLI 가 없거나 로그인이 안 돼 있으면 새 대화 창의 **설치 → 로그인 → 연동** 단추로 차례로 진행할 수 있습니다. 업데이트는 앱이 알아서 설치합니다.
 
 ### 지우기
 
@@ -104,6 +105,7 @@ Remove-Item -Recurse -Force -ErrorAction SilentlyContinue `
 
 사용량 조회에 쓰는 `api.anthropic.com/api/oauth/*`, `/v1/sessions`, `chatgpt.com/backend-api/wham/usage` 는
 각 CLI 가 내부적으로 쓰는 **공개되지 않은 주소**입니다.
+Antigravity 한도는 이 PC 에서 도는 Antigravity 언어 서버의 내부 호출(`GetUserStatus`, `RetrieveUserQuotaSummary`)을 읽고, 그것이 없으면 `agy usage --json` 결과를 읽습니다.
 
 - 예고 없이 바뀌어 사용량 표시가 깨질 수 있습니다.
 - 서비스 약관상 허용되는지 보장하지 않습니다. 계정 제한의 위험은 사용자에게 있습니다.
@@ -142,7 +144,8 @@ npm run build                      # 설치 파일 (src-tauri/target/release/bun
 
 - 코드: [MIT](LICENSE) © 2026 Muneo AI Co., Ltd. (주식회사 문어AI)
 - 3D 모델·소리 등 외부 자산: 각 출처의 라이선스(대부분 CC0) — [assets/licenses/](assets/licenses/)
-- 고양이 3D 모델: 자체 시안으로 **Tripo** 에서 생성한 뒤 Blender 로 리깅·다듬음
+- 고양이 3D 모델(v2): 자체 시안을 바탕으로 `scripts/build-cat-v2.mjs` 가 메시·뼈대·무늬를 식으로 만들고 Blender 로 검수함
+- Special thanks: 고양이 캐릭터 디자인 — [@yoonbang.ai](https://www.threads.com/@yoonbang.ai)
 - 번들된 Babylon.js: Apache-2.0 — [ui/vendor/babylon/license.md](ui/vendor/babylon/license.md)
 - 번들된 Noto Sans JP(일본어 화면 글꼴): SIL OFL 1.1 — [ui/vendor/noto-sans-jp/LICENSE](ui/vendor/noto-sans-jp/LICENSE)
 - 서비스 이름·로고: 각 회사의 상표 — [NOTICE.md](NOTICE.md)
