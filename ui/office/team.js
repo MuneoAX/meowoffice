@@ -7,10 +7,10 @@
  * 저장: 방 목록·참가자 열쇠·방 기록(사용자 말·참가자 답 본문, 참가자별 seen)·회의록을 데이터 폴더의 teams.json(team_store_save, chatstore.rs)에 두고
  * localStorage(office.teams)에도 같은 것을 비춰 둔다(창이 닫히는 순간 파일 쓰기가 못 끝나도 남게) — 불러올 때는 savedAt 이 늦은 쪽을 쓴다. 앱을 껐다 켜도 목록과 기록이 남고 이어서 말할 수 있다.
  * 도구 항목·결재 줄·안내 줄은 저장하지 않는다. 창을 닫을 때 돌던 바퀴는 끊긴 것으로 표시하고(cut) 다음 말에서 이어 간다. 상한: 방 20개, 방당 기록 300건·30만 자, 끝난 방은 30일 뒤 정리.
- * 회의록: '회의록' 단추 → 참가자 한 명(서기, 첫 참가자부터)에게 지금까지의 대화를 정해진 제목(요약·논의·결정·할 일·남은 쟁점)으로 정리하게 하고,
- * 머리(일시·참가자·작성자)와 대화 기록을 붙여 meetings/<날짜 시각> <방 이름>.md 로 저장한다(minutes_save). 회의록 답은 방 기록(log)에 넣지 않는다 — 다른 참가자에게 다시 전하지 않게.
+ * 회의록: 방마다 '회의록 자동 작성' 체크(기본 켬, r.auto). 켜 두면 한 바퀴가 끝날 때마다(중지한 바퀴 제외) 참가자 한 명(서기, 첫 참가자부터)에게 지금까지의 대화를 정해진 제목(요약·논의·결정·할 일·남은 쟁점)으로 정리하게 하고,
+ * 머리(일시·참가자·작성자)와 대화 기록을 붙여 meetings/<날짜 시각> <방 이름>.md 로 저장한다(minutes_save). 다음부터는 그 방의 최신 회의록 1장과 그 파일을 새 내용으로 갈아 쓴다(바퀴마다 쌓이지 않게). 회의록 답은 방 기록(log)에 넣지 않는다 — 다른 참가자에게 다시 전하지 않게.
  * 방 화면은 제목 밑 탭 '대화 | 회의록' 으로 나눈다. 항목마다 pane('chat'|'min')이 있고 방은 r.items(대화)·r.mitems(회의록)에 따로 쌓는다.
- * '회의록' 단추를 누르면 회의록 탭으로 넘어가 서기의 답이 그 탭에 실시간으로 써지고, 끝나면 파일 카드가 붙는다. 말을 보내면 대화 탭으로 돌아온다.
+ * 서기의 답은 회의록 탭에 실시간으로 써지고(그동안 상태 줄에 '회의록 정리 중'), 끝나면 파일 카드가 붙는다. 체크를 끄면 회의록을 만들지 않고 회의록 탭도 숨긴다(만들어 둔 회의록·파일은 그대로). 말을 보내면 대화 탭으로 돌아온다.
  * 화면: 대화 도크 안에 얹는다(OfficeChat.mountExtra). 말풍선·마크다운·도구 항목·결재 줄은 OfficeChat.kit 을 그대로 쓴다(항목에 speaker 를 붙이고 말한 이 머리는 kind 'speaker').
  * 방 목록은 업무 현황 카드의 '팀 업무' 탭(panel.js)이 list() 로 그린다. 사무실 연출: 방이 있는 동안 참가 고양이들은 방마다 다른 회의실에 모여 앉는다(opts.onStage → demo.setTeam).
  * 보안: 모델 출력은 글자로만 그린다(kit). 대화 본문을 로그로 보내지 않는다(오류는 종류만).
@@ -65,10 +65,10 @@ const OfficeTeam = (() => {
   const svcIn = (s) => (s === 'codex' || s === 'antigravity' ? s : 'claude'); // 저장본의 서비스 이름(모르는 값은 claude)
   /** @type {TeamOpts} */
   let o = null;
-  let view, titleEl, tabChat, tabMin, emptyEl, partsEl, listEl, statusEl, formEl, ta, sendBtn, latestBtn, endBtn, minBtn;
+  let view, titleEl, tabChat, tabMin, emptyEl, partsEl, listEl, statusEl, formEl, ta, sendBtn, latestBtn, endBtn, tabsEl, autoLab, autoChk;
   /**
-   * 방 id → 방 { id, parts, log, items(대화 탭), mitems(회의록 탭), running, cancel, stopping, cur, ended, cut, createdAt, lastAt, draft, minutes, minutesAt, minuting }.
-   * minutes: [{ at, by, svc, file, text, pos }] (pos = 그 회의록을 만들 때의 log 길이), minutesAt: 마지막 회의록 때의 log 길이, minuting: 회의록 작성 중.
+   * 방 id → 방 { id, parts, log, items(대화 탭), mitems(회의록 탭), running, cancel, stopping, cur, ended, cut, createdAt, lastAt, draft, minutes, minutesAt, minuting, auto }.
+   * minutes: [{ at, by, svc, file, text, pos }] (pos = 그 회의록을 만들 때의 log 길이), minutesAt: 마지막 회의록 때의 log 길이, minuting: 회의록 작성 중, auto: 회의록 자동 작성(체크).
    * @type {Map<string, Object>}
    */
   const rooms = new Map();
@@ -136,7 +136,7 @@ const OfficeTeam = (() => {
     const dump = () => JSON.stringify({ v: 2, savedAt: Date.now(), rooms: [...rooms.values()].map((r) => ({
       id: r.id, ended: !!r.ended, cut: !!(r.cut || r.running), createdAt: r.createdAt, lastAt: r.lastAt,
       parts: r.parts.map((p) => ({ key: p.key, service: p.service, name: p.name, seen: p.waiting && p.from != null ? p.from : p.seen })),
-      log: r.log, minutes: r.minutes || [], minutesAt: r.minutesAt || 0,
+      log: r.log, minutes: r.minutes || [], minutesAt: r.minutesAt || 0, auto: !!r.auto,
     })) });
     const data = dump();
     o.invoke('team_store_save', { data }).catch((e) => bad('store', e));
@@ -177,7 +177,7 @@ const OfficeTeam = (() => {
         .map((m) => ({ at: m.at || 0, by: String(m.by || ''), svc: svcIn(m.svc), file: typeof m.file === 'string' ? m.file : '', text: m.text, pos: Math.min(Math.max(0, m.pos | 0), log.length) }))
         .sort((a, b) => a.pos - b.pos || a.at - b.at).slice(-MAX_MIN);
       const r = { id: x.id, parts, log, items: [], running: false, cancel: false, stopping: false, cur: null, ended: !!x.ended, cut: !!x.cut && !x.ended, createdAt: x.createdAt || Date.now(), lastAt: x.lastAt || Date.now(), draft: '',
-        minutes: mins, minutesAt: Math.min(Math.max(0, x.minutesAt | 0), log.length), minuting: false };
+        minutes: mins, minutesAt: Math.min(Math.max(0, x.minutesAt | 0), log.length), minuting: false, auto: x.auto !== false }; // auto 가 없는 예전 저장본은 켬
       for (const p of parts) p.seen = Math.min(p.seen, log.length);
       rooms.set(r.id, r);
       note(r, tr('team.note.keep'));
@@ -282,7 +282,7 @@ const OfficeTeam = (() => {
   }
   /**
    * 방 화면을 방 r 의 지금 탭(tab) 것으로 바꿔 그린다 (항목 요소는 한 번 만든 것을 다시 붙인다). 다른 방으로 바뀌면 대화 탭부터.
-   * 회의록 탭이 비어 있으면 '회의록 단추를 누르면 정리해요' 안내를 보인다.
+   * 회의록 탭이 비어 있으면 '한 바퀴가 끝나면 서기가 정리해요' 안내를 보인다.
    * @param {Object} r 방
    * @returns {void}
    */
@@ -331,6 +331,7 @@ const OfficeTeam = (() => {
     const nMin = (r.minutes || []).length;
     const asks = (pane) => itemsOf(r, pane).some((it) => it.kind === 'perm'); // 그 탭에 결재 대기 줄이 있으면 탭에 빨간 점 (다른 탭을 보고 있어도 알게)
     tabChat.textContent = tr('team.tab.chat'); tabChat.classList.toggle('on', tab === 'chat'); tabChat.classList.toggle('ask', asks('chat'));
+    tabsEl.hidden = !(r.auto || (r.ended && nMin)); // 회의록 탭은 자동 작성을 켠 방에만 — 대화 탭뿐이면 탭 줄을 숨긴다 (끝난 방은 남은 회의록이 있으면 보인다)
     tabMin.textContent = nMin ? tr('team.tab.min_n', { n: nMin }) : tr('team.tab.min'); tabMin.classList.toggle('on', tab === 'min'); tabMin.classList.toggle('ask', asks('min'));
     partsEl.replaceChildren();
     for (const p of r.parts) {
@@ -343,9 +344,9 @@ const OfficeTeam = (() => {
     statusEl.hidden = !(r.running || r.ended);
     statusEl.classList.toggle('ro', !!r.ended);
     statusEl.textContent = r.ended ? tr('team.status.ended') : r.stopping ? tr('team.status.stopping') : cur ? tr(r.minuting ? 'team.min.making' : 'team.status', { name: cur.name }) : '';
-    minBtn.hidden = !!r.ended;
-    minBtn.disabled = r.running || !r.log.some((m) => m.who >= 0);
-    minBtn.textContent = tr('team.min.btn'); minBtn.title = tr('team.min.tip');
+    autoLab.hidden = !!r.ended; // 진행 중에도 바꿀 수 있다 (막지 않는다)
+    autoChk.checked = !!r.auto;
+    autoLab.lastChild.textContent = tr('team.min.btn'); autoLab.title = tr('team.min.tip');
     formEl.hidden = !!r.ended;
     ta.disabled = r.running;
     ta.placeholder = tr('team.placeholder');
@@ -500,6 +501,7 @@ const OfficeTeam = (() => {
     }
     r.running = false; r.stopping = false; r.cur = null;
     touch(r);
+    if (!r.cancel) await makeMinutes(r); // 중지·끝내기로 끊긴 바퀴 뒤에는 쓰지 않는다
     if (showing(r) && OfficeChat.extraOpen()) setTimeout(() => { try { ta.focus(); } catch (e) { /* 무시 */ } }, 0);
   }
   /**
@@ -533,15 +535,19 @@ const OfficeTeam = (() => {
     return out.join('\n');
   }
   /**
-   * 회의록을 만든다: 서기(첫 참가자부터, 답하지 못한 참가자는 뒤로)에게 정리를 부탁하고, 실패하면 다음 참가자에게 넘긴다.
-   * 받은 회의록에 머리·대화 기록을 붙여 파일로 저장하고(minutes_save) 방 화면에 회의록 카드를 붙인다. 도는 동안 입력은 막고 중단만 받는다.
+   * 회의록을 쓸 차례인지: 자동 작성이 켜져 있고, 끝난 방·도는 중이 아니고, 마지막 회의록 뒤에 참가자 답이 하나라도 있다.
+   * @param {Object} r 방
+   * @returns {boolean}
+   */
+  const minutesDue = (r) => !!r && !!r.auto && !r.ended && !r.running && r.log.slice(r.minutesAt || 0).some((m) => m.who >= 0);
+  /**
+   * 회의록을 만든다(쓸 차례일 때만 — minutesDue): 서기(첫 참가자부터, 답하지 못한 참가자는 뒤로)에게 정리를 부탁하고, 실패하면 다음 참가자에게 넘긴다.
+   * 받은 회의록에 머리·대화 기록을 붙여 파일로 저장하고(minutes_save, 앞 회의록 파일이 있으면 그 파일을 덮어쓴다) 회의록 탭의 최신 회의록 1장을 갈아 끼운다. 도는 동안 입력은 막고 중단만 받는다.
    * @param {Object} r 방
    * @returns {Promise<boolean>} 회의록을 받았으면 true (파일 저장 실패여도 방에는 남는다)
    */
   async function makeMinutes(r) {
-    if (!r || r.running || r.ended) return false;
-    if (showing(r)) setTab('min'); // 서기의 답이 회의록 탭에 실시간으로 써지는 것을 보이게
-    if (!r.log.some((m) => m.who >= 0)) { note(r, tr('team.min.none'), 'min'); return false; }
+    if (!minutesDue(r)) return false;
     r.running = true; r.minuting = true; r.cancel = false; r.stopping = false; r.cut = false;
     touch(r);
     let text = '', by = null;
@@ -554,11 +560,14 @@ const OfficeTeam = (() => {
     if (!by || r.ended) { touch(r); return false; }
     const at = Date.now();
     let file = '';
-    try { file = (await o.invoke('minutes_save', { title: nameOf(r), body: minutesDoc(r, by, text, at) })) || ''; } catch (e) { bad('minutes', e); }
+    const prev = (r.minutes || []).slice(-1)[0];
+    try { file = (await o.invoke('minutes_save', { title: nameOf(r), body: minutesDoc(r, by, text, at), file: (prev && prev.file) || null })) || ''; } catch (e) { bad('minutes', e); }
     const m = { at, by: by.name, svc: by.service, file, text, pos: r.log.length };
-    r.minutes = (r.minutes || []).concat(m).slice(-MAX_MIN);
+    r.minutes = (r.minutes || []).slice(0, -1).concat(m); // 최신 1장을 갈아 끼운다 (파일도 같은 것을 덮어썼다)
     r.minutesAt = r.log.length; r.lastAt = at;
-    add(r, { kind: 'minutes', min: m, pane: 'min' });
+    r.mitems = []; // 회의록 탭을 남은 회의록들로 다시 만든다 (앞 장·작성 중 항목을 치운다)
+    for (const x of r.minutes) addMinutes(r, x);
+    if (showing(r) && tab === 'min') render(r);
     o.toast(tr(file ? 'team.min.saved' : 'team.min.save_fail'));
     touch(r);
     return true;
@@ -702,7 +711,7 @@ const OfficeTeam = (() => {
       return { key: x.key, service: x.service, name, seen: 0, waiting: false, wait: null, turn: [], byId: new Map(), bad: false };
     });
     const now = Date.now();
-    const r = { id: 't' + now.toString(36) + Math.random().toString(36).slice(2, 6), parts, log: [], items: [], running: false, cancel: false, stopping: false, cur: null, ended: false, cut: false, createdAt: now, lastAt: now, draft: '' };
+    const r = { id: 't' + now.toString(36) + Math.random().toString(36).slice(2, 6), parts, log: [], items: [], running: false, cancel: false, stopping: false, cur: null, ended: false, cut: false, createdAt: now, lastAt: now, draft: '', auto: true };
     rooms.set(r.id, r);
     prune();
     note(r, tr('team.note.keep'));
@@ -915,26 +924,35 @@ const OfficeTeam = (() => {
     view = el('div', 'team-view');
     const head = el('header', 'team-head');
     titleEl = el('span', 'team-title', tr('team.title'));
-    minBtn = el('button', 'chat-btn', tr('team.min.btn')); minBtn.type = 'button';
-    minBtn.addEventListener('click', () => { disarm(); const r = viewed(); if (r) makeMinutes(r); });
+    autoLab = el('label', 'res-chk team-auto'); autoChk = el('input'); autoChk.type = 'checkbox';
+    autoLab.append(autoChk, el('span', '', tr('team.min.btn')));
+    autoChk.addEventListener('change', () => {
+      disarm();
+      const r = viewed();
+      if (!r) return;
+      r.auto = autoChk.checked;
+      if (!r.auto) { if (r.minuting) stop(); setTab('chat'); } // 끄면 쓰던 회의록을 멈추고 회의록 탭을 닫는다 (만들어 둔 회의록·파일은 그대로)
+      touch(r);
+      makeMinutes(r); // 켠 순간 정리할 대화가 있으면 바로 한 번 쓴다 (도는 중이면 그 바퀴가 끝날 때)
+    });
     endBtn = el('button', 'chat-btn', tr('team.end')); endBtn.type = 'button';
     endBtn.addEventListener('click', () => { // 한 번 더 눌러야 끝난다·지워진다 (3초 안)
       const r = viewed();
       if (!r) return;
-      if (endArm) { disarm(); if (r.ended) remove(r.id); else end(r.id); return; } // 끝내기는 끝내기만 (회의록은 '회의록' 단추로 따로)
+      if (endArm) { disarm(); if (r.ended) remove(r.id); else end(r.id); return; } // 끝내기는 끝내기만 (회의록은 '회의록 자동 작성' 체크로 따로)
       endBtn.textContent = tr(r.ended ? 'team.del.confirm' : 'team.end.confirm'); endBtn.classList.add('pri');
       endArm = setTimeout(() => { endArm = 0; endBtn.classList.remove('pri'); paint(); }, 3000);
     });
     const x = el('button', 'chat-ib chat-x', '×'); x.type = 'button';
     x.addEventListener('click', () => OfficeChat.hide()); // 방은 그대로 두고 화면만 닫는다 (팀 업무 목록에서 다시 연다)
-    head.append(titleEl, el('span', 'chat-sp'), x); // 제목을 넓게: 회의록·끝내기 단추는 아래 탭 줄 오른쪽에
-    const tabsEl = el('div', 'chat-tabs team-tabs'); // 제목 밑 탭: 대화 | 회의록
+    head.append(titleEl, el('span', 'chat-sp'), x); // 제목을 넓게: 회의록 자동 작성 체크·끝내기 단추는 아래 탭 줄 오른쪽에
+    tabsEl = el('div', 'chat-tabs team-tabs'); // 제목 밑 탭: 대화 | 회의록
     tabChat = el('button', '', tr('team.tab.chat')); tabChat.type = 'button'; tabChat.addEventListener('click', () => setTab('chat'));
     tabMin = el('button', '', tr('team.tab.min')); tabMin.type = 'button'; tabMin.addEventListener('click', () => setTab('min'));
     tabsEl.append(tabChat, tabMin);
-    const bar = el('div', 'team-bar'); // 제목 밑 줄: 왼쪽 탭(대화 | 회의록) · 오른쪽 단추(회의록·끝내기)
+    const bar = el('div', 'team-bar'); // 제목 밑 줄: 왼쪽 탭(대화 | 회의록) · 오른쪽 회의록 자동 작성 체크·끝내기 단추
     const acts = el('span', 'team-acts');
-    acts.append(minBtn, endBtn);
+    acts.append(autoLab, endBtn);
     bar.append(tabsEl, acts);
     emptyEl = el('div', 'team-min-empty');
     partsEl = el('div', 'team-parts');
@@ -963,5 +981,5 @@ const OfficeTeam = (() => {
     restore().catch((e) => { bad('restore', e); loaded = true; }).finally(changed);
   }
 
-  return { init, openNew, open, remove, list, onEvent, keys, active: () => [...rooms.values()].some((r) => !r.ended) };
+  return { init, openNew, open, remove, list, onEvent, keys, minutesDue, active: () => [...rooms.values()].some((r) => !r.ended) };
 })();

@@ -325,11 +325,18 @@ pub(crate) fn safe_name(s: &str) -> String {
     if t.is_empty() { "meeting".into() } else { t }
 }
 
+/// 회의록 파일 이름으로 쓸 수 있는지. `/`·`\` 를 막으면 폴더 밖으로 못 나간다 — ".." 은 "음... 그래서" 같은 제목에 흔해서 막지 않는다. `:` 는 Windows 드라이브 상대 경로(C:x.md) 방지
+fn minutes_name_ok(file: &str) -> bool {
+    !file.is_empty() && !file.contains(['/', '\\', ':']) && file.ends_with(".md")
+}
+
 /// 회의록을 `meetings/<날짜 시각> <제목>.md` 로 저장한다(같은 이름이 있으면 번호를 붙임).
+/// `file` 을 주면(그 방의 앞 회의록 파일 이름) 새 파일을 만들지 않고 그 파일을 덮어쓴다 — 바퀴마다 자동으로 쓰는 회의록이 쌓이지 않게.
 ///
 /// # 인자
 /// - `title`: 회의 제목(파일 이름에 씀)
 /// - `body`: 마크다운 본문
+/// - `file`: 덮어쓸 파일 이름(폴더 제외). 없거나 쓸 수 없는 이름이면 새 파일
 ///
 /// # 반환
 /// 저장한 파일 이름(폴더 제외). 실패는 오류 문자열.
@@ -337,7 +344,7 @@ pub(crate) fn safe_name(s: &str) -> String {
 /// # 참조
 /// UI 의 `invoke('minutes_save')`(office/team.js) 가 호출.
 #[tauri::command(async)]
-pub fn minutes_save(title: String, body: String) -> Result<String, String> {
+pub fn minutes_save(title: String, body: String, file: Option<String>) -> Result<String, String> {
     if body.trim().is_empty() {
         return Err("empty".into());
     }
@@ -345,13 +352,19 @@ pub fn minutes_save(title: String, body: String) -> Result<String, String> {
         return Err("too_large".into());
     }
     let dir = meetings_dir();
-    let stem = format!("{} {}", chrono::Local::now().format("%Y-%m-%d %H%M"), safe_name(&title));
-    let mut name = format!("{stem}.md");
-    let mut n = 2;
-    while dir.join(&name).exists() {
-        name = format!("{stem} ({n}).md");
-        n += 1;
-    }
+    let name = match file.filter(|f| minutes_name_ok(f)) {
+        Some(f) => f,
+        None => {
+            let stem = format!("{} {}", chrono::Local::now().format("%Y-%m-%d %H%M"), safe_name(&title));
+            let mut name = format!("{stem}.md");
+            let mut n = 2;
+            while dir.join(&name).exists() {
+                name = format!("{stem} ({n}).md");
+                n += 1;
+            }
+            name
+        }
+    };
     write_atomic(&dir.join(&name), body.as_bytes()).map_err(|e| {
         log::warn!("회의록 저장 실패({}바이트): {}", body.len(), e.kind());
         e.to_string()
@@ -366,8 +379,7 @@ pub fn minutes_save(title: String, body: String) -> Result<String, String> {
 /// UI 의 `invoke('minutes_open')`(office/team.js) 가 호출.
 #[tauri::command(async)]
 pub fn minutes_open(file: String) -> Result<(), String> {
-    // `/`·`\` 를 막으면 폴더 밖으로 못 나간다 — ".." 은 "음... 그래서" 같은 제목에 흔해서 막지 않는다. `:` 는 Windows 드라이브 상대 경로(C:x.md) 방지
-    if file.is_empty() || file.contains(['/', '\\', ':']) || !file.ends_with(".md") {
+    if !minutes_name_ok(&file) {
         return Err("bad_name".into());
     }
     let p = meetings_dir().join(&file);
@@ -495,6 +507,7 @@ mod tests {
         assert_eq!(minutes_open("2026-12-01 1830 음... 이거.md".into()), Err("not_found".into()));
         for bad in ["../x.md", "a/b.md", "a\\b.md", "C:x.md", "x.txt", ""] {
             assert_eq!(minutes_open(bad.into()), Err("bad_name".into()), "{bad}");
+            assert!(!minutes_name_ok(bad), "{bad}"); // minutes_save 는 이런 이름을 덮어쓰지 않고 새 파일을 만든다
         }
     }
 }
