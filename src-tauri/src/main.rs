@@ -3043,6 +3043,8 @@ struct Cfg {
     permission_hook: bool,
     /// 권한 요청 자동 수락 설정.
     auto_allow: bool,
+    /// 알림 카드 답장 대기 설정(빠지면 설정 화면 스위치가 늘 꺼짐으로 보이고, 저장하면 꺼진다).
+    reply_hold: bool,
     /// 링크·세션을 Claude 데스크톱 앱에서 여는 설정.
     open_in_desktop: bool,
     /// 오피스 창 항상 위 설정.
@@ -3085,6 +3087,7 @@ fn get_config(app: AppHandle) -> Cfg {
         muted_alert_kinds: alerts::muted_kinds(&loaded.config),
         permission_hook: loaded.config.permission_hook && hook::installed(&config::claude_dir(&loaded.config)),
         auto_allow: loaded.config.auto_allow,
+        reply_hold: loaded.config.reply_hold,
         open_in_desktop: loaded.config.open_in_desktop,
         panel_on_top: loaded.config.panel_on_top,
         api_allocated_usd: loaded.config.api_allocated_usd,
