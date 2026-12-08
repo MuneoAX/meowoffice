@@ -1947,7 +1947,8 @@ const OpenOffice = (() => {
       // 닫힌 자리(문틈 안 좌·우 절반)와 열린 자리
       const closed = [d.g0 + L / 4, d.g1 - L / 4];
       const lo = d.g0 - L / 4 + 0.05, hi = d.g1 + L / 4 - 0.05;
-      const open = low && high ? [lo, hi] : high ? [hi - L / 2 + 0.1, hi] : [lo, lo + L / 2 - 0.1];
+      // 한쪽만 벽이면 두 짝 모두 그 벽 옆으로 끝까지 겹쳐 들어간다(앞 짝이 문틈 절반에 남으면 고양이가 지나갈 틈이 좁다)
+      const open = low && high ? [lo, hi] : high ? [hi, hi] : [lo, lo];
       const off = low && high ? [0.07, 0.07] : [0.07, 0.12]; // 한쪽으로 겹칠 땐 두 짝이 앞뒤로 비켜 선다
       DOOR_LEAVES.push({ d, leaves, closed, open, off, k: 0 });
     }
