@@ -73,8 +73,8 @@ pub struct Config {
     pub auto_allow: bool,
     /// 알림 카드 답장 대기: 바깥 Claude Code 세션이 멈출 때 멈춤(Stop) 훅을 최대 `permit::REPLY_WAIT` 붙잡아 카드에서 답장을 받는다. permission_hook 필요.
     ///
-    /// 기본값 false — 기다리는 동안 그 세션은 '작업 중'으로 보이고 `claude -p` 같은 무인 실행도 끝이 그만큼 늦어져서 사용자가 켤 때만.
-    #[serde(default)]
+    /// 기본값 true(사용자 결정 2026-12-08). 기다리는 동안 그 세션은 '작업 중'으로 보이고 `claude -p` 같은 무인 실행도 끝이 그만큼 늦어진다 — 설정에서 끌 수 있다.
+    #[serde(default = "default_true")]
     pub reply_hold: bool,
     /// 권한 요청 수신 포트(127.0.0.1).
     ///
@@ -222,7 +222,7 @@ impl Default for Config {
             permission_hook: false,
             perm_hook_defaulted: false,
             auto_allow: false,
-            reply_hold: false,
+            reply_hold: true,
             hook_port: 47821,
             hook_token: String::new(),
             open_in_desktop: false,
@@ -353,8 +353,8 @@ permission_hook = false
 # 자동 수락: 권한 요청을 카드 없이 바로 수락(질문 선택지·계획 승인은 카드로 표시). permission_hook 필요.
 auto_allow = false
 
-# 알림 카드 답장 대기: 바깥 Claude Code 세션이 멈출 때 최대 120초 기다려 카드에서 답장을 받는다(그동안 그 세션은 작업 중으로 보임). permission_hook 필요.
-reply_hold = false
+# 알림 카드 답장 대기: 바깥 Claude Code 세션이 멈출 때 최대 120초(답장을 쓰는 동안은 멈춤, 모두 합쳐 최대 10분) 기다려 카드에서 답장을 받는다(그동안 그 세션은 작업 중으로 보임). permission_hook 필요.
+reply_hold = true
 
 # 권한 요청 수신 포트(127.0.0.1 전용).
 hook_port = 47821
