@@ -20,6 +20,7 @@
  * @property {string[]} muted_alert_kinds 끈 알림 종류 id
  * @property {boolean} permission_hook 권한 요청 훅 연동
  * @property {boolean} auto_allow 자동 수락 모드
+ * @property {boolean} reply_hold 알림 카드 답장 대기(바깥 Claude Code 세션)
  * @property {boolean} open_in_desktop 링크를 Claude 데스크톱 앱으로 열기
  * @property {boolean} panel_on_top 오피스 창 항상 위
  * @property {number} api_allocated_usd 월 할당 크레딧(USD)
@@ -230,6 +231,13 @@ const MeowSettings = (() => {
                   <i class="ic ic-zap row-ic"></i>
                   <div class="row-text"><b data-i18n="settings.autoallow.title"></b><small data-i18n="settings.autoallow.desc"></small></div>
                   <input type="checkbox" class="switch" id="in-auto-allow" />
+                </label>
+              </div>
+              <div class="set-card">
+                <label class="set-row">
+                  <i class="ic ic-message-done row-ic"></i>
+                  <div class="row-text"><b data-i18n="settings.replyhold.title"></b><small data-i18n="settings.replyhold.desc"></small></div>
+                  <input type="checkbox" class="switch" id="in-reply-hold" />
                 </label>
               </div>
               <div class="sub-h" data-i18n="settings.api.h"></div>
@@ -824,6 +832,7 @@ const MeowSettings = (() => {
           if (!hide.value) hide.value = "30"; // 프리셋에 없는 값이면 기본
           $("in-permit").checked = !!c.permission_hook;
           $("in-auto-allow").checked = !!c.auto_allow;
+          $("in-reply-hold").checked = !!c.reply_hold;
           syncAutoAllow();
           $("in-desktop").checked = !!c.open_in_desktop;
           $("in-on-top").checked = !!c.panel_on_top;
@@ -980,6 +989,7 @@ const MeowSettings = (() => {
      */
     function syncAutoAllow() {
       $("in-auto-allow").disabled = !$("in-permit").checked;
+      $("in-reply-hold").disabled = !$("in-permit").checked;
       for (const el of $("alert-kinds").querySelectorAll('[data-hook="1"] input')) el.disabled = !$("in-permit").checked;
       $("kinds-hook-note").hidden = $("in-permit").checked;
     }
@@ -1116,6 +1126,7 @@ const MeowSettings = (() => {
           mutedAlertKinds: mutedKinds(),
           permissionHook: $("in-permit").checked,
           autoAllow: $("in-auto-allow").checked,
+          replyHold: $("in-reply-hold").checked,
           openInDesktop: $("in-desktop").checked,
           panelOnTop: $("in-on-top").checked,
         });

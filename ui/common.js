@@ -21,6 +21,7 @@
  * @property {"claude"|"chatgpt"|"antigravity"|"app"} provider 서비스 id (alerts.rs Alert)
  * @property {string[]} [also] 같은 세션의 다른 출처(env 값) — 로컬 알림과 원격 제어 알림을 한 카드로 합쳤을 때 ["bridge"]
  * @property {string} [twin] 합친 카드의 짝(원격 제어 알림) key — 웹 대화 열기에 씀
+ * @property {number} [reply_until] 카드에서 답장할 수 있는 기한(epoch ms). 0 = 답장 없음, -1 = 기한 없음(앱 안 대화)
  */
 /**
  * @typedef {Object} Place

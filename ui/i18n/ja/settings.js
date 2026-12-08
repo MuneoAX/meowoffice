@@ -66,6 +66,8 @@ I18N.add('ja', {
   "settings.claude.addr": "受信アドレス",
   "settings.autoallow.title": "自動許可モード",
   "settings.autoallow.desc": "権限リクエストを通知なしですぐに許可します。質問の選択肢（AskUserQuestion）やプランの承認（ExitPlanMode）のように自分で選ぶ必要があるリクエストだけをカードで表示します。",
+  "settings.replyhold.title": "通知カードから返信する",
+  "settings.replyhold.desc": "Claude Code セッションが応答を終えると、止まらずに最大2分待ち、カードの[返信]で次の指示をすぐ送れます。待っている間そのセッションは作業中に見え、カードを閉じるか時間が過ぎるといつもどおり止まります。このアプリで開いた会話は、この設定に関係なくいつでも返信できます。",
   "settings.autoallow.confirm.title": "自動許可モードをオンにしますか？",
   "settings.autoallow.confirm.title2": "自動許可をオンにしますか？",
   "settings.autoallow.warn": "AI が要求するファイルの編集やコマンドの実行が、確認なしですぐに実行されます。\n誤ったコマンドや悪意のある指示（プロンプトインジェクション）もそのまま実行される可能性があります。信頼できる作業でのみオンにしてください。",

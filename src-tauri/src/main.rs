@@ -116,6 +116,11 @@ struct AppState {
     office_ready: AtomicBool,
     /// 채팅 실행기(Claude `claude -p`·Codex app-server 세션 소유, `runner.rs`). 오피스 채팅 명령이 쓰고, 권한 서버가 소유 세션을 물어본다.
     runner: std::sync::Arc<runner::Runner>,
+    /// 멈춤(Stop) 훅을 붙잡고 카드 답장을 기다리는 바깥 Claude Code 세션(세션 id → 답장 보낼 곳). `hold_reply` 가 넣고 빼며,
+    /// `reply_alert` 가 꺼내 답장을 보내고 `dismiss_alert` 가 꺼내 버려(카드를 닫음) 대기를 끝낸다.
+    replies: Mutex<std::collections::HashMap<String, std::sync::mpsc::Sender<String>>>,
+    /// 방금 카드 답장으로 이어 가게 한 세션 — 그 턴이 끝난 Stop(`stop_hook_active` = true)도 다시 답장을 기다리게 한다(한 번 쓰고 지움).
+    replied: Mutex<std::collections::HashSet<String>>,
 }
 
 /// 권한 요청 서버 ↔ 앱 연결.
@@ -191,6 +196,17 @@ impl permit::Host for PermitHost {
             return;
         }
         local_session_event(&self.0, v);
+    }
+    /// 멈춤(Stop) 훅에서 카드 답장을 기다린다(채팅 실행기 소유 세션은 실행기가 직접 이어 보내므로 제외).
+    ///
+    /// # 참조
+    /// `hold_reply`
+    fn stop_reply(&self, v: &serde_json::Value, cancelled: &dyn Fn() -> bool) -> Option<String> {
+        let session = v.get("session_id").and_then(|x| x.as_str()).unwrap_or("");
+        if session.is_empty() || self.0.state::<AppState>().runner.is_owned(session) {
+            return None;
+        }
+        hold_reply(&self.0, v, cancelled)
     }
     /// 다른 AI 서비스 훅 인증 토큰.
     ///
@@ -319,6 +335,7 @@ fn agy_turn_done(app: &AppHandle, v: &serde_json::Value) {
         state: "done".into(),
         env: "local".into(),
         updated_at: now.to_rfc3339_opts(SecondsFormat::Secs, true),
+        reply_until: chat_reply(app, &format!("agy:{id}")),
         project,
         ..Default::default()
     });
@@ -453,6 +470,168 @@ fn local_session_event(app: &AppHandle, v: &serde_json::Value) {
         }
         _ => {}
     }
+}
+
+/// 이 멈춤(Stop) 훅을 붙잡고 카드 답장을 기다려도 되는지.
+///
+/// 메인 세션의 턴 종료만: 서브에이전트의 Stop, 백그라운드 작업·예약 깨우기가 남은 Stop(세션이 곧 스스로 다시 돎)은 기다리지 않는다.
+/// 이미 멈춤 훅이 이어 가게 한 턴(`stop_hook_active`)은 그 이어 가기가 우리 카드 답장일 때만(`ours`) 다시 기다린다 — 다른 훅과 맞물려 끝없이 도는 것 방지.
+///
+/// # 인자
+/// - `v`: 훅 JSON(`stop_hook_active`·`background_tasks`·`session_crons`)
+/// - `agent`: 에이전트에서 온 훅인지(`agent_of`)
+/// - `bg_agents`: 기록 파일에서 센 실행 중 백그라운드 에이전트 수
+/// - `ours`: 직전 이어 가기가 카드 답장이었는지
+fn reply_hold_ok(v: &serde_json::Value, agent: bool, bg_agents: usize, ours: bool) -> bool {
+    let busy = |k: &str| v.get(k).and_then(|x| x.as_array()).is_some_and(|a| !a.is_empty());
+    let active = v.get("stop_hook_active").and_then(|x| x.as_bool()).unwrap_or(false);
+    !agent && bg_agents == 0 && !busy("background_tasks") && !busy("session_crons") && (!active || ours)
+}
+
+/// 바깥 Claude Code 세션의 멈춤(Stop) 훅을 붙잡고, 그 세션의 완료 카드에서 답장이 오기를 최대 `permit::REPLY_WAIT` 기다린다.
+///
+/// 상태 흐름: 대기 시작(카드에 답장 기한 표시) → ① 답장 옴(Some, 세션이 이어서 일함) ② 카드 닫음 ③ 훅 연결 끊김(세션 화면에서 이어 감·중단)
+/// ④ 알림 해소(새 입력) ⑤ 시간 지남(카드 본문을 '답장 시간이 지났어요' 로) — ②~⑤ 는 None(평소대로 멈춤). 어느 쪽이든 카드의 답장 기한을 지운다.
+/// 앱이 꺼지면 연결이 끊겨 Claude Code 는 평소대로 멈춘다.
+///
+/// # 인자
+/// - `v`: 훅 JSON
+/// - `cancelled`: 훅 연결이 끊겼는지
+///
+/// # 반환
+/// 답장 글. 기다리지 않았거나 답이 없으면 None.
+///
+/// # 참조
+/// `reply_hold_ok`, `reply_alert`, `dismiss_alert`, `alerts::Alerts::set_reply`. `PermitHost::stop_reply` 가 호출(훅 요청 스레드).
+fn hold_reply(app: &AppHandle, v: &serde_json::Value, cancelled: &dyn Fn() -> bool) -> Option<String> {
+    let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("");
+    let session = s("session_id");
+    if s("hook_event_name") != "Stop" {
+        return None;
+    }
+    let state = app.state::<AppState>();
+    let ours = state.replied.lock().unwrap().remove(session);
+    let on = config::load().config.reply_hold;
+    let agent = agent_of(v).0.is_some();
+    let bg = Some(s("transcript_path")).filter(|p| !p.is_empty()).map(|p| local::running_background_agents(std::path::Path::new(p))).unwrap_or(0);
+    let ok = on && reply_hold_ok(v, agent, bg, ours);
+    log::debug!("답장 대기 판정: 설정 {on} · 에이전트 {agent} · 백그라운드 에이전트 {bg} · 직전 답장으로 이어 감 {ours} → {}", if ok { "기다림" } else { "안 기다림" });
+    if !ok {
+        return None;
+    }
+    let wait = permit::REPLY_WAIT;
+    // 완료 카드가 없으면(알림 종류를 꺼 둠) 답장할 곳이 없다
+    if !state.alerts.lock().unwrap().set_reply(session, Utc::now().timestamp_millis() + wait.as_millis() as i64, None) {
+        log::debug!("답장 대기 안 함: 완료 카드 없음");
+        return None;
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    state.replies.lock().unwrap().insert(session.to_string(), tx);
+    alerts_changed(app);
+    let start = Instant::now();
+    let (text, why) = loop {
+        match rx.recv_timeout(Duration::from_millis(500)) {
+            Ok(t) => break (Some(t), "답장"),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break (None, "카드 닫음"),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        if cancelled() {
+            break (None, "훅 연결 끊김");
+        }
+        if !state.alerts.lock().unwrap().has_local(session) {
+            break (None, "알림 해소");
+        }
+        if start.elapsed() >= wait {
+            break (None, "시간 지남");
+        }
+    };
+    state.replies.lock().unwrap().remove(session);
+    log::info!("답장 대기 끝: {why} ({}초)", start.elapsed().as_secs());
+    match text {
+        Some(_) => {
+            state.replied.lock().unwrap().insert(session.to_string());
+        }
+        None => {
+            let expired = (why == "시간 지남").then(|| i18n::t("alert.reply_expired"));
+            if state.alerts.lock().unwrap().set_reply(session, 0, expired) {
+                alerts_changed(app);
+            }
+        }
+    }
+    text
+}
+
+/// 로컬 알림 id → 이 앱 대화의 열쇠. 에이전트(`<세션>#<에이전트>`)·예약 실행(`sched:`) 알림은 None.
+fn chat_key_of(id: &str) -> Option<String> {
+    use runner::Service;
+    if id.contains('#') || id.starts_with("sched:") {
+        return None;
+    }
+    Some(match (id.strip_prefix("codex:"), id.strip_prefix("agy:")) {
+        (Some(c), _) => Service::Codex.key(c),
+        (_, Some(g)) => Service::Antigravity.key(g),
+        _ => Service::Claude.key(id),
+    })
+}
+
+/// 완료 알림을 만들 때의 답장 기한: 이 앱이 아는 대화면 -1(언제든 이어 보냄), 아니면 0(답장 없음).
+fn chat_reply(app: &AppHandle, id: &str) -> i64 {
+    match chat_key_of(id) {
+        Some(k) if app.state::<AppState>().runner.knows(&k) => -1,
+        _ => 0,
+    }
+}
+
+/// 알림 카드의 [답장]: 그 세션에 글을 이어 보낸다.
+///
+/// 멈춤 훅을 붙잡고 기다리는 바깥 세션이면 그 훅에 답하고(`hold_reply`), 이 앱의 대화면 채팅으로 보낸다(`runner::Runner::chat_send`).
+/// 보낸 뒤 카드 본문을 '답장을 보냈어요' 로 바꾸고 1.5초 뒤 내린다(그사이 새 알림으로 바뀌었으면 두지 않음).
+///
+/// # 인자
+/// - `key`: 알림 키
+/// - `text`: 보낼 글(로그에는 글자 수만 남김)
+///
+/// # 반환
+/// 성공하면 `Ok(())`. 빈 글·사라진 알림·답장 시간 지남·대화에 보낼 수 없음은 화면에 보일 오류 문구.
+///
+/// # 참조
+/// UI 의 `invoke('reply_alert')`(notify.js, office/panel.js) 가 호출.
+#[tauri::command(async)]
+fn reply_alert(app: AppHandle, key: String, text: String) -> Result<(), String> {
+    let text = text.trim().to_string();
+    if text.is_empty() {
+        return Err(i18n::t("err.reply_empty").into());
+    }
+    let state = app.state::<AppState>();
+    let alert = state.alerts.lock().unwrap().find(&key);
+    let a = alert.ok_or_else(|| i18n::t("err.alert_gone").to_string())?;
+    let held = state.replies.lock().unwrap().remove(&a.id);
+    let chat = chat_key_of(&a.id).filter(|k| state.runner.knows(k));
+    log::debug!("알림 답장: 멈춤 훅 대기 {} · 앱 대화 {} · {}자", held.is_some(), chat.is_some(), text.chars().count());
+    match (held, chat) {
+        (Some(tx), _) => tx.send(text).map_err(|_| i18n::t("alert.reply_expired").to_string())?,
+        (None, Some(k)) => state.runner.chat_send(&k, &text).map_err(|why| {
+            log::warn!("알림 답장 실패(앱 대화): {why}");
+            i18n::tf("err.reply_chat", &[("why", &why)])
+        })?,
+        (None, None) => return Err(i18n::t("alert.reply_expired").into()),
+    }
+    if state.alerts.lock().unwrap().set_reply(&a.id, 0, Some(i18n::t("alert.reply_sent"))) {
+        alerts_changed(&app);
+        let app = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(1500));
+            let state = app.state::<AppState>();
+            let gone = {
+                let mut g = state.alerts.lock().unwrap();
+                g.local_of(&a.id).is_some_and(|x| x.key == key) && g.resolve_local(&a.id)
+            };
+            if gone {
+                alerts_changed(&app);
+            }
+        });
+    }
+    Ok(())
 }
 
 /// 훅 이벤트가 에이전트에서 왔으면 (에이전트 id, 부모 프로젝트 경로). 아니면 (None, cwd).
@@ -1191,6 +1370,7 @@ fn poll_providers(app: &AppHandle, tick: u64) {
                     state: "done".into(),
                     env: "local".into(),
                     updated_at: now.to_rfc3339_opts(SecondsFormat::Secs, true),
+                    reply_until: chat_reply(app, &format!("codex:{}", f.id)),
                     project: f.project,
                     ..Default::default()
                 });
@@ -1593,6 +1773,7 @@ pub(crate) fn chat_turn_done(app: &AppHandle, provider: &str, session: &str, pro
             env: "local".into(),
             updated_at: now.to_rfc3339_opts(SecondsFormat::Secs, true),
             project: project.to_string(),
+            reply_until: -1, // 이 앱의 대화 — 언제든 이어 보낼 수 있다
             ..Default::default()
         });
         alerts_changed(app);
@@ -1813,6 +1994,11 @@ fn resync_notify(app: AppHandle) {
 #[tauri::command]
 fn dismiss_alert(app: AppHandle, key: String) {
     log::debug!("알림 닫음: {key}");
+    // 답장을 기다리던 카드면 대기를 끝낸다(보낼 곳을 버리면 `hold_reply` 가 빈 응답으로 돌려보내 그 세션이 평소대로 멈춤)
+    let id = app.state::<AppState>().alerts.lock().unwrap().find(&key).map(|a| a.id);
+    if id.is_some_and(|id| app.state::<AppState>().replies.lock().unwrap().remove(&id).is_some()) {
+        log::debug!("알림 닫음 → 답장 대기 끝냄");
+    }
     app.state::<AppState>().alerts.lock().unwrap().dismiss(&key);
     alerts_changed(&app);
 }
@@ -2931,6 +3117,7 @@ fn save_config(
     muted_alert_kinds: Vec<String>,
     permission_hook: bool,
     auto_allow: bool,
+    reply_hold: bool,
     open_in_desktop: bool,
     panel_on_top: bool,
 ) -> Result<(), String> {
@@ -2952,19 +3139,21 @@ fn save_config(
     }
     c.permission_hook = permission_hook;
     c.auto_allow = auto_allow;
+    c.reply_hold = reply_hold;
     c.open_in_desktop = open_in_desktop;
     c.panel_on_top = panel_on_top;
     if permission_hook && c.hook_token.is_empty() {
         c.hook_token = config::new_token();
     }
     log::info!(
-        "설정 저장: 갱신 {}분, 자동시작 {}, 자동 숨김 {}초, 끈 알림 [{}], 권한 연동 {}, 자동 수락 {}, 데스크톱 앱 {}, 오피스 창 최상위 {}",
+        "설정 저장: 갱신 {}분, 자동시작 {}, 자동 숨김 {}초, 끈 알림 [{}], 권한 연동 {}, 자동 수락 {}, 답장 대기 {}, 데스크톱 앱 {}, 오피스 창 최상위 {}",
         c.refresh_interval_minutes,
         c.autostart,
         c.alert_auto_hide_seconds,
         c.muted_alert_kinds.join(", "),
         c.permission_hook,
         c.auto_allow,
+        c.reply_hold,
         c.open_in_desktop,
         c.panel_on_top
     );
@@ -3976,6 +4165,8 @@ fn main() {
             treats: AtomicU32::new(load_treats()),
             office_ready: AtomicBool::new(false),
             runner: runner::Runner::new(),
+            replies: Mutex::new(Default::default()),
+            replied: Mutex::new(Default::default()),
         })
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
@@ -4202,6 +4393,7 @@ fn main() {
             install::svc_install,
             get_alerts,
             dismiss_alert,
+            reply_alert,
             expire_alert,
             get_alert_history,
             mark_alerts_read,
@@ -4326,6 +4518,37 @@ mod tip_tests {
         assert!(tip.ends_with("ChatGPT 12% · Antigravity 80%"));
         // 짧아도 되면 긴 판을 그대로
         assert_eq!(fit_tip("Meowffice\n5시간 세션 42% · 20:50 초기화".into(), || unreachable!(), &extras).lines().count(), 3);
+    }
+}
+
+/// 카드 답장 판정 단위 테스트.
+#[cfg(test)]
+mod reply_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// 메인 세션의 평범한 턴 종료만 기다리고, 에이전트·백그라운드 작업·남의 훅이 이어 가게 한 턴은 기다리지 않는다.
+    #[test]
+    fn hold_only_plain_main_stops() {
+        let plain = json!({"stop_hook_active": false, "background_tasks": [], "session_crons": []});
+        assert!(reply_hold_ok(&plain, false, 0, false));
+        assert!(reply_hold_ok(&json!({}), false, 0, false)); // 옛 버전: 필드 없음
+        assert!(!reply_hold_ok(&plain, true, 0, false)); // 서브에이전트
+        assert!(!reply_hold_ok(&plain, false, 1, false)); // 백그라운드 에이전트 실행 중
+        assert!(!reply_hold_ok(&json!({"background_tasks": [{"id": "b1"}]}), false, 0, false));
+        assert!(!reply_hold_ok(&json!({"session_crons": [{"id": "c1"}]}), false, 0, false));
+        let active = json!({"stop_hook_active": true});
+        assert!(!reply_hold_ok(&active, false, 0, false)); // 다른 훅이 이어 가게 한 턴
+        assert!(reply_hold_ok(&active, false, 0, true)); // 우리 답장으로 이어 간 턴은 다시 답장 가능
+    }
+
+    #[test]
+    fn alert_id_to_chat_key() {
+        assert_eq!(chat_key_of("abc").as_deref(), Some("L:abc"));
+        assert_eq!(chat_key_of("codex:t1").as_deref(), Some("P:chatgpt:t1"));
+        assert_eq!(chat_key_of("agy:c1").as_deref(), Some("P:antigravity:c1"));
+        assert_eq!(chat_key_of("abc#agent1"), None);
+        assert_eq!(chat_key_of("sched:abc"), None);
     }
 }
 

@@ -258,6 +258,15 @@ html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; }
 .al-t { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .al-m { font-size: 12px; color: #4a5162; margin-top: 3px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .al-s { font-size: 11px; color: var(--sub); margin-top: 4px; }
+/* 최근 알림 행의 답장: 단추 → 입력칸 + [취소][보내기] */
+.al-reply { display: block; margin-top: 8px; border: 0; border-radius: 8px; padding: 6px 10px; background: var(--pri-soft); color: var(--pri); font: 600 11.5px/1 var(--font); cursor: pointer; }
+.al-row:has(.al-rep) { opacity: 1; cursor: default; }
+.al-row:has(.al-rep) .al-reply { display: none; }
+.al-rep textarea { display: block; width: 100%; box-sizing: border-box; height: 64px; margin-top: 8px; resize: none; border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; background: transparent; color: var(--ink); font: 12px/1.45 var(--font); outline: none; }
+.al-rep textarea:focus { border-color: var(--pri); }
+.al-rep-err { margin-top: 6px; font-size: 11px; line-height: 1.45; color: #d14a42; }
+.al-rep-foot { display: flex; justify-content: flex-end; gap: 6px; margin-top: 8px; }
+.al-rep-foot .ap-btn { padding: 7px 12px; font-size: 12px; }
 /* 고른 고양이 상세 (왼쪽 아래) */
 .wg[hidden] { display: none; } /* .wg 의 display:flex 가 hidden 을 덮어써 빈 카드 테두리가 선처럼 보이던 문제 */
 .wg.sel { position: absolute; left: 26px; bottom: 26px; width: 440px; max-width: calc(100% - 52px); max-height: 42%; }

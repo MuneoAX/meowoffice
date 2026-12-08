@@ -3,6 +3,13 @@
  * Rust 가 "permits"·"alerts" 이벤트로 목록을 밀어주면 render() 가 카드 목록을 다시 그린다.
  * 공통 도우미(invoke·$·escapeHtml·fmtAgo)는 common.js.
  * 공개 진입점: setAlerts(list) · setPermits(list) · setShown(bool) · setAutoHide(sec) (Tauri 이벤트로 호출).
+ *
+ * 카드 답장(응답 완료 카드에서 그 세션에 바로 글 보내기) 상태 흐름 — 카드 한 장 기준:
+ *   답장 없음(reply_until 0) ─ [확인]만
+ *   답장 가능(reply_until -1 = 이 앱의 대화·기한 없음 / >지금 = 바깥 세션의 멈춤 훅을 붙잡은 동안, 남은 시간 표시) ─ [답장][확인]
+ *     → [답장] → 쓰는 중(draft: 입력칸 + [취소][보내기], 자동 숨김 멈춤) → [보내기]·Ctrl/Cmd+Enter → 보내는 중
+ *         → 성공: Rust 가 본문을 '답장을 보냈어요' 로 바꾼 뒤 곧 카드를 내림 / 실패: 입력칸 아래에 이유, 다시 보낼 수 있음
+ *     → 기한 지남: Rust 가 reply_until 0 + 본문 '답장 시간이 지났어요…' 로 바꿈 → [확인]만, 자동 숨김 다시 셈
  */
 /**
  * @typedef {Object} PermitOption
@@ -79,7 +86,43 @@ const buttonOf = (a) =>
 const footButton = (a) => {
   const b = buttonOf(a);
   const remote = a.twin && a.url && b.id === "ok" ? `<button class="btn btn-soft" data-act="open-remote">${escapeHtml(t("notify.btn.details"))}</button>` : "";
-  return `${remote}<button class="btn btn-primary" data-act="${b.act}">${escapeHtml(t(b.key))}</button>`;
+  const reply = canReply(a) ? `<button class="btn btn-soft" data-act="reply">${escapeHtml(t("notify.btn.reply"))}</button>` : "";
+  return `${remote}${reply}<button class="btn btn-primary" data-act="${b.act}">${escapeHtml(t(b.key))}</button>`;
+};
+/**
+ * 이 카드에서 지금 답장할 수 있는지(Alert.reply_until: 0 없음 · -1 기한 없음 · 그 밖 = 그 시각(ms)까지).
+ * @param {Alert} a 알림
+ * @returns {boolean}
+ */
+const canReply = (a) => !!a.reply_until && (a.reply_until < 0 || a.reply_until > Date.now());
+/**
+ * 답장 남은 시간 문구("답장 가능 · 1:45 남음").
+ * @param {number} until 기한(epoch ms)
+ * @returns {string}
+ */
+const leftText = (until) => {
+  const s = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+  return t("notify.reply.left", { time: `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` });
+};
+/**
+ * 카드 아래쪽 HTML: 답장을 쓰는 카드는 입력칸 + [취소][보내기], 아니면 (기한이 있으면 남은 시간 줄 +) 평소 단추.
+ * @param {Alert} a 알림
+ * @returns {string} HTML
+ * @see draft, footButton, sendReply
+ */
+const cardFoot = (a) => {
+  if (draft && draft.key === a.key) {
+    const dis = draft.busy ? " disabled" : "";
+    return `
+        <textarea class="a-reply-in" placeholder="${escapeHtml(t("notify.reply.placeholder", { key: /Mac/i.test(navigator.platform) ? "⌘" : "Ctrl" }))}"${dis}>${escapeHtml(draft.text)}</textarea>
+        ${draft.err ? `<div class="a-err">${escapeHtml(draft.err)}</div>` : ""}
+        <div class="a-foot two">
+          <button class="btn btn-soft" data-act="reply-cancel"${dis}>${escapeHtml(t("notify.btn.cancel"))}</button>
+          <button class="btn btn-primary" data-act="reply-send"${dis}>${escapeHtml(t(draft.busy ? "notify.btn.sending" : "notify.btn.send"))}</button>
+        </div>`;
+  }
+  const left = a.reply_until > Date.now() ? `<div class="a-left" data-until="${a.reply_until}">${escapeHtml(leftText(a.reply_until))}</div>` : "";
+  return `${left}<div class="a-foot two">${footButton(a)}</div>`;
 };
 /**
  * 카드 머리 둘째 줄(프로젝트 뱃지 + 경과 시간) HTML.
@@ -95,6 +138,11 @@ const NOTICE = { key: "notify.state.notice", cls: "pill-purple" };
 
 let alerts = [];
 let permits = [];
+/**
+ * 지금 답장을 쓰는 카드(한 번에 한 장, 재렌더에도 유지). 없으면 null.
+ * @type {{key: string, text: string, err?: string, busy?: boolean}|null}
+ */
+let draft = null;
 /** 포인터를 누르고 있는 중인지 · 그 사이 미룬 render 가 있는지 */
 let pressing = false, renderLater = false;
 /** 직전에 그린 알림·권한 목록(JSON) — 같은 목록이면 render 를 건너뛴다 */
@@ -118,6 +166,8 @@ let paused = null;
  */
 const keepOpen = (key) => {
   const a = alerts.find((x) => x.key === key);
+  // 답장을 쓰는 중이거나, 바깥 세션이 답장을 기다리는 동안(기한 있음)은 숨기지 않는다 — 기한이 지나면 평소처럼 센다
+  if ((draft && draft.key === key) || (a && a.reply_until > Date.now())) return true;
   if (a && a.env === "local" && a.state === "done") return false;
   return !a || a.state === "need_input" || buttonOf(a).id !== "details";
 };
@@ -347,6 +397,10 @@ function render() {
   const focus = a?.classList.contains("q-other")
     ? { id: a.closest(".alert-card").dataset.permit, q: a.closest(".q").dataset.q, at: a.selectionStart }
     : null;
+  // 답장을 쓰던 카드가 사라졌거나 답장 기한이 지났으면 초안을 접는다(보내는 중이면 결과를 기다림)
+  if (draft && !draft.busy && !alerts.some((x) => x.key === draft.key && canReply(x))) draft = null;
+  const replyAt = a?.classList.contains("a-reply-in") ? a.selectionStart : draft?.open ? draft.text.length : -1;
+  if (draft) delete draft.open;
   listEl.innerHTML = permits.map(permitCard).join("") + alerts
     .map((a) => {
       const st = STATES[a.state] || NOTICE;
@@ -361,7 +415,7 @@ function render() {
         ${subLine(a.project, a.title, a.updated_at)}
         <div class="a-title" title="${escapeHtml(a.title)}">${escapeHtml(a.title)}</div>
         <div class="a-msg">${escapeHtml(a.message)}</div>
-        <div class="a-foot two">${footButton(a)}</div>
+        ${cardFoot(a)}
       </div>`;
     })
     .join("");
@@ -369,6 +423,8 @@ function render() {
     const el = listEl.querySelector(`.alert-card[data-permit="${CSS.escape(focus.id)}"] .q[data-q="${focus.q}"] .q-other`);
     if (el) (el.focus(), el.setSelectionRange(focus.at, focus.at));
   }
+  const ta = replyAt >= 0 && listEl.querySelector(".a-reply-in:not(:disabled)");
+  if (ta) (ta.focus(), ta.setSelectionRange(replyAt, replyAt));
   // 카드 요소를 새로 그렸으므로 멈춘 카드 위에 실제로 마우스가 있는지 다시 확인.
   if (paused && !listEl.querySelector(`.alert-card[data-key="${CSS.escape(paused)}"]:hover`)) {
     paused = null;
@@ -424,7 +480,18 @@ function fit() {
 listEl.addEventListener("click", async (e) => {
   const btn = e.target.closest("button[data-act]");
   const card = e.target.closest(".alert-card");
-  if (!btn || !card || !invoke) return;
+  if (!btn || !card) return;
+  // 답장 열기·접기·보내기(열고 접는 것은 미리보기에서도 동작)
+  if (btn.dataset.act === "reply") {
+    draft = { key: card.dataset.key, text: "", open: true }; // open: 이번 렌더에서 입력칸에 포커스
+    // 쓰는 동안 이 카드의 자동 숨김을 멈춤(이미 걸린 타이머를 지움 — 다시 거는 것은 keepOpen 이 막음)
+    clearTimeout(hideTimers[draft.key]);
+    delete hideTimers[draft.key];
+    return render();
+  }
+  if (btn.dataset.act === "reply-cancel") return closeDraft();
+  if (btn.dataset.act === "reply-send") return sendReply();
+  if (!invoke) return;
   if (card.dataset.permit) {
     const id = card.dataset.permit;
     const p = permits.find((x) => x.id === id);
@@ -462,6 +529,53 @@ listEl.addEventListener("click", async (e) => {
     invoke("dismiss_alert", { key });
   }
 });
+
+/**
+ * 답장 초안을 접고 카드를 평소 모습으로(자동 숨김도 다시 셈).
+ * @returns {void}
+ */
+function closeDraft() {
+  draft = null;
+  render();
+  syncHideTimers();
+}
+/**
+ * 쓰던 답장을 그 세션에 보낸다(reply_alert).
+ * 성공하면 초안을 접는다 — 카드는 Rust 가 '답장을 보냈어요' 로 바꾼 뒤 곧 내린다. 실패하면 이유를 입력칸 아래에 보이고 글은 그대로 둔다.
+ * @returns {Promise<void>}
+ * @see Tauri 명령 reply_alert
+ */
+async function sendReply() {
+  const d = draft;
+  if (!d || d.busy || !d.text.trim() || !invoke) return;
+  d.busy = true;
+  d.err = "";
+  render();
+  try {
+    await invoke("reply_alert", { key: d.key, text: d.text });
+    if (draft === d) return closeDraft();
+  } catch (err) {
+    d.err = String(err);
+  }
+  d.busy = false;
+  d.open = true;
+  render();
+}
+// 답장 입력칸: Ctrl/Cmd+Enter 로 보내기, Esc 로 접기.
+listEl.addEventListener("keydown", (e) => {
+  if (!e.target.classList.contains("a-reply-in")) return;
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) (e.preventDefault(), sendReply());
+  else if (e.key === "Escape") closeDraft();
+});
+// 답장 남은 시간 표기(1초마다 글자만). 기한이 지난 카드는 다시 그려 [답장] 을 거둔다(Rust 도 곧 같은 상태를 보냄).
+setInterval(() => {
+  let over = false;
+  for (const el of listEl.querySelectorAll(".a-left")) {
+    el.textContent = leftText(+el.dataset.until);
+    over ||= +el.dataset.until <= Date.now();
+  }
+  if (over) (render(), syncHideTimers());
+}, 1000);
 
 /**
  * 질문 카드 선택/입력 반영.
@@ -511,7 +625,10 @@ document.documentElement.addEventListener("mouseleave", () => {
   paused = null;
   syncHideTimers();
 });
-listEl.addEventListener("input", (e) => e.target.classList.contains("q-other") && onPick(e));
+listEl.addEventListener("input", (e) => {
+  if (e.target.classList.contains("a-reply-in") && draft) draft.text = e.target.value;
+  else if (e.target.classList.contains("q-other")) onPick(e);
+});
 
 // 언어가 바뀌면(설정 창·다른 창) 이미 떠 있는 카드도 새 언어로 다시 그린다.
 window.addEventListener("meow-lang", () => render());
@@ -553,7 +670,7 @@ function demo() {
     { key: "s1@1", id: "s1", title: "laptop-quiet-otter", message: t("notify.demo.a1.msg"), state: "need_input", env: "local", also: ["bridge"], twin: "b1@1", provider: "claude", project: "shop-api", url: "https://claude.ai/code", updated_at: new Date(Date.now() - 120e3).toISOString() },
     { key: "s2@1", id: "s2", title: t("notify.demo.a2.title"), message: t("notify.demo.a2.msg"), state: "review_ready", env: "cloud", provider: "claude", url: "", updated_at: now() },
     { key: "l1@1", id: "l1#a1", title: t("notify.demo.a3.title"), message: t("notify.demo.a3.msg"), state: "done", env: "local", provider: "claude", project: "shop-api", agent: true, url: "", updated_at: now() },
-    { key: "codex:1@1", id: "codex:1", title: t("notify.demo.a4.title"), message: t("notify.demo.a4.msg"), state: "done", env: "local", provider: "chatgpt", project: "shop-api", url: "", updated_at: now() },
+    { key: "codex:1@1", id: "codex:1", title: t("notify.demo.a4.title"), message: t("notify.demo.a4.msg"), state: "done", env: "local", provider: "chatgpt", project: "shop-api", url: "", reply_until: -1, updated_at: now() },
     { key: "agy:1@1", id: "agy:1", title: t("notify.demo.a5.title"), message: t("notify.demo.a5.msg"), state: "done", env: "local", provider: "antigravity", project: "meowoffice", url: "", updated_at: now() },
     { key: "app-update@1", id: "u", title: t("notify.demo.a6.title"), message: t("notify.demo.a6.msg"), state: "update", env: "update", provider: "app", url: "", updated_at: now() },
   ]);

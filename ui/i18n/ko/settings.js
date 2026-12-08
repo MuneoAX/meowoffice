@@ -66,6 +66,8 @@ I18N.add('ko', {
   "settings.claude.addr": "수신 주소",
   "settings.autoallow.title": "자동 수락 모드",
   "settings.autoallow.desc": "권한 요청을 알림 없이 바로 수락합니다. 질문 선택지(AskUserQuestion)·계획 승인(ExitPlanMode)처럼 직접 골라야 하는 요청만 카드로 띄웁니다.",
+  "settings.replyhold.title": "알림 카드에서 답장 받기",
+  "settings.replyhold.desc": "Claude Code 세션이 응답을 마치면 최대 2분 동안 멈추지 않고 기다려, 알림 카드의 [답장] 으로 다음 지시를 바로 보낼 수 있습니다. 기다리는 동안 그 세션은 작업 중으로 보이며, 카드를 닫거나 시간이 지나면 평소대로 멈춥니다. 이 앱에서 연 대화는 이 설정과 관계없이 언제든 답장할 수 있습니다.",
   "settings.autoallow.confirm.title": "자동 수락 모드를 켤까요?",
   "settings.autoallow.confirm.title2": "자동 수락을 켤까요?",
   "settings.autoallow.warn": "AI 가 요청하는 파일 수정·명령 실행이 묻지 않고 바로 실행됩니다.\n잘못된 명령이나 악성 지시(프롬프트 주입)도 그대로 실행될 수 있습니다. 믿을 수 있는 작업에서만 켜세요.",

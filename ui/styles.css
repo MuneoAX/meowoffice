@@ -638,6 +638,17 @@ html[data-win="notify"], html[data-win="notify"] body { height: auto; }
 .a-foot { display: flex; justify-content: flex-end; margin-top: 9px; }
 .a-foot .btn { padding: 6px 12px; font-size: 12px; }
 .a-foot.two { gap: 6px; }
+/* 카드 답장: 남은 시간 줄 · 입력칸 · 실패 이유 */
+.a-left { font-size: 11px; color: var(--muted); margin-top: 6px; }
+.a-reply-in {
+  display: block; width: 100%; height: 68px; margin-top: 9px; resize: none;
+  font-family: inherit; font-size: 12px; line-height: 1.45; color: var(--text); background: var(--card);
+  border: 1px solid var(--track); border-radius: 8px; padding: 7px 9px; outline: none;
+  -webkit-user-select: text; user-select: text;
+}
+.a-reply-in:focus { border-color: var(--accent); }
+.a-reply-in::placeholder { color: var(--muted); }
+.a-err { font-size: 11px; color: var(--red-tx); margin-top: 6px; line-height: 1.45; }
 .btn-deny { background: var(--panel); color: var(--text2); }
 .btn-deny:hover { background: var(--red-bg); color: var(--red-tx); }
 .a-cmd {

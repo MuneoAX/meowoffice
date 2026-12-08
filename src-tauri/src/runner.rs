@@ -1122,6 +1122,11 @@ impl Runner {
         }
     }
 
+    /// 이 열쇠의 대화를 실행기가 아는지(등록부 또는 보관함) — 알림 카드 답장을 이 앱의 대화로 보낼 수 있는지 판정.
+    pub fn knows(&self, key: &str) -> bool {
+        self.sessions.lock().unwrap().contains_key(key) || self.saved.lock().unwrap().contains_key(key)
+    }
+
     /// 이 서비스 세션 id 가 상시근로자 대화(본 대화·예약 실행 대화)면 Some(지금 턴이 무인 예약 실행인지). `permit::Host::chat_resident`.
     pub fn resident_turn(&self, id: &str) -> Option<bool> {
         let g = self.sessions.lock().unwrap();

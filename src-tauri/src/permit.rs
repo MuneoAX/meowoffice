@@ -35,6 +35,8 @@ pub const CHAT_HEADER: &str = "x-meow-chat";
 /// 사용자 응답 대기 한도. 훅 timeout(hook.rs) 보다 짧아야 빈 응답으로 터미널 확인에 넘길 수 있음.
 pub const WAIT: Duration = Duration::from_secs(110);
 /// 채팅 승인 대기 한도(30분). 전용 훅 timeout(1800초)보다 짧아야 앱이 먼저 거절+중단 응답을 줄 수 있음.
+/// 알림 카드 답장 대기 한도 — 멈춤(Stop) 훅을 이만큼 붙잡아 둔다. `hook.rs` 의 Stop 훅 timeout 은 이보다 길다.
+pub const REPLY_WAIT: Duration = Duration::from_secs(120);
 pub const CHAT_WAIT: Duration = Duration::from_secs(1740);
 const MAX_BODY: usize = 1 << 20;
 /// 동시에 붙들 연결 상한(결재 카드 하나가 연결 하나를 최대 30분 붙든다).
@@ -156,6 +158,11 @@ pub trait Host: Send + Sync + 'static {
     fn provider_auto_allow(&self, p: Provider) -> bool;
     /// Antigravity 응답 완료(Stop) 이벤트 → 알림.
     fn provider_stop(&self, p: Provider, v: &Value);
+    /// 멈춤(Stop) 훅: 알림 카드에서 답장을 받으면 Some(글) — 그 세션은 멈추지 않고 이 글을 다음 지시로 이어 간다. 기다리지 않거나 답이 없으면 None.
+    /// `cancelled` 는 훅 연결이 끊겼는지(세션 화면에서 이어 감·중단).
+    fn stop_reply(&self, _v: &Value, _cancelled: &dyn Fn() -> bool) -> Option<String> {
+        None
+    }
     /// 이 세션이 채팅 실행기(runner)가 소유한 것인지 — 소유 세션의 전역 훅 요청은 카드·알림 이중 발생을 막으려 결정 없이 돌려보냄.
     fn owned(&self, session: &str) -> bool;
     /// 채팅 승인 자동 수락 여부. `provider` = "claude" | "chatgpt". Claude 는 `auto_allow`, Codex 는 `codex_auto_allow` 설정(훅 켜짐과 무관).
@@ -375,7 +382,12 @@ fn handle<H: Host>(mut stream: TcpStream, host: &H) -> std::io::Result<()> {
     };
     if path == EVENT_PATH {
         on_event(&input, host);
-        return respond(&mut stream, 200, "");
+        // 멈춤(Stop): 카드에서 답장이 오면 block + reason — Claude Code 가 멈추지 않고 그 글을 다음 지시로 받는다. 없으면 빈 응답(평소대로 멈춤).
+        let body = match host.stop_reply(&input, &|| peer_closed(&stream)) {
+            Some(text) => json!({ "decision": "block", "reason": text }).to_string(),
+            None => String::new(),
+        };
+        return respond(&mut stream, 200, &body);
     }
     if path == CHAT_PATH {
         return handle_chat(&mut stream, host, &input);
@@ -998,6 +1010,9 @@ mod tests {
         fn chat_resident(&self, _session: &str) -> Option<bool> {
             self.resident
         }
+        fn stop_reply(&self, v: &Value, _cancelled: &dyn Fn() -> bool) -> Option<String> {
+            v.get("test_reply").and_then(Value::as_str).map(str::to_string)
+        }
     }
 
     #[test]
@@ -1177,6 +1192,15 @@ mod tests {
         assert_eq!(out, "");
         assert!(host.permits.lock().unwrap().visible().is_empty());
         assert!(host.events.lock().unwrap().is_empty());
+    }
+
+    /// 멈춤 훅: 답장이 있으면 block + reason, 없으면 빈 응답.
+    #[test]
+    fn stop_event_blocks_with_reply() {
+        let host = std::sync::Arc::new(MockHost::new(false));
+        let out = post(host.clone(), EVENT_PATH, &json!({"hook_event_name": "Stop", "session_id": "s1", "test_reply": "계속해"}).to_string());
+        assert_eq!(serde_json::from_str::<Value>(&out).unwrap(), json!({"decision": "block", "reason": "계속해"}));
+        assert_eq!(post(host, EVENT_PATH, &json!({"hook_event_name": "Stop", "session_id": "s1"}).to_string()), "");
     }
 
     /// 앱 채팅 턴 표시 머리글(숫자)이 붙은 전역 훅은 소유 세션이 아니어도 카드 없이 돌려보낸다. 비었거나 치환 안 된 값이면 평소대로.

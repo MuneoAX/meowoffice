@@ -66,6 +66,8 @@ I18N.add('en', {
   "settings.claude.addr": "Listening address",
   "settings.autoallow.title": "Auto-accept mode",
   "settings.autoallow.desc": "Accepts permission requests right away without a notification. Only requests you have to answer yourself, like questions (AskUserQuestion) and plan approval (ExitPlanMode), still show up as cards.",
+  "settings.replyhold.title": "Reply from notification cards",
+  "settings.replyhold.desc": "When a Claude Code session finishes a reply, it waits up to 2 minutes instead of stopping, so you can send the next instruction with [Reply] on the card. The session looks busy while waiting; it stops as usual when you close the card or time runs out. Conversations opened in this app can always be replied to, regardless of this setting.",
   "settings.autoallow.confirm.title": "Turn on auto-accept mode?",
   "settings.autoallow.confirm.title2": "Turn on auto-accept?",
   "settings.autoallow.warn": "File edits and commands the AI asks for will run right away without asking.\nMistaken commands or malicious instructions (prompt injection) can run too. Only turn this on for work you trust.",

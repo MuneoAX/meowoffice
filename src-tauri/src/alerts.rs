@@ -266,6 +266,8 @@ pub struct Alert {
     pub also: Vec<String>,
     /// 합친 카드의 짝(원격 제어 알림) key — 웹 대화 열기(`open_alert`)에 씀. 합치지 않은 알림은 빈 값.
     pub twin: String,
+    /// 카드에서 답장할 수 있는 기한(epoch ms). 0 = 답장 없음, -1 = 기한 없음(앱 안 대화), 그 밖 = 그때까지(멈춤 훅을 붙잡아 둔 바깥 세션).
+    pub reply_until: i64,
     /// 로컬 알림 전용: 이 로컬 세션에 연결된 claude.ai 원격 제어 세션 id(sessions/<pid>.json 의 bridgeSessionId). 없으면 빈 값. 화면에는 보내지 않음.
     #[serde(skip)]
     pub bridge: String,
@@ -703,6 +705,30 @@ impl Alerts {
     ///
     /// # 참조
     /// `resolve_local_session`(에이전트 알림 제외) 호출.
+    /// 로컬 알림의 답장 기한(과, 주면 본문)을 바꾼다 — 기록(최근 알림) 사본도 같이.
+    ///
+    /// # 인자
+    /// - `id`: 알림 id(세션 id)
+    /// - `until`: `Alert::reply_until` 값
+    /// - `message`: Some 이면 본문도 교체
+    ///
+    /// # 반환
+    /// 그 id 의 로컬 알림이 있어 바꿨으면 true.
+    pub fn set_reply(&mut self, id: &str, until: i64, message: Option<&str>) -> bool {
+        let Some(a) = self.local.iter_mut().find(|a| a.id == id) else {
+            return false;
+        };
+        a.reply_until = until;
+        if let Some(m) = message {
+            a.message = m.to_string();
+        }
+        let a = a.clone();
+        if let Some(e) = self.history.iter_mut().find(|e| e.alert.key == a.key) {
+            e.alert = a;
+        }
+        true
+    }
+
     pub fn resolve_local(&mut self, session: &str) -> bool {
         self.resolve_local_session(session, false)
     }

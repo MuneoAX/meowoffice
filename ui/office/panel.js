@@ -282,6 +282,8 @@ const OfficePanel = (() => {
       if (op) { const c = (lastData && lastData.cats || []).find((x) => x.id === op.dataset.openCat); if (c) onOpen(c.open); return; }
       const en = e.target.closest('[data-ended]');
       if (en) { const x = (lastData && lastData.ended || [])[+en.dataset.ended]; if (x) onOpen(x.open); return; }
+      const rp = e.target.closest('[data-al-reply]');
+      if (rp) { alertReply(rp.closest('.al-row'), shownAlerts[+rp.dataset.alReply]); return; }
       const alr = e.target.closest('[data-al]');
       if (alr) { const a = shownAlerts[+alr.dataset.al]; if (a) onOpen({ kind: 'alert', url: a.url || '', project: a.project || '', provider: a.provider }); return; }
       const row = e.target.closest('[data-cat]');
@@ -1064,12 +1066,12 @@ const OfficePanel = (() => {
     const allAl = data.alerts || [];
     const openAl = allAl.filter((e) => !e.resolved);
     const al = openAl.concat(allAl.filter((e) => e.resolved)).slice(0, Math.max(8, openAl.length));
-    shownAlerts = al;
     const alHtml = al.length ? al.map((e, i) => `<div class="al-row link ${e.resolved || e.read ? 'seen' : 'unread'}" data-al="${i}" title="${t('panel.al.open')}"><span class="al-svc" title="${esc((PROVIDER[e.provider] || [e.provider === 'app' ? 'Meowffice' : 'Claude'])[0])}">${logo(e.provider)}</span><span class="row-open al-open">${OPEN_IC}</span>
         <div class="al-t">${esc(e.title)}</div><div class="al-m">${esc(e.message)}</div>
-        <div class="al-s">${esc(e.resolved ? t('panel.state.resolved') : t(STATE_KEY[e.state] || 'panel.state.other'))}${e.project ? ' · ' + esc(e.project) : ''} · ${esc(agoText(e.updated_at))}</div></div>`).join('')
+        <div class="al-s">${esc(e.resolved ? t('panel.state.resolved') : t(STATE_KEY[e.state] || 'panel.state.other'))}${e.project ? ' · ' + esc(e.project) : ''} · ${esc(agoText(e.updated_at))}</div>${!e.resolved && e.reply_until && (e.reply_until < 0 || e.reply_until > Date.now()) ? `<button class="al-reply" data-al-reply="${i}">${t('panel.al.reply')}</button>` : ''}</div>`).join('')
       : `<div class="wg-empty">${t('panel.al.none')}</div>`;
-    if (alHtml !== lastAlerts) { wAlerts.querySelector('.wg-b').innerHTML = alHtml; lastAlerts = alHtml; }
+    // 답장을 쓰는 중이면 목록을 다시 그리지 않는다(입력칸이 사라짐) — 닫을 때 alertReply 가 다시 그림
+    if (alHtml !== lastAlerts && !wAlerts.querySelector('.al-rep')) { wAlerts.querySelector('.wg-b').innerHTML = alHtml; lastAlerts = alHtml; shownAlerts = al; }
     // 숫자는 안 읽은 알림 수 — 카드를 펼쳐 확인하면(mark_alerts_read) 사라짐. 끝난(resolved) 건은 읽음으로 침.
     // 세는 알림(안 끝남 + 안 읽음)은 위에서 모두 목록에 그려지므로, 펼쳐서 볼 수 있는 것과 숫자가 어긋나지 않는다
     const openN = allAl.filter((e) => !e.resolved && !e.read).length;
@@ -1102,6 +1104,30 @@ const OfficePanel = (() => {
     workTab = name === 'team' ? 'team' : 'solo';
     try { localStorage.setItem('office.workTab', workTab); } catch (e) { /* 무시 */ }
     lastCats = ''; if (lastData) update(lastData);
+  }
+  /**
+   * 최근 알림 행의 [답장]: 행 안에 입력칸 + [취소][보내기] 를 펴고, 보내면 그 세션에 글을 이어 보낸다(reply_alert).
+   * Ctrl/Cmd+Enter 로 보내기, Esc 로 닫기. 실패하면 이유를 입력칸 아래에 보인다. 닫으면 목록을 다시 그린다.
+   * @param {HTMLElement} row 알림 행(.al-row)
+   * @param {Alert} a 그 행의 알림
+   * @returns {void}
+   * @see Tauri 명령 reply_alert
+   */
+  function alertReply(row, a) {
+    if (!a || wAlerts.querySelector('.al-rep')) return;
+    row.insertAdjacentHTML('beforeend', `<div class="al-rep"><textarea placeholder="${esc(t('panel.al.replyPh', { key: /Mac/i.test(navigator.platform) ? '⌘' : 'Ctrl' }))}"></textarea><div class="al-rep-err" hidden></div>
+      <div class="al-rep-foot"><button class="ap-btn" data-k="0">${t('panel.al.cancel')}</button><button class="ap-btn pri" data-k="1">${t('panel.al.send')}</button></div></div>`);
+    const box = row.lastElementChild, ta = box.querySelector('textarea'), err = box.querySelector('.al-rep-err');
+    const close = () => { box.remove(); lastAlerts = ''; if (lastData) update(lastData); };
+    const busy = (on) => box.querySelectorAll('button').forEach((b) => { b.disabled = on; });
+    const send = async () => {
+      if (!ta.value.trim()) return;
+      busy(true);
+      try { await window.__TAURI__.core.invoke('reply_alert', { key: a.key, text: ta.value }); close(); } catch (e) { err.textContent = String(e); err.hidden = false; busy(false); }
+    };
+    box.onclick = (e) => { e.stopPropagation(); const k = e.target.closest('[data-k]'); if (k) { if (k.dataset.k === '1') send(); else close(); } }; // 행 클릭(세션 열기)으로 넘기지 않음
+    ta.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send(); else if (e.key === 'Escape') close(); };
+    ta.focus();
   }
   function alertsVisible() { return !!wAlerts && !wAlerts.classList.contains('closed'); }
 
