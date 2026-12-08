@@ -282,3 +282,30 @@ select.chat-in { padding: 6px 8px; }
 .team-how { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; width: 100%; padding-left: 24px; font-size: 11.5px; color: #7a5412; }
 .chat-ask { margin: 4px 0 0; font-size: 14px; font-weight: 600; line-height: 1.6; color: var(--ink); white-space: pre-line; }
 .chat-modal-c.chat-ask-c { box-sizing: border-box; width: min(360px, calc(100% - 40px)); }
+
+/* ── 다크 모드 (office.css 의 다크 블록과 같은 색). 색만 바꾼다 ── */
+@media (prefers-color-scheme: dark) {
+  .chat-dock, .chat-modal-c { color-scheme: dark; } /* 입력 칸·고르기 상자 같은 기본 컨트롤도 어둡게 */
+  .chat-ib:hover, .chat-btn.pri, .chat-btn.on, .chat-latest, .chat-msg.user .chat-bub, .chat-car-i.on, .chat-fold.on, .chat-mode.on, .team-row.on .team-ck { --pri: #8b6dff; } /* 흰 글자를 얹는 바탕은 원래 보라 */
+  .chat-dock { border-color: rgba(255, 255, 255, 0.08); }
+  .chat-menu, .chat-modal-c, .chat-modal-c > .chat-modal-a { background: var(--panel); }
+  .chat-modal-c { color: var(--ink); }
+  .chat-chip, .chat-chip-w .chip, .chat-ib, .chat-btn, .chat-bub.md code, .chat-modal-x, .team-part { background: rgba(255, 255, 255, 0.1); }
+  .chat-btn:hover, .chat-modal-x:hover { background: rgba(255, 255, 255, 0.16); }
+  .chat-chip.mode, .chat-ban, .chat-msg.asst .chat-bub, .md-acc, .chat-tool, .chat-tool-r, .chat-perm-pre, .chat-car-a, .chat-car-i, .chat-fold, .chat-mode, .team-row, .team-min { background: rgba(255, 255, 255, 0.06); }
+  .chat-ta { background: rgba(0, 0, 0, 0.2); }
+  .chat-dock::after, .wg.sel::after { background: rgba(255, 255, 255, 0.22); }
+  .team-btn { background: rgba(36, 39, 50, 0.9); color: #b7a6ff; }
+  .tm-new { border-color: rgba(183, 166, 255, 0.45); }
+  .chat-btn { color: #e9ecf3; }
+  .chat-chip, .chat-chip-w .chip, .chat-ib, .chat-ban, .md-opt .why, .chat-modal-x, .chat-need, .team-part, .chat-spk { color: #c9cedb; }
+  .chat-car-i small, .md-opt.drop .mk { color: #a3a9b8; }
+  .chat-chip.st-streaming, .chat-chip.st-sending, .team-part.on { background: var(--pri-soft); color: var(--pri); }
+  .chat-chip.st-approval, .chat-chip.st-error, .chat-ban.warn, .chat-ban.err { background: rgba(229, 83, 75, 0.2); color: #ff9189; }
+  .chat-chip.st-view, .chat-ban.info { background: rgba(227, 164, 58, 0.18); color: #f0b755; }
+  .chat-perm { border-color: rgba(229, 83, 75, 0.45); background: rgba(229, 83, 75, 0.12); }
+  .chat-perm-h, .chat-tool-st.fail, .res-failed span:nth-child(2) { color: #ff9189; }
+  .chat-tool-st.ok, .md-opt.keep .mk { color: #5fd39a; }
+  .md-opt.drop .why::before { color: #f08a70; }
+  .team-how { color: #f0b755; }
+}

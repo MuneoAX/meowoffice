@@ -743,3 +743,51 @@ button.paw-busy { position: relative; }
 button.paw-busy > .paw-load { margin-left: 8px; color: inherit; vertical-align: middle; }
 @media (prefers-reduced-motion: reduce) { .paw-load-p { animation-duration: 2.4s !important; } }
 :root:lang(ja) { --font: "Noto Sans JP", "Pretendard", system-ui, sans-serif; }
+
+/* ── 다크 모드: 위쪽 칩·카드·팝오버·가운데 창도 상태 바처럼 시스템 다크를 따른다. 색만 바꾼다(크기·여백은 그대로) ──
+   글자 색은 어두운 카드 위에서 4.5:1 이상. --pri 는 글자용 밝은 보라로 바꾸고, 흰 글자를 얹는 단추 바탕만 원래 보라로 되돌린다 */
+@media (prefers-color-scheme: dark) {
+  #widgets, .us-overlay { --ink: #e9ecf3; --sub: #a3a9b8; --line: rgba(255, 255, 255, 0.1); --card: rgba(36, 39, 50, 0.88); --pri: #b7a6ff; --pri-soft: rgba(139, 109, 255, 0.24); --ring-track: #454a59; }
+  .us-overlay, .tour { color: #e9ecf3; }
+  .wg header:hover .wg-x, .topbar .ib .cnt, .us-btn:not(.ex-ghost), .zn-1 { --pri: #8b6dff; }
+  /* 바탕 */
+  .wg { border-color: rgba(255, 255, 255, 0.08); }
+  .us-card { background: rgba(43, 47, 59, 0.97); }
+  .top-menu, .tour-card, .ap-ov .ap-card { background: var(--panel); }
+  .topbar .ib { background: var(--card); color: var(--ink); }
+  .topbar .ib:hover, .topbar #hud button:hover, .topbar #fsBtn:hover, .wg-x, .t-prev, .ap-btn, .ap-cmd button { background: #3a3f4d; }
+  .ov-more { background: #30343f; }
+  .us-days button.on { background: #4a4f5e; color: #e9ecf3; }
+  .topbar .ib .bad, .topbar .ib .cnt, .topbar .menu-btn .dot { box-shadow: 0 0 0 2px #242732; }
+  .wg-x { border-color: rgba(255, 255, 255, 0.16); }
+  .wg-n, .sel-x, .zn-b, .us-x, .chip, .ring .rb, .bar, .us-bar, .us-stack, .us-days, .us-login code { background: rgba(255, 255, 255, 0.1); }
+  .ring .rb { stroke: rgba(255, 255, 255, 0.1); }
+  .cat-row:hover, .end-row:hover, .ov-na-box, .us-lim, .chip.off { background: rgba(255, 255, 255, 0.06); }
+  .tour-ctrl > div, .ap-cmd { background: rgba(139, 109, 255, 0.16); }
+  .us-svc button.on { background: var(--pri-soft); color: var(--pri); }
+  .us-web-st { background: rgba(0, 0, 0, 0.25); }
+  .tour-dots i { background: #4a4f5e; } .tour-dots i.on { background: #8b6dff; }
+  .us-spark .tbar.zero { fill: #454a59; } .us-spark .spark-line { stroke: #a3a9b8; }
+  ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.25); }
+  .paw-cover { background: rgba(29, 32, 41, 0.78); } .paw-cover.clear { background: none; } .paw-cover.clear .paw-load { background: rgba(43, 47, 59, 0.94); }
+  .nametag { background: var(--bubble-bg); color: var(--bubble-fg); }
+  /* 글자 */
+  .wg-x, .us-tabs button.on, .ap-steps, .t-prev, .ap-btn, .ap-cmd button { color: #e9ecf3; }
+  .pill.live .conn-t, .pill .clock, .pill .wx, .wg-n, .ov-l, .lim-h, .pj span, .pj b, .al-m, .chip, .sel-x, .zn-b, .ov-na-box, .us-x, .us-lh, .us-legend, .us-kv span, .us-days button, .us-model span, .us-web-d, .tour-card p, .ap-lead, .ap-conn, .paw-load-x { color: #c9cedb; }
+  .ov-tabs button, .us-tabs button, .chip.off, .top-menu .val, .tm-h, .tour-ctrl span, .t-skip, .ap-muted, .us-ses small, .c-stamp.no { color: #a3a9b8; }
+  .ov-tabs button:hover, .ov-tabs button.on { color: var(--ink); }
+  .pill.live i { border-color: #a3a9b8; }
+  .us-ses { border-top-color: var(--line); }
+  .tour-card p b, .tour-ctrl i, .pill .dayph.night { color: #b7a6ff; }
+  /* 상태 색: 옅은 바탕 + 밝은 글자 */
+  .chip.busy { background: var(--pri-soft); color: var(--pri); }
+  .chip.perm, .chip.err { background: rgba(229, 83, 75, 0.2); color: #ff9189; }
+  .chip.wait { background: rgba(227, 164, 58, 0.18); color: #f0b755; }
+  .chip.done { background: rgba(63, 184, 122, 0.2); color: #5fd39a; }
+  .ov-d.dn, .ap-conn.err, .us-web-st.bad, .use-hi { color: #ff9189; } .us-web-st.ok { color: #5fd39a; }
+  .use-lo { color: #b7a6ff; } .use-mid { color: #e3a43a; }
+  .pill .dayph.dusk { color: #f08a70; } .pill .wx.rain, .pill .wx.drizzle, .pill .wx.thunder, .pill .wx.hail { color: #7fa6f0; }
+  /* 검정 ChatGPT 로고는 밝은 판으로. 흰 둥근 바탕 위의 로고는 그대로 */
+  .pv-chatgpt { background-image: url("models/logos/chatgpt-light.svg"); }
+  .coin-logo .pv-chatgpt, .al-svc .pv-chatgpt, .tm-logos .pv-chatgpt { background-image: url("models/logos/chatgpt.svg"); }
+}

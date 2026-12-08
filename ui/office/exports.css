@@ -14,3 +14,7 @@
 .ex-heat i { display: block; aspect-ratio: 1; border-radius: 3px; background: #8b6dff; }
 .ex-heat i.z { background: rgba(31, 36, 48, .06); opacity: 1; }
 .ex-heat .ex-hh { text-align: left; }
+@media (prefers-color-scheme: dark) { /* 다크 모드: 색만 */
+  .ex-how, .ex-priv { color: #c9cedb; } .ex-err { color: #ff9189; }
+  .ex-bar.zero { fill: #454a59; } .ex-heat i.z { background: rgba(255, 255, 255, 0.08); }
+}
