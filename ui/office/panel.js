@@ -1118,7 +1118,9 @@ const OfficePanel = (() => {
     row.insertAdjacentHTML('beforeend', `<div class="al-rep"><textarea placeholder="${esc(t('panel.al.replyPh', { key: /Mac/i.test(navigator.platform) ? '⌘' : 'Ctrl' }))}"></textarea><div class="al-rep-err" hidden></div>
       <div class="al-rep-foot"><button class="ap-btn" data-k="0">${t('panel.al.cancel')}</button><button class="ap-btn pri" data-k="1">${t('panel.al.send')}</button></div></div>`);
     const box = row.lastElementChild, ta = box.querySelector('textarea'), err = box.querySelector('.al-rep-err');
-    const close = () => { box.remove(); lastAlerts = ''; if (lastData) update(lastData); };
+    const typing = (on) => window.__TAURI__ && window.__TAURI__.core.invoke('reply_typing', { key: a.key, on }); // 쓰는 동안 답장 기한을 멈춤
+    typing(true);
+    const close = () => { typing(false); box.remove(); lastAlerts = ''; if (lastData) update(lastData); };
     const busy = (on) => box.querySelectorAll('button').forEach((b) => { b.disabled = on; });
     const send = async () => {
       if (!ta.value.trim()) return;

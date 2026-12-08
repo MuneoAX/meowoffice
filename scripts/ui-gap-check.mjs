@@ -170,7 +170,8 @@ const SCENES = [
     // 카드 답장: 남은 시간 줄이 있는 카드 → 입력칸을 편 카드
     await p.evaluate(() => setAlerts([{ key: 'r1@1', id: 'r1', title: 'shop-api', message: '응답이 끝났습니다.', state: 'done', env: 'local', provider: 'claude', project: 'shop-api', url: '', reply_until: Date.now() + 105e3, updated_at: new Date().toISOString() }]));
     await check('reply-wait');
-    await click(p, '[data-act="reply"]'); await check('reply-compose');
+    await click(p, '[data-act="reply"]'); await check('reply-compose'); // 멈춘 남은 시간 줄 + 입력칸
+    await p.evaluate(() => { draft.text = '쓰던 글'; draft.dead = true; render(); }); await check('reply-dead'); // 총 상한에 걸림: 글은 남기고 [닫기][글 복사]
   }],
 ];
 

@@ -9,6 +9,8 @@
  *   답장 가능(reply_until -1 = 이 앱의 대화·기한 없음 / >지금 = 바깥 세션의 멈춤 훅을 붙잡은 동안, 남은 시간 표시) ─ [답장][확인]
  *     → [답장] → 쓰는 중(draft: 입력칸 + [취소][보내기], 자동 숨김 멈춤) → [보내기]·Ctrl/Cmd+Enter → 보내는 중
  *         → 성공: Rust 가 본문을 '답장을 보냈어요' 로 바꾼 뒤 곧 카드를 내림 / 실패: 입력칸 아래에 이유, 다시 보낼 수 있음
+ *       쓰는 동안은 답장 기한이 멈춘다(reply_typing 신호 → Rust 가 기한을 미룸, 카드에는 멈춘 남은 시간). 닫으면 다시 흐른다.
+ *       쓰는 중에 총 상한(10분)에 걸려 답장이 닫히면 글은 지우지 않고 남긴다(draft.dead: [닫기][글 복사])
  *     → 기한 지남: Rust 가 reply_until 0 + 본문 '답장 시간이 지났어요…' 로 바꿈 → [확인]만, 자동 숨김 다시 셈
  */
 /**
@@ -100,9 +102,15 @@ const canReply = (a) => !!a.reply_until && (a.reply_until < 0 || a.reply_until >
  * @param {number} until 기한(epoch ms)
  * @returns {string}
  */
-const leftText = (until) => {
-  const s = Math.max(0, Math.ceil((until - Date.now()) / 1000));
-  return t("notify.reply.left", { time: `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` });
+const leftText = (until) => t("notify.reply.left", { time: mmss(until - Date.now()) });
+/**
+ * 남은 시간(ms) → "분:초".
+ * @param {number} ms 남은 시간
+ * @returns {string}
+ */
+const mmss = (ms) => {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
 /**
  * 카드 아래쪽 HTML: 답장을 쓰는 카드는 입력칸 + [취소][보내기], 아니면 (기한이 있으면 남은 시간 줄 +) 평소 단추.
@@ -111,9 +119,20 @@ const leftText = (until) => {
  * @see draft, footButton, sendReply
  */
 const cardFoot = (a) => {
+  if (draft && draft.key === a.key && draft.dead) {
+    // 쓰는 중에 답장이 닫힘(총 상한) — 글은 남기고 복사만
+    return `
+        <textarea class="a-reply-in" readonly>${escapeHtml(draft.text)}</textarea>
+        <div class="a-err">${escapeHtml(t("notify.reply.dead"))}</div>
+        <div class="a-foot two">
+          <button class="btn btn-soft" data-act="reply-cancel">${escapeHtml(t("notify.btn.close"))}</button>
+          <button class="btn btn-primary" data-act="reply-copy">${escapeHtml(t("notify.btn.copy"))}</button>
+        </div>`;
+  }
   if (draft && draft.key === a.key) {
     const dis = draft.busy ? " disabled" : "";
     return `
+        ${draft.left > 0 ? `<div class="a-left">${escapeHtml(t("notify.reply.paused", { time: mmss(draft.left) }))}</div>` : ""}
         <textarea class="a-reply-in" placeholder="${escapeHtml(t("notify.reply.placeholder", { key: /Mac/i.test(navigator.platform) ? "⌘" : "Ctrl" }))}"${dis}>${escapeHtml(draft.text)}</textarea>
         ${draft.err ? `<div class="a-err">${escapeHtml(draft.err)}</div>` : ""}
         <div class="a-foot two">
@@ -140,7 +159,8 @@ let alerts = [];
 let permits = [];
 /**
  * 지금 답장을 쓰는 카드(한 번에 한 장, 재렌더에도 유지). 없으면 null.
- * @type {{key: string, text: string, err?: string, busy?: boolean}|null}
+ * left = 입력칸을 열 때 남아 있던 답장 시간(ms, 쓰는 동안 멈춤 — 기한 없는 카드는 0), dead = 쓰는 중에 답장이 닫혀 글만 남김.
+ * @type {{key: string, text: string, left: number, err?: string, busy?: boolean, dead?: boolean}|null}
  */
 let draft = null;
 /** 포인터를 누르고 있는 중인지 · 그 사이 미룬 render 가 있는지 */
@@ -398,7 +418,12 @@ function render() {
     ? { id: a.closest(".alert-card").dataset.permit, q: a.closest(".q").dataset.q, at: a.selectionStart }
     : null;
   // 답장을 쓰던 카드가 사라졌거나 답장 기한이 지났으면 초안을 접는다(보내는 중이면 결과를 기다림)
-  if (draft && !draft.busy && !alerts.some((x) => x.key === draft.key && canReply(x))) draft = null;
+  if (draft && !draft.busy && !draft.dead) {
+    const d = alerts.find((x) => x.key === draft.key);
+    // 카드는 남았는데 답장만 닫혔고(총 상한) 쓰던 글이 있으면 지우지 않고 남긴다
+    if (d && !canReply(d) && draft.text.trim()) draft.dead = true;
+    else if (!d || !canReply(d)) draft = null;
+  }
   const replyAt = a?.classList.contains("a-reply-in") ? a.selectionStart : draft?.open ? draft.text.length : -1;
   if (draft) delete draft.open;
   listEl.innerHTML = permits.map(permitCard).join("") + alerts
@@ -483,7 +508,9 @@ listEl.addEventListener("click", async (e) => {
   if (!btn || !card) return;
   // 답장 열기·접기·보내기(열고 접는 것은 미리보기에서도 동작)
   if (btn.dataset.act === "reply") {
-    draft = { key: card.dataset.key, text: "", open: true }; // open: 이번 렌더에서 입력칸에 포커스
+    const until = alerts.find((x) => x.key === card.dataset.key)?.reply_until;
+    draft = { key: card.dataset.key, text: "", left: until > 0 ? until - Date.now() : 0, open: true }; // open: 이번 렌더에서 입력칸에 포커스
+    invoke?.("reply_typing", { key: draft.key, on: true }); // 쓰는 동안 답장 기한을 멈춤
     // 쓰는 동안 이 카드의 자동 숨김을 멈춤(이미 걸린 타이머를 지움 — 다시 거는 것은 keepOpen 이 막음)
     clearTimeout(hideTimers[draft.key]);
     delete hideTimers[draft.key];
@@ -491,6 +518,12 @@ listEl.addEventListener("click", async (e) => {
   }
   if (btn.dataset.act === "reply-cancel") return closeDraft();
   if (btn.dataset.act === "reply-send") return sendReply();
+  if (btn.dataset.act === "reply-copy") {
+    card.querySelector(".a-reply-in").select();
+    document.execCommand("copy"); // 창이 보안 컨텍스트가 아닐 수 있어(navigator.clipboard 없음) 고른 글을 복사
+    btn.textContent = t("notify.btn.copied");
+    return;
+  }
   if (!invoke) return;
   if (card.dataset.permit) {
     const id = card.dataset.permit;
@@ -535,6 +568,7 @@ listEl.addEventListener("click", async (e) => {
  * @returns {void}
  */
 function closeDraft() {
+  if (draft) invoke?.("reply_typing", { key: draft.key, on: false }); // 답장 기한이 다시 흐름
   draft = null;
   render();
   syncHideTimers();
@@ -547,7 +581,7 @@ function closeDraft() {
  */
 async function sendReply() {
   const d = draft;
-  if (!d || d.busy || !d.text.trim() || !invoke) return;
+  if (!d || d.busy || d.dead || !d.text.trim() || !invoke) return;
   d.busy = true;
   d.err = "";
   render();
@@ -570,7 +604,7 @@ listEl.addEventListener("keydown", (e) => {
 // 답장 남은 시간 표기(1초마다 글자만). 기한이 지난 카드는 다시 그려 [답장] 을 거둔다(Rust 도 곧 같은 상태를 보냄).
 setInterval(() => {
   let over = false;
-  for (const el of listEl.querySelectorAll(".a-left")) {
+  for (const el of listEl.querySelectorAll(".a-left[data-until]")) {
     el.textContent = leftText(+el.dataset.until);
     over ||= +el.dataset.until <= Date.now();
   }

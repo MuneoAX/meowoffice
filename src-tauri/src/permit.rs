@@ -37,6 +37,8 @@ pub const WAIT: Duration = Duration::from_secs(110);
 /// 채팅 승인 대기 한도(30분). 전용 훅 timeout(1800초)보다 짧아야 앱이 먼저 거절+중단 응답을 줄 수 있음.
 /// 알림 카드 답장 대기 한도 — 멈춤(Stop) 훅을 이만큼 붙잡아 둔다. `hook.rs` 의 Stop 훅 timeout 은 이보다 길다.
 pub const REPLY_WAIT: Duration = Duration::from_secs(120);
+/// 답장을 쓰는 동안 `REPLY_WAIT` 가 멈춰도 멈춤 훅을 붙잡는 총 상한(10분) — Claude Code 훅 timeout 기본값(600초)과 같게 잡아, 쓰다 자리를 뜬 카드가 세션을 끝없이 붙잡지 않게 한다.
+pub const REPLY_MAX: Duration = Duration::from_secs(600);
 pub const CHAT_WAIT: Duration = Duration::from_secs(1740);
 const MAX_BODY: usize = 1 << 20;
 /// 동시에 붙들 연결 상한(결재 카드 하나가 연결 하나를 최대 30분 붙든다).

@@ -17,11 +17,11 @@ const HOOK_TIMEOUT: u64 = 120;
 /// # 참조
 /// `apply` 가 `EVENTS` 훅에 사용.
 const EVENT_TIMEOUT: u64 = 5;
-/// Stop 훅 timeout(초) — 카드 답장 대기(`permit::REPLY_WAIT` 120초)보다 길어야 앱이 먼저 빈 응답으로 넘겨줄 수 있음(대기를 꺼 두면 앱이 즉시 응답).
+/// Stop 훅 timeout(초) — 카드 답장 대기의 총 상한(`permit::REPLY_MAX` 10분: 답장을 쓰는 동안은 120초 기한이 멈춤)보다 길어야 앱이 먼저 빈 응답으로 넘겨줄 수 있음(대기를 꺼 두면 앱이 즉시 응답).
 ///
 /// # 참조
 /// `apply` 가 Stop 훅에 사용.
-const STOP_TIMEOUT: u64 = permit::REPLY_WAIT.as_secs() + 10;
+const STOP_TIMEOUT: u64 = permit::REPLY_MAX.as_secs() + 10;
 /// 후속 이벤트: 권한 요청 처리 감지(같은 세션의 도구 실행 완료·턴 종료·새 입력) +
 /// 로컬 세션 알림(턴 종료 Stop·입력 대기 Notification → 카드, 새 입력·도구 실행 → 해소).
 ///
@@ -243,7 +243,7 @@ mod tests {
         assert_eq!(h["headers"][permit::CHAT_HEADER], format!("${}", permit::CHAT_PORT_ENV));
         assert_eq!(h["allowedEnvVars"][0], permit::CHAT_PORT_ENV);
         // Stop 만 답장 대기보다 긴 timeout
-        assert_eq!(h["timeout"], 130);
+        assert_eq!(h["timeout"], 610);
         assert_eq!(v.pointer("/hooks/PostToolUse/0/hooks/0/timeout").unwrap(), EVENT_TIMEOUT);
 
         apply(&dir, false, 47821, "t").unwrap();

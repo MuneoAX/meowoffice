@@ -121,6 +121,8 @@ struct AppState {
     replies: Mutex<std::collections::HashMap<String, std::sync::mpsc::Sender<String>>>,
     /// 방금 카드 답장으로 이어 가게 한 세션 — 그 턴이 끝난 Stop(`stop_hook_active` = true)도 다시 답장을 기다리게 한다(한 번 쓰고 지움).
     replied: Mutex<std::collections::HashSet<String>>,
+    /// 카드에 답장을 쓰는 중인 세션(입력칸이 열려 있음) — 그동안 `hold_reply` 의 120초 기한이 멈춘다. `reply_typing` 이 넣고 빼며 대기가 끝나면 지운다.
+    typing: Mutex<std::collections::HashSet<String>>,
 }
 
 /// 권한 요청 서버 ↔ 앱 연결.
@@ -492,6 +494,8 @@ fn reply_hold_ok(v: &serde_json::Value, agent: bool, bg_agents: usize, ours: boo
 ///
 /// 상태 흐름: 대기 시작(카드에 답장 기한 표시) → ① 답장 옴(Some, 세션이 이어서 일함) ② 카드 닫음 ③ 훅 연결 끊김(세션 화면에서 이어 감·중단)
 /// ④ 알림 해소(새 입력) ⑤ 시간 지남(카드 본문을 '답장 시간이 지났어요' 로) — ②~⑤ 는 None(평소대로 멈춤). 어느 쪽이든 카드의 답장 기한을 지운다.
+/// 답장을 쓰는 동안(`AppState::typing`)은 120초 기한이 줄지 않는다(카드 기한은 총 상한까지로 미뤄 두고, 입력칸을 닫으면 남은 시간으로 되돌림).
+/// 쓰는 중이어도 붙잡는 시간은 모두 합쳐 `permit::REPLY_MAX`(10분)까지 — 넘으면 ⑤ 와 같이 끝낸다.
 /// 앱이 꺼지면 연결이 끊겨 Claude Code 는 평소대로 멈춘다.
 ///
 /// # 인자
@@ -519,9 +523,10 @@ fn hold_reply(app: &AppHandle, v: &serde_json::Value, cancelled: &dyn Fn() -> bo
     if !ok {
         return None;
     }
-    let wait = permit::REPLY_WAIT;
+    let until = |d: Duration| Utc::now().timestamp_millis() + d.as_millis() as i64;
+    let mut left = permit::REPLY_WAIT;
     // 완료 카드가 없으면(알림 종류를 꺼 둠) 답장할 곳이 없다
-    if !state.alerts.lock().unwrap().set_reply(session, Utc::now().timestamp_millis() + wait.as_millis() as i64, None) {
+    if !state.alerts.lock().unwrap().set_reply(session, until(left), None) {
         log::debug!("답장 대기 안 함: 완료 카드 없음");
         return None;
     }
@@ -529,6 +534,7 @@ fn hold_reply(app: &AppHandle, v: &serde_json::Value, cancelled: &dyn Fn() -> bo
     state.replies.lock().unwrap().insert(session.to_string(), tx);
     alerts_changed(app);
     let start = Instant::now();
+    let (mut tick, mut typing) = (start, false);
     let (text, why) = loop {
         match rx.recv_timeout(Duration::from_millis(500)) {
             Ok(t) => break (Some(t), "답장"),
@@ -541,18 +547,36 @@ fn hold_reply(app: &AppHandle, v: &serde_json::Value, cancelled: &dyn Fn() -> bo
         if !state.alerts.lock().unwrap().has_local(session) {
             break (None, "알림 해소");
         }
-        if start.elapsed() >= wait {
+        // 답장을 쓰는 동안은 기한이 줄지 않는다. 쓰기 시작·끝이 바뀌면 카드의 기한도 맞춘다(쓰는 중 = 총 상한까지, 끝 = 남은 시간)
+        let now_typing = state.typing.lock().unwrap().contains(session);
+        if !now_typing {
+            left = left.saturating_sub(tick.elapsed());
+        }
+        tick = Instant::now();
+        if now_typing != typing {
+            typing = now_typing;
+            log::debug!("답장 대기: 쓰는 중 {typing} · 남은 {}초 · 붙잡은 지 {}초", left.as_secs(), start.elapsed().as_secs());
+            let to = if typing { permit::REPLY_MAX.saturating_sub(start.elapsed()) } else { left };
+            if state.alerts.lock().unwrap().set_reply(session, until(to), None) {
+                alerts_changed(app);
+            }
+        }
+        if start.elapsed() >= permit::REPLY_MAX {
+            break (None, "총 상한");
+        }
+        if left.is_zero() {
             break (None, "시간 지남");
         }
     };
     state.replies.lock().unwrap().remove(session);
+    state.typing.lock().unwrap().remove(session);
     log::info!("답장 대기 끝: {why} ({}초)", start.elapsed().as_secs());
     match text {
         Some(_) => {
             state.replied.lock().unwrap().insert(session.to_string());
         }
         None => {
-            let expired = (why == "시간 지남").then(|| i18n::t("alert.reply_expired"));
+            let expired = matches!(why, "시간 지남" | "총 상한").then(|| i18n::t("alert.reply_expired"));
             if state.alerts.lock().unwrap().set_reply(session, 0, expired) {
                 alerts_changed(app);
             }
@@ -579,6 +603,41 @@ fn chat_reply(app: &AppHandle, id: &str) -> i64 {
     match chat_key_of(id) {
         Some(k) if app.state::<AppState>().runner.knows(&k) => -1,
         _ => 0,
+    }
+}
+
+/// 카드의 답장 입력칸이 열렸다·닫혔다는 신호 — 멈춤 훅을 붙잡고 기다리는 세션이면 그동안 답장 기한을 멈춘다(`hold_reply`).
+///
+/// # 인자
+/// - `key`: 알림 키
+/// - `on`: 쓰는 중이면 true
+///
+/// # 참조
+/// UI 의 `invoke('reply_typing')`(notify.js, office/panel.js) 가 호출.
+#[tauri::command]
+fn reply_typing(app: AppHandle, key: String, on: bool) {
+    let state = app.state::<AppState>();
+    let Some(id) = state.alerts.lock().unwrap().find(&key).map(|a| a.id) else {
+        return;
+    };
+    let held = state.replies.lock().unwrap().contains_key(&id);
+    log::debug!("답장 쓰는 중 신호: {on} · 멈춤 훅 대기 {held}");
+    let mut g = state.typing.lock().unwrap();
+    if on && held {
+        g.insert(id);
+    } else {
+        g.remove(&id);
+    }
+}
+
+/// 앱 대화에 보내기 실패 사유 코드(`runner::Runner::chat_send`) → 화면에 보일 문구 키. 모르는 코드는 일반 문구(코드는 로그에만).
+fn reply_err_key(code: &str) -> &'static str {
+    match code {
+        "view_only" => "err.reply.view_only",
+        "busy_limit" => "err.reply.busy_limit",
+        "not_found" => "err.reply.not_found",
+        "not_allowed" => "err.reply.not_allowed",
+        _ => "err.reply_chat",
     }
 }
 
@@ -612,7 +671,7 @@ fn reply_alert(app: AppHandle, key: String, text: String) -> Result<(), String> 
         (Some(tx), _) => tx.send(text).map_err(|_| i18n::t("alert.reply_expired").to_string())?,
         (None, Some(k)) => state.runner.chat_send(&k, &text).map_err(|why| {
             log::warn!("알림 답장 실패(앱 대화): {why}");
-            i18n::tf("err.reply_chat", &[("why", &why)])
+            i18n::t(reply_err_key(&why)).to_string()
         })?,
         (None, None) => return Err(i18n::t("alert.reply_expired").into()),
     }
@@ -4167,6 +4226,7 @@ fn main() {
             runner: runner::Runner::new(),
             replies: Mutex::new(Default::default()),
             replied: Mutex::new(Default::default()),
+            typing: Mutex::new(Default::default()),
         })
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
@@ -4394,6 +4454,7 @@ fn main() {
             get_alerts,
             dismiss_alert,
             reply_alert,
+            reply_typing,
             expire_alert,
             get_alert_history,
             mark_alerts_read,
@@ -4540,6 +4601,17 @@ mod reply_tests {
         let active = json!({"stop_hook_active": true});
         assert!(!reply_hold_ok(&active, false, 0, false)); // 다른 훅이 이어 가게 한 턴
         assert!(reply_hold_ok(&active, false, 0, true)); // 우리 답장으로 이어 간 턴은 다시 답장 가능
+    }
+
+    /// 아는 사유 코드는 저마다의 문구로, 모르는 코드는 일반 문구로 — 그리고 그 키들이 사전에 있다.
+    #[test]
+    fn reply_error_codes_have_plain_messages() {
+        for code in ["view_only", "busy_limit", "not_found", "not_allowed"] {
+            assert_eq!(reply_err_key(code), format!("err.reply.{code}"));
+            assert_ne!(i18n::t(reply_err_key(code)), reply_err_key(code));
+        }
+        assert_eq!(reply_err_key("timeout"), "err.reply_chat");
+        assert!(!i18n::t("err.reply_chat").contains('{'));
     }
 
     #[test]
