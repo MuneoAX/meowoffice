@@ -15,6 +15,7 @@ for w in wear:  # 옷 glb 에 든 뼈대는 고양이 것과 같다 → 옷 메�
     bpy.ops.import_scene.gltf(filepath=w)
     for o in set(bpy.data.objects) - old:
         if o.type == "MESH" and o.modifiers:  # 뼈 모양 표시용 공(수식어 없음)은 옷이 아니다
+            arm.location.z = max(arm.location.z, -min((o.matrix_world @ v.co).z for v in o.data.vertices))  # 신 밑창이 발바닥 아래로 내려온 만큼 고양이를 올린다(앱도 extras.meowWear.sole 로 그렇게 한다)
             o.parent = arm
             o.modifiers[0].object = arm
         else:

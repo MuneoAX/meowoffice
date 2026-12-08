@@ -5,7 +5,8 @@
 //       상자·결재판·노트북·서서 먹기는 앱이 팔을 따로 움직이므로(catmodel.js hookArmIK) 동작 파일만으로는 볼 수 없다.
 //       준비: npm i --no-save playwright-core && npx playwright-core install chromium
 //   node scripts/check-cat-poses.mjs --wear [폴더]   (기본: ui/office/models/cats/ai/wear)
-//       옷(scripts/build-cat-wear.mjs 결과)을 입혀 동작마다 몸이 옷을 뚫고 나오는지 잰다: 몸 정점에서 살 속으로 2.5cm 안에 옷이 있으면 그 정점은 옷 밖으로 나온 것이다.
+//       옷(scripts/build-cat-wear.mjs 결과)을 입혀 동작마다 몸이 옷을 뚫고 나오는지 잰다: 몸 정점에서 살 속으로 2.5cm 안에 옷이 있고 바깥쪽에는 없으면 그 정점은 옷 밖으로 나온 것이다
+//       (팔을 가슴에 대면 가슴 천이 팔 속에 들어가지만 소매가 그 위를 덮고 있다 — 이런 정점은 보이지 않으니 세지 않는다).
 //       비율은 쉬는 자세에서 그 옷에 덮인 몸 정점 수 대비(%), 깊이는 mm. 동작마다 다섯 프레임 가운데 가장 나쁜 값.
 //       쉬는 자세 줄만은 덮이지 않은 살까지 모두 센다 — 몸에 맞추지 않은 옷(build-cat-wear.mjs --raw)은 여기서 드러난다
 // 재는 것(cm):
@@ -101,20 +102,18 @@ async function load(file) {
   // 보는 몸 정점: 몸통·팔·다리 가운데 쉬는 자세에서 겉에 드러난 것(머리·귀·꼬리는 옷 밖이 맞고, 다른 조각 속에 꽂힌 뿌리는 어차피 안 보인다)
   const flesh = all.filter((c) => has(c, /^(Spine|Hips)|(Arm|Hand|Leg)$/)), hidden = (S, c, i) => flesh.some((o) => o !== c && inside(S, o, pt(S, i))), fleshV = flesh.flatMap((c) => every(c, 2).filter((i) => !hidden(rest, c, i)).map((i) => [i, c]));
   /**
-   * 옷 glb(같은 뼈대) → (뼈 행렬, 방향) 을 주면 [정점 수, 가장 깊은 값 m].
-   * 방향 +1(쉬는 자세로 한 번): 바깥쪽 2.5cm 안에 옷이 있는 몸 정점 = 그 옷에 덮인 정점. 방향 -1: 살 속 쪽에 옷이 있는 것 = 옷 밖으로 나온 정점. +1 을 부른 뒤로는 덮인 정점만 본다
-   * 덮인 적 없는 살(발바닥, 손)은 세지 않는다: 접힌 다리 속으로 말려 들어간 바짓단이 발바닥 밑에 있다고 발바닥이 옷을 뚫은 것은 아니다
+   * 옷 glb(같은 뼈대) → (뼈 행렬, 방향, 볼 정점들) 을 주면 그 방향 2.5cm 안에 옷이 있는 정점들 [정점, 조각, 거리 m].
+   * 방향 +1 = 바깥쪽에 옷이 있다(덮였다), -1 = 살 속 쪽에 옷이 있다
    */
   const wear = async (file) => {
     const wr = (await io.read(file)).getRoot(), wp = wr.listMeshes()[0].listPrimitives()[0], WP = wp.getAttribute("POSITION").getArray(), WJ = wp.getAttribute("JOINTS_0").getArray(), WW = wp.getAttribute("WEIGHTS_0").getArray(), WI = wp.getIndices().getArray(), nt = WI.length / 3, T = 0.025;
     if (wr.listSkins()[0].listJoints().map((j) => j.getName()).join() !== joints.map((j) => j.getName()).join()) throw new Error(`뼈대가 다르다: ${file}`);
-    let cover = fleshV;
-    return (M, sign) => {
+    return (M, sign, list = fleshV) => {
       const S = skinned(M), C = skinTo(M, WP, WJ, WW), N = new Float32Array(nv * 3), ball = new Float32Array(nt * 4);
       for (let t = 0; t < I.length; t += 3) { const a = I[t] * 3, b = I[t + 1] * 3, c = I[t + 2] * 3, ux = S[b] - S[a], uy = S[b + 1] - S[a + 1], uz = S[b + 2] - S[a + 2], vx = S[c] - S[a], vy = S[c + 1] - S[a + 1], vz = S[c + 2] - S[a + 2]; for (const k of [I[t], I[t + 1], I[t + 2]]) { const w = wid[k] * 3; N[w] += uy * vz - uz * vy; N[w + 1] += uz * vx - ux * vz; N[w + 2] += ux * vy - uy * vx; } } // 같은 자리 정점(UV 이음새)은 법선을 같이 쓴다
       for (let t = 0; t < nt; t++) { const a = WI[t * 3] * 3, b = WI[t * 3 + 1] * 3, c = WI[t * 3 + 2] * 3, x = (C[a] + C[b] + C[c]) / 3, y = (C[a + 1] + C[b + 1] + C[c + 1]) / 3, z = (C[a + 2] + C[b + 2] + C[c + 2]) / 3; ball.set([x, y, z, Math.max(Math.hypot(C[a] - x, C[a + 1] - y, C[a + 2] - z), Math.hypot(C[b] - x, C[b + 1] - y, C[b + 2] - z), Math.hypot(C[c] - x, C[c + 1] - y, C[c + 2] - z))], t * 4); }
-      let deep = 0; const got = [];
-      for (const [i, comp] of cover) {
+      const got = [];
+      for (const [i, comp] of list) {
         const w = wid[i] * 3, l = sign / (Math.hypot(N[w], N[w + 1], N[w + 2]) || 1), dx = N[w] * l, dy = N[w + 1] * l, dz = N[w + 2] * l, ox = S[i * 3], oy = S[i * 3 + 1], oz = S[i * 3 + 2]; let best = T;
         for (let t = 0; t < nt; t++) {
           const reach = ball[t * 4 + 3] + best; if (Math.abs(ball[t * 4] - ox) > reach || Math.abs(ball[t * 4 + 1] - oy) > reach || Math.abs(ball[t * 4 + 2] - oz) > reach) continue;
@@ -125,10 +124,9 @@ async function load(file) {
           const qx = sy * e1z - sz * e1y, qy = sz * e1x - sx * e1z, qz = sx * e1y - sy * e1x, v = (dx * qx + dy * qy + dz * qz) / det; if (v < 0 || u + v > 1) continue;
           const d = (e2x * qx + e2y * qy + e2z * qz) / det; if (d > 5e-4 && d < best) best = d; // 0.5mm 안은 맞닿은 것(바닥에 눌린 신 밑창과 발바닥)
         }
-        if (best < T && !hidden(S, comp, i)) { got.push([i, comp]); deep = Math.max(deep, best); } // 접힌 곳에서 다른 몸 조각 속에 든 살은 어차피 안 보인다(앉으면 배가 다리 속으로 들어간다)
+        if (best < T && !hidden(S, comp, i)) got.push([i, comp, best]); // 접힌 곳에서 다른 몸 조각 속에 든 살은 어차피 안 보인다(앉으면 배가 다리 속으로 들어간다)
       }
-      if (sign > 0) cover = got;
-      return [got.length, deep];
+      return got;
     };
   };
   return { pose, measure, wear, base, anims: R.listAnimations(), bones: joints.length };
@@ -162,10 +160,12 @@ async function checkWear(dir) {
   let bad = 0;
   for (const body of fs.readdirSync(DIR).filter((f) => f.endsWith(".glb"))) {
     const v = body.slice(0, -4), g = await load(path.join(DIR, body)), names = fs.readdirSync(dir).filter((f) => f.endsWith(`_${v}.glb`)).sort(), rest = g.pose(null, 0), out = [];
-    const wears = await Promise.all(names.map((f) => g.wear(path.join(dir, f)))), bare = wears.map((w) => w(rest, -1)), covered = wears.map((w) => w(rest, 1)[0]), worst = wears.map(() => [0, 0, ""]);
+    const wears = await Promise.all(names.map((f) => g.wear(path.join(dir, f)))), cover = wears.map((w) => w(rest, 1)), covered = cover.map((c) => c.length), worst = wears.map(() => [0, 0, ""]);
+    // 덮여 있던 정점 가운데 살 속에 옷이 있고 그 위를 덮은 옷은 없는 것. 덮인 적 없는 살(발바닥, 손)은 세지 않는다: 접힌 다리 속으로 말려 든 바짓단이 발바닥 밑에 있다고 발바닥이 옷을 뚫은 것은 아니다
+    const poke = (k, M, list) => { const under = wears[k](M, -1, list), over = new Set(under.length ? wears[k](M, 1, under).map((h) => h[0]) : []); return under.filter((h) => !over.has(h[0])); };
     for (const anim of [null, ...g.anims]) {
       const name = anim ? anim.getName() : "(쉬는 자세)", dur = anim ? Math.max(...anim.listSamplers().map((s) => s.getInput().getMax([])[0])) : 0;
-      const cells = wears.map((w, k) => { let p = 0, d = 0; for (let f = 0; f <= (anim ? 4 : 0); f++) { const [n, deep] = anim ? w(g.pose(anim, dur * f / 4), -1) : bare[k]; p = Math.max(p, n / covered[k] * 100); d = Math.max(d, deep * 1000); } if (p > worst[k][0]) worst[k] = [p, d, name]; if (p > LIMIT.wear) bad++; return `${p.toFixed(1).padStart(5)}% ${d.toFixed(0).padStart(2)}mm${p > LIMIT.wear ? "!" : " "}`; });
+      const cells = wears.map((w, k) => { let p = 0, d = 0; for (let f = 0; f <= (anim ? 4 : 0); f++) { const hits = anim ? poke(k, g.pose(anim, dur * f / 4), cover[k]) : poke(k, rest); /* 쉬는 자세는 모든 살을 본다 */ p = Math.max(p, hits.length / covered[k] * 100); d = Math.max(d, ...hits.map((h) => h[2] * 1000)); } if (p > worst[k][0]) worst[k] = [p, d, name]; if (p > LIMIT.wear) bad++; return `${p.toFixed(1).padStart(5)}% ${d.toFixed(0).padStart(2)}mm${p > LIMIT.wear ? "!" : " "}`; });
       out.push(`  ${name.padEnd(11)} ${cells.join("   ")}`);
     }
     console.log(`${v} — 옷 밖으로 나온 몸 정점 비율·가장 깊은 곳   (! = ${LIMIT.wear}% 넘음)`);
