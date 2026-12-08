@@ -4,7 +4,7 @@
  * 로고 = models/logos/<서비스>.svg(없으면 .png) 를 흰 원 위에, 파일이 없으면 색 원 + 간단한 무늬(임시). 착지하면 날개가 접히며 사라지고 고양이는 살짝 뛴다.
  * 머리 위 서비스 동전(coin) 도 여기서 만든다 (위치·회전은 office.js 가 매 프레임 맞춘다).
  *
- * 공개 API: OfficeIntro.start(scene, cats, opts) → IntroRun · OfficeIntro.coin(scene, provider) → BABYLON.TransformNode
+ * 공개 API: OfficeIntro.start(scene, cats, opts) → IntroRun · OfficeIntro.coin(scene, provider) → BABYLON.TransformNode · OfficeIntro.setUse(provider, p, c) (동전 테두리 사용률 링)
  * 의존: BABYLON, 전역 OfficeSound(있을 때만, 착지 소리)
  */
 // 시작 연출: 고양이들이 패러글라이더를 타고 하늘에서 내려와 제자리에 착지한다.
@@ -58,6 +58,23 @@ const OfficeIntro = (() => {
   const LOGO_EXT = { claude: 'svg', chatgpt: 'svg', gemini: 'svg', antigravity: 'png' };
 
   const mats = new Map();
+  /** 서비스 → 로고 다시 그리기(사용률 링이 바뀔 때). logo() 가 채운다 */
+  const redraw = new Map();
+  /** 서비스 → 한도 사용률 링 { p: 0~100, c: 색 } (없으면 링 없음). setUse 가 채운다 */
+  const uses = new Map();
+  /**
+   * 동전 로고 테두리의 한도 사용률 링을 바꾼다(아래 상태 바 링과 같은 값). 값이 같으면 다시 그리지 않는다.
+   * @param {Provider} provider 서비스 이름
+   * @param {?number} p 사용률 0~100 (null 이면 링 없음)
+   * @param {string} [c] 링 색
+   * @returns {void}
+   */
+  function setUse(provider, p, c) {
+    const old = uses.get(provider), v = p == null || !c ? null : { p: Math.round(Math.min(100, Math.max(0, p))), c };
+    if ((old && old.p) === (v && v.p) && (old && old.c) === (v && v.c)) return;
+    if (v) uses.set(provider, v); else uses.delete(provider);
+    const r = redraw.get(provider); if (r) r();
+  }
   /**
    * 색 재질 하나 만들기 (같은 key 는 재사용).
    * 캐시(mats)에 있으면 그대로 돌려준다. 없으면 확산색 hex, 약한 반사의 StandardMaterial 을 만들고 shared 표시를 달아 캐시한다.
@@ -132,9 +149,17 @@ const OfficeIntro = (() => {
      * @returns {void}
      */
     const draw = (img) => {
+      loaded = img;
       g.clearRect(0, 0, S, S);
       g.fillStyle = '#ffffff';
       g.beginPath(); g.arc(S / 2, S / 2, S * 0.48, 0, Math.PI * 2); g.fill();
+      const u = uses.get(provider);
+      if (u) {
+        // 사용률 링: 12시에서 시계 방향으로 쓴 만큼(바탕 띠는 중립 회색) — 로고 그림(반지름 0.33) 바깥 테두리
+        g.lineWidth = S * 0.07; g.lineCap = 'butt';
+        g.strokeStyle = '#e6e8ef'; g.beginPath(); g.arc(S / 2, S / 2, S * 0.43, 0, Math.PI * 2); g.stroke();
+        g.strokeStyle = u.c; g.beginPath(); g.arc(S / 2, S / 2, S * 0.43, -Math.PI / 2, -Math.PI / 2 + (Math.PI * 2 * u.p) / 100); g.stroke();
+      }
       // 가로세로 비율 유지 (글자형 로고처럼 넓은 그림도 찌그러지지 않게)
       const box = S * 0.66, r = img.naturalWidth && img.naturalHeight ? img.naturalWidth / img.naturalHeight : 1;
       const w = r >= 1 ? box : box * r, h = r >= 1 ? box / r : box;
@@ -148,6 +173,8 @@ const OfficeIntro = (() => {
      * @returns {void}
      * @see draw
      */
+    let loaded = null; // 불러온 로고 그림(링이 바뀌면 이것으로 다시 그린다)
+    redraw.set(provider, () => { if (loaded) draw(loaded); });
     const tryLoad = (exts) => {
       if (!exts.length) return;
       const img = new Image();
@@ -419,5 +446,5 @@ const OfficeIntro = (() => {
     return node;
   }
 
-  return { start, coin };
+  return { start, coin, setUse };
 })();

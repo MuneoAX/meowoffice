@@ -1012,7 +1012,7 @@
    * @see OfficeIntro.coin
    */
   function addCoin(cat) { if (!coins.has(cat.id)) coins.set(cat.id, OfficeIntro.coin(scene, cat.provider || 'claude')); }
-  let coinSpin = 0;
+  let coinSpin = 0, useT = 1;
   const coinTop = new Map(); // cat.id → 동전·알약 위쪽 끝 월드 높이 (말풍선이 그 위에 놓인다)
   /**
    * 에이전트(고양이 일과) 한 마리의 상태 정보. 패널 목록과 머리 위 알약이 같은 입력으로 OfficeStatus.of 를 부른다.
@@ -1034,6 +1034,15 @@
    */
   function placeCoins(dt) {
     coinSpin += dt * 2.4;
+    // 1초마다 동전 테두리 사용률 링을 아래 상태 바 링과 같은 값으로(panel.js paintUse 가 :root 에 쓰는 --use-<서비스>·--use-c-<서비스>)
+    if ((useT += dt) > 1) {
+      useT = 0;
+      const st = getComputedStyle(document.documentElement);
+      for (const k of ['claude', 'chatgpt', 'antigravity']) {
+        const p = st.getPropertyValue('--use-' + k).trim();
+        OfficeIntro.setUse(k, p === '' ? null : Number(p), st.getPropertyValue('--use-c-' + k).trim());
+      }
+    }
     const view = { pos: camera.position, right: camera.getDirection(BABYLON.Vector3.Right()), fwd: camera.getDirection(BABYLON.Vector3.Forward()) };
     for (const [id, node] of coins) {
       const cat = all.find((c) => c.id === id);
@@ -1135,6 +1144,7 @@
     if (cat && !all.some((c) => c.id === to) && demo.rekey(from, to)) {
       for (const m of cat.root.getChildMeshes()) if (m.metadata && m.metadata.catId === from) m.metadata = { ...m.metadata, catId: to };
       const el = bubbles.get(from); if (el) { bubbles.delete(from); bubbles.set(to, el); }
+      const cn = coins.get(from); if (cn) { coins.delete(from); coins.set(to, cn); coinTop.delete(from); } // 안 옮기면 placeCoins 가 주인 없는 동전으로 보고 지운다
     }
     for (const m of [live.sessions, chatSeen]) if (m.has(from)) { m.set(to, { ...m.get(from), key: to }); m.delete(from); }
     for (const [id, keys] of teamKeys) teamKeys.set(id, keys.map((k) => (k === from ? to : k)));
