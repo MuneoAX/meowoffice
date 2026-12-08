@@ -428,7 +428,9 @@ const OfficeDemo = (() => {
       a.what = 'work';
       a.busy = true; a.until = Infinity; // 머무는 동안 다른 일과를 고르지 않게
       const token = (a.token = (a.token || 0) + 1);
+      a.stayTok = token; // 머무는 중 표시(다른 지시로 token 이 바뀌면 저절로 풀림) — report 가 이 멈춤을 끊지 않게
       timer(DROP_STAY, () => {
+        if (a.stayTok === token) a.stayTok = null;
         if (token !== a.token || a.held || a.alert || a.leaving) return; // 그사이 다른 지시가 왔다
         goTo(a, home(a), a.team ? Infinity : rnd(20, 45));
       });
@@ -1318,7 +1320,7 @@ const OfficeDemo = (() => {
     }
     /**
      * 작업(턴)이 끝난 실제 세션: 대표 앞(배달 자리)으로 보고하러 가서 서 있으면 대표가 끄덕이고 간식 +1 (도장은 없음).
-     * 고양이가 다른 일(요청 처리·결재 줄·들림·출퇴근)을 하고 있거나 보고 자리가 차 있으면 연출 없이 간식만 준다.
+     * 고양이가 다른 일(요청 처리·결재 줄·들림·내려놓인 뒤 머묾·간식 먹기·출퇴근)을 하고 있거나 보고 자리가 차 있으면 연출 없이 간식만 준다.
      * 보고가 끝나면 다음 일과를 고른다(다시 바빠졌으면 자리로, 아니면 쉬러).
      * @param {Agent} a 일꾼
      * @returns {void}
@@ -1328,7 +1330,8 @@ const OfficeDemo = (() => {
       // 권한·질문을 기다리는 중이면 작업이 끝난 게 아니다 (세션 상태가 잠시 쉼으로 보여도) — 세지 않는다
       if (a.alert && (a.alert.kind === 'permission' || a.alert.kind === 'question')) { a.reportAt = null; return; }
       const spot = free('deliver')[0];
-      if (!spot || a.alert || a.held || a.cat.landing || queue.includes(a)) { addPoints(1, t('office.demo.why.report'), a); return; }
+      // 내려놓인 뒤 머무는 중(stayTok)·간식 반응 중(reacting)에 보고하러 떠나면 그 멈춤이 끊긴다 → 간식만
+      if (!spot || a.alert || a.held || (a.stayTok != null && a.stayTok === a.token) || a.reacting || a.cat.landing || queue.includes(a)) { addPoints(1, t('office.demo.why.report'), a); return; }
       const al = (a.alert = { kind: 'report', t: 0 });
       a.what = 'alert';
       OfficeCat.setProp(a.cat, 'board'); // 결재판(보고서)을 들고 간다
