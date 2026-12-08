@@ -1,14 +1,33 @@
 # 고양이 glb 를 참고 그림 같은 조명(위·앞의 큰 면광원 + 약한 채움 + 뒤 테두리 빛, 바닥 그림자, 무광)으로 찍는다 — 모양 확인용. 모델은 만들지 않는다.
-#   blender -b --python scripts/blender/render-cat.py -- <모델.glb> <출력 접두사>   → <접두사>_front.png, <접두사>_side.png (쉬는 자세)
+#   blender -b --python scripts/blender/render-cat.py -- <모델.glb> <출력 접두사> [옷.glb …] [--pose <동작>]   → <접두사>_front.png, <접두사>_side.png
+#   옷(build-cat-wear.mjs 결과)을 주면 고양이 뼈대에 걸어 같이 찍는다. --pose 가 없으면 쉬는 자세, 있으면 그 동작의 가운데 프레임
 import sys, math, bpy
 from mathutils import Vector
 
-glb, out = sys.argv[sys.argv.index("--") + 1:][:2]
+args = sys.argv[sys.argv.index("--") + 1:]
+pose = args.pop(args.index("--pose") + 1) if "--pose" in args else ""
+glb, out, *wear = [a for a in args if a != "--pose"]
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath=glb)
-for o in bpy.data.objects:
-    if o.type == "ARMATURE":
-        o.data.pose_position = "REST"  # 불러오면 첫 동작이 걸려 있다
+arm = next(o for o in bpy.data.objects if o.type == "ARMATURE")
+for w in wear:  # 옷 glb 에 든 뼈대는 고양이 것과 같다 → 옷 메시만 고양이 뼈대로 옮기고 나머지는 버린다
+    old = set(bpy.data.objects)
+    bpy.ops.import_scene.gltf(filepath=w)
+    for o in set(bpy.data.objects) - old:
+        if o.type == "MESH" and o.modifiers:  # 뼈 모양 표시용 공(수식어 없음)은 옷이 아니다
+            o.parent = arm
+            o.modifiers[0].object = arm
+        else:
+            bpy.data.objects.remove(o)
+if pose:
+    act = bpy.data.actions[pose]
+    for t in list(arm.animation_data.nla_tracks):
+        arm.animation_data.nla_tracks.remove(t)
+    arm.animation_data.action = act
+    arm.animation_data.action_slot = act.slots[0]
+    bpy.context.scene.frame_set(int(sum(act.frame_range) / 2))
+else:
+    arm.data.pose_position = "REST"  # 불러오면 첫 동작이 걸려 있다
 
 scene = bpy.context.scene
 scene.render.engine = "CYCLES"

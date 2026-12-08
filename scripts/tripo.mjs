@@ -3,7 +3,8 @@
 //   node scripts/tripo.mjs rigcheck <file_token|task_id>              → riggable, rig_type
 //   node scripts/tripo.mjs rig <file_token|task_id> [rig_type=biped] [model=v1.0-20240301] [spec=mixamo]
 //   node scripts/tripo.mjs retarget <rig task_id> <preset,...(최대 5)> [inplace]
-//   node scripts/tripo.mjs wait <task_id> [출력.glb]                  → 끝날 때까지 기다리고 결과를 내려받음
+//   node scripts/tripo.mjs text "<프롬프트>" ["<빼고 싶은 것>"]       → 글로 모델 만들기(무늬 없음). task_id
+//   node scripts/tripo.mjs wait <task_id> [출력.glb]                 → 끝날 때까지 기다리고 결과를 내려받음
 //   node scripts/tripo.mjs task <task_id>                             → 상태 보기
 // 문서: https://developers.tripo3d.com/en/docs/animations-rig (글로벌 계정은 openapi.tripo3d.ai)
 
@@ -43,6 +44,9 @@ if (cmd === "upload") {
   const body = { input: a, out_format: "glb", animate_in_place: c === "inplace" };
   if (list.length === 1) body.animation = list[0]; else body.animations = list;
   console.log(JSON.stringify(await call("POST", "/animations/retarget", body)));
+} else if (cmd === "text") {
+  // 글 → 모델. 무늬 없이 모양만 받는다(가장 싸다): 옷 목형처럼 색·UV 를 우리가 따로 입히는 것(build-cat-wear.mjs)에 쓴다
+  console.log(JSON.stringify(await call("POST", "/generation/text-to-model", { prompt: a, negative_prompt: b || undefined, model: "v3.1-20260211", texture: false, pbr: false })));
 } else if (cmd === "task") {
   console.log(JSON.stringify(await call("GET", `/tasks/${a}`), null, 1));
 } else if (cmd === "wait") {
