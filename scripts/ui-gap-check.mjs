@@ -54,7 +54,7 @@ function fake(opt) {
     resident_get: view, resident_save: view, chat_new: { key: 'L:new1' },
     get_plan: { plan: { plan: 'Max', account: { name: '시험 계정' }, limits: [{ kind: 'session', label: '5시간 세션', percent: 42, resets_at: at(-140) }, { kind: 'weekly_all', label: '주간 · 전체 모델', percent: 67, resets_at: at(-3000) }] }, state: 'connected', fetched_at: now },
     get_alert_history: [
-      { key: 'a1', id: 'a1', title: 'cat-cafe 응답 완료', message: '작업을 마쳤습니다.', state: 'done', env: 'local', project: 'cat-cafe', provider: 'claude', updated_at: at(1), read: false, resolved: false },
+      { key: 'a1', id: 'a1', title: 'cat-cafe 응답 완료', message: '작업을 마쳤습니다.', state: 'done', env: 'local', project: 'cat-cafe', provider: 'claude', updated_at: at(1), read: false, resolved: false, reply_until: -1 },
       { key: 'a2', id: 'codex:1', title: '입력 대기', message: '배포 전에 검수를 돌릴까요?', state: 'need_input', env: 'local', project: 'shop-api', provider: 'chatgpt', updated_at: at(4), read: false, resolved: false },
       { key: 'a4', id: 'u', title: '새 버전 9.9.9', message: '업데이트할 수 있습니다.', state: 'update', env: 'update', provider: 'app', updated_at: at(30), read: true, resolved: false }],
     take_update_notes: opt.notes ? notes : null, current_notes: notes,
@@ -129,6 +129,7 @@ const SCENES = [
     await click(p, '.sb-ov'); await check('overview');
     await p.keyboard.press('Escape');
     await click(p, '.cat-row'); await p.waitForTimeout(600); await check('cat-card');
+    await click(p, '.al-reply'); await check('alert-reply'); // 최근 알림 행의 답장 입력칸
   }],
   ['new-chat', OFFICE, {}, async (p, check) => {
     await p.evaluate(() => OfficeChat.openNew()); await p.waitForTimeout(1200); await check('temp');
@@ -164,7 +165,13 @@ const SCENES = [
     await click(p, '.sb-rep'); await p.waitForTimeout(800);
     for (const pane of await p.locator('.set-nav button[data-pane]').evaluateAll((bs) => bs.map((b) => b.dataset.pane))) { await click(p, `.set-nav button[data-pane="${pane}"]`); await p.waitForTimeout(400); await check(pane); }
   }],
-  ['notify', '/notify.html', { plain: true }, async (p, check) => { await check('alerts'); }],
+  ['notify', '/notify.html', { plain: true }, async (p, check) => {
+    await check('alerts');
+    // 카드 답장: 남은 시간 줄이 있는 카드 → 입력칸을 편 카드
+    await p.evaluate(() => setAlerts([{ key: 'r1@1', id: 'r1', title: 'shop-api', message: '응답이 끝났습니다.', state: 'done', env: 'local', provider: 'claude', project: 'shop-api', url: '', reply_until: Date.now() + 105e3, updated_at: new Date().toISOString() }]));
+    await check('reply-wait');
+    await click(p, '[data-act="reply"]'); await check('reply-compose');
+  }],
 ];
 
 const browser = await chromium.launch(); // Playwright 가 받아 둔 Chromium 만 쓴다(설치된 Edge·Chrome 은 띄우지 않는다)
