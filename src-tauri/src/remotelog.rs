@@ -76,7 +76,20 @@ pub fn mask(text: &str, home: &str, user: &str) -> String {
             out = replace_ci(&out, &format!("Users{sep}{user}"), &format!("Users{sep}<사용자>"));
         }
     }
-    mask_window_titles(&mask_user_dirs(&out))
+    mask_slack_tokens(&mask_window_titles(&mask_user_dirs(&out)))
+}
+
+/// 슬랙 토큰 꼴(`xoxb-…`·`xapp-…` 등)을 가린다 — 로그에 남기지 않는 것이 규칙이고, 이것은 혹시 들어갔을 때의 마지막 방어.
+fn mask_slack_tokens(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = ["xoxb-", "xoxp-", "xoxe-", "xapp-"].iter().filter_map(|p| rest.find(p)).min() {
+        out.push_str(&rest[..i + 5]);
+        out.push_str("<토큰>");
+        rest = rest[i + 5..].trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '-');
+    }
+    out.push_str(rest);
+    out
 }
 
 /// `Users<구분자>` 바로 뒤 폴더 이름 하나를 가린다 — 이름이 그대로가 아닌 꼴(8.3 짧은 이름 `KF6LON~1`, 다른 계정, 홈 밖 경로에 나온 Users 폴더)까지.
@@ -422,6 +435,12 @@ mod tests {
         assert!(m.contains("KF6 그대로"));
         let p = mask("프로젝트 C--Users-KF6-dev-app", r"C:\Users\KF6", "KF6");
         assert!(p.contains("C--Users-<사용자>-dev-app"));
+    }
+
+    #[test]
+    fn mask_slack_token_shapes() {
+        let m = mask("봇 xoxb-12-34-AbCd, 앱 \"xapp-1-A0-9-ff\" 끝 · xoxb 그대로", "", "");
+        assert_eq!(m, "봇 xoxb-<토큰>, 앱 \"xapp-<토큰>\" 끝 · xoxb 그대로");
     }
 
     /// 이름이 그대로가 아닌 Users 폴더(8.3 짧은 이름·다른 계정·JSON 꼴·프로젝트 폴더 꼴)도 가리고, 홈이 Users 밖이어도 홈은 가린다.

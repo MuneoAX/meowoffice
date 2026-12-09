@@ -113,6 +113,8 @@ const MeowSettings = (() => {
             <button data-pane="claude"><i class="svc-logo svc-claude"></i>Claude<span class="nav-state" id="nav-claude-state"></span></button>
             <button data-pane="chatgpt"><i class="svc-logo svc-chatgpt"></i>ChatGPT<span class="nav-state" id="nav-chatgpt-state"></span></button>
             <button data-pane="antigravity"><i class="svc-logo svc-antigravity"></i>Antigravity<span class="nav-state" id="nav-antigravity-state"></span></button>
+            <div class="nav-h" data-i18n="settings.nav.integrations"></div>
+            <button data-pane="slack"><i class="svc-logo svc-slack"></i>Slack<span class="nav-state" id="nav-slack-state"></span></button>
           </nav>
           <div class="set-status" id="set-status"><i class="dot"></i><span></span></div>
         </aside>
@@ -295,6 +297,15 @@ const MeowSettings = (() => {
                 <div class="note" id="pvh-chatgpt-trust" hidden><i class="ic ic-info"></i><span data-i18n-html="settings.chatgpt.trust"></span></div>
                 <div class="note" id="pvh-chatgpt-stale" hidden><i class="ic ic-info"></i><span data-i18n="settings.chatgpt.stale"></span></div>
               </div>
+            </div>
+
+            <!-- 연동: Slack — 카드는 연결 단계에 따라 paintSlack 이 그린다 -->
+            <div class="settings-pane" data-pane="slack" hidden>
+              <div class="set-head">
+                <i class="svc-logo svc-slack lg"></i>
+                <div><h2>Slack</h2><p data-i18n="slack.desc"></p></div>
+              </div>
+              <div id="slack-body"></div>
             </div>
 
             <!-- AI 서비스: Antigravity (준비 중) -->
@@ -671,12 +682,12 @@ const MeowSettings = (() => {
      * @param {string} body 설명 (글자 그대로 표시)
      * @returns {Promise<boolean>} 켜기로 했으면 true
      */
-    function confirmRisk(title, body) {
+    function confirmRisk(title, body, ok = t("settings.confirm.on")) {
       return new Promise((resolve) => {
         const ov = document.createElement("div");
         ov.className = "overlay";
         ov.style.cssText = "position:fixed;z-index:60;pointer-events:auto"; // 오피스의 그림자 호스트는 pointer-events:none 이라 켜 주지 않으면 클릭이 창을 통과한다
-        ov.innerHTML = `<div class="modal" role="alertdialog" aria-modal="true"><b style="font-size:14px"></b><p style="margin:10px 0 16px;font-size:12px;line-height:1.6;color:var(--text2);white-space:pre-line"></p><div style="display:flex;justify-content:flex-end;gap:8px"><button class="btn btn-soft" data-k="0">${escapeHtml(t("settings.confirm.cancel"))}</button><button class="btn btn-ghost" data-k="1">${escapeHtml(t("settings.confirm.on"))}</button></div></div>`;
+        ov.innerHTML = `<div class="modal" role="alertdialog" aria-modal="true"><b style="font-size:14px"></b><p style="margin:10px 0 16px;font-size:12px;line-height:1.6;color:var(--text2);white-space:pre-line"></p><div style="display:flex;justify-content:flex-end;gap:8px"><button class="btn btn-soft" data-k="0">${escapeHtml(t("settings.confirm.cancel"))}</button><button class="btn btn-ghost" data-k="1">${escapeHtml(ok)}</button></div></div>`;
         ov.querySelector("b").textContent = title;
         ov.querySelector("p").textContent = body;
         const done = (ok) => { document.removeEventListener("keydown", onKey, true); ov.remove(); resolve(ok); };
@@ -816,6 +827,7 @@ const MeowSettings = (() => {
       MeowOnboard.refresh();
       meowProviders.sync().then(() => { for (const n of PV) { const sw = $(`pv-${n}-on`); if (sw) sw.checked = pvOn(n); } refreshProviders(); });
       refreshWeb();
+      refreshSlack();
       apiCfgLoaded = false;
       if (invoke) {
         try {
@@ -1053,6 +1065,85 @@ const MeowSettings = (() => {
         syncApiKey(String(e), false);
       }
     });
+
+    // ── 연동 › Slack: 슬랙 앱 만들기 → 토큰 두 개 → 주인 확인(6자리 코드 DM) → 연결됨. 단계는 slack_status(Rust slack::Status)가 정한다 ──
+    let slackSt = null, slackEdit = false, slackMsg = "", slackBusy = false;
+    /**
+     * Slack 페이지를 지금 단계로 그린다(상태를 못 읽었으면 — Tauri 밖 — 처음 단계의 모습).
+     * 단계: 토큰 없음(또는 [토큰 바꾸기]) = 앱 만들기 + 토큰 칸 / 개발 빌드 = 이번 실행에서 연결 / 주인 없음 = 6자리 코드 / 그 밖 = 워크스페이스·주인.
+     * @returns {void}
+     * @see Tauri 명령 slack_status · slack_pair, 이벤트 slack
+     */
+    function paintSlack() {
+      const st = slackSt || { state: "off", tokens: false };
+      const live = st.state === "online";
+      const pillText = st.hold ? t("slack.pill.hold") : !st.tokens ? t("slack.pill.off") : live ? t("slack.pill.online", { team: st.team || "Slack" }) : st.state === "auth_failed" ? t("slack.pill.auth") : st.state === "connecting" ? t("slack.pill.connecting") : t("slack.pill.retry");
+      const pill = `<div class="card-top"><span class="state-pill${live ? " ok" : ""}"><i class="dot"></i>${escapeHtml(pillText)}</span></div>`;
+      const row = (ic, title, desc, tail = "") => `<div class="set-row"><i class="ic ic-${ic} row-ic"></i><div class="row-text"><b>${escapeHtml(title)}</b><small>${escapeHtml(desc)}</small></div>${tail}</div>`;
+      const btn = (act, label, cls = "btn-soft btn-sm") => `<button class="btn ${cls}" data-slack="${act}" style="white-space:nowrap;flex:none"${slackBusy ? " disabled" : ""}>${escapeHtml(label)}</button>`;
+      const note = (text) => `<div class="note"><i class="ic ic-info"></i><span>${escapeHtml(text)}</span></div>`;
+      $("nav-slack-state").textContent = live && st.owner ? t("settings.nav.linked") : "";
+      let html;
+      if (!st.tokens || slackEdit) {
+        html = `<div class="set-card">${pill}${row("plug", t("slack.create.title"), t("slack.create.desc"), btn("create", t("slack.create.btn"), "btn-primary"))}
+            <div class="slack-sub"><small>${escapeHtml(t("slack.create.paste"))}</small><span class="slack-btns">${btn("yaml", t("slack.copy.yaml"))}${btn("json", t("slack.copy.json"))}</span></div></div>
+          <div class="set-card">${row("key", t("slack.tokens.title"), t("slack.tokens.desc"), btn("tokens", t("slack.tokens.open")))}
+            <div class="slack-form">
+              <input class="input" id="in-slack-bot" type="password" autocomplete="off" spellcheck="false" placeholder="${escapeHtml(t("slack.token.bot"))}" />
+              <input class="input" id="in-slack-app" type="password" autocomplete="off" spellcheck="false" placeholder="${escapeHtml(t("slack.token.app"))}" />
+              <div class="slack-btns">${btn("save", slackBusy ? t("slack.token.checking") : t("slack.tokens.save"), "btn-primary")}${slackEdit ? btn("cancel", t("settings.confirm.cancel")) : ""}</div>
+            </div>${slackMsg ? note(slackMsg) : ""}</div>`;
+      } else if (st.hold) {
+        html = `<div class="set-card">${pill}${row("plug", t("slack.hold.title"), t("slack.hold.desc"), btn("connect", t("slack.hold.btn"), "btn-primary"))}</div>`;
+      } else {
+        const state = st.state === "auth_failed" ? note(t("slack.state.auth")) : !live ? note(t("slack.state.retry")) : st.multi ? note(t("slack.multi")) : "";
+        const owner = st.owner
+          ? row("shield-check", t("slack.owner.title"), t("slack.owner.desc", { name: st.owner_name || st.owner }), btn("pair", t("slack.owner.redo")))
+          : row("shield-check", t("slack.pair.title"), t("slack.pair.desc"));
+        const code = st.pair ? `<div class="slack-code" aria-label="${escapeHtml(st.pair)}">${escapeHtml(st.pair)}</div>` : st.owner ? "" : `<div class="slack-sub"><small>${escapeHtml(t("slack.pair.wait"))}</small></div>`;
+        html = `<div class="set-card">${pill}${state}${owner}${code}</div>
+          <div class="slack-btns slack-foot">${btn("edit", t("slack.tokens.change"))}${btn("disconnect", t("slack.disconnect"), "btn-ghost btn-sm")}</div>`;
+        // 주인을 아직 안 정했으면 연결되는 대로 코드를 받아 둔다(누를 단추가 없게)
+        if (invoke && live && !st.owner && !st.pair) invoke("slack_pair").catch(() => {});
+      }
+      const keep = ["in-slack-bot", "in-slack-app"].map((id) => ($(id) ? $(id).value : "")); // 다시 그려도 쓰던 글은 남긴다
+      $("slack-body").innerHTML = html;
+      ["in-slack-bot", "in-slack-app"].forEach((id, i) => { if ($(id)) $(id).value = keep[i]; });
+    }
+    /**
+     * 연결 사정을 다시 읽어 그린다.
+     * @returns {Promise<void>}
+     */
+    async function refreshSlack() {
+      if (invoke) { try { slackSt = await invoke("slack_status"); } catch (_) { /* 옛 앱: 처음 단계로 보인다 */ } }
+      paintSlack();
+    }
+    /**
+     * Slack 페이지의 단추: 앱 만들기·매니페스트 복사·토큰 저장·주인 다시 정하기·연결 끊기(확인 뒤).
+     * @param {MouseEvent} e 클릭 이벤트
+     * @returns {Promise<void>}
+     * @see Tauri 명령 slack_open · slack_manifest · slack_save_tokens · slack_connect · slack_pair · slack_disconnect
+     */
+    $("slack-body").addEventListener("click", async (e) => {
+      const b = e.target.closest("[data-slack]");
+      if (!b || !invoke) return;
+      const act = b.dataset.slack;
+      try {
+        if (act === "create" || act === "tokens") await invoke("slack_open", { what: act });
+        else if (act === "yaml" || act === "json") { await navigator.clipboard.writeText(await invoke("slack_manifest", { json: act === "json" })); toast(t("slack.copied")); }
+        else if (act === "connect" || act === "pair") await invoke(act === "pair" ? "slack_pair" : "slack_connect");
+        else if (act === "edit" || act === "cancel") { slackEdit = act === "edit"; slackMsg = ""; paintSlack(); }
+        else if (act === "disconnect") { if (await confirmRisk(t("slack.disconnect.title"), t("slack.disconnect.body"), t("slack.disconnect"))) await invoke("slack_disconnect"); }
+        else if (act === "save") {
+          const a = $("in-slack-bot").value, bb = $("in-slack-app").value;
+          slackBusy = true; slackMsg = ""; paintSlack();
+          try { await invoke("slack_save_tokens", { a, b: bb }); slackEdit = false; $("in-slack-bot").value = $("in-slack-app").value = ""; }
+          catch (err) { slackMsg = t(String(err) === "network" ? "slack.token.network" : String(err) === "bad_token" ? "slack.token.bad" : "slack.token.save_fail"); }
+          slackBusy = false; refreshSlack();
+        }
+      } catch (err) { toast(t("settings.toast.apply_fail", { err })); }
+    });
+    if (window.__TAURI__ && window.__TAURI__.event) window.__TAURI__.event.listen("slack", (e) => { slackSt = e.payload; paintSlack(); });
 
     /**
      * 설정 메뉴 전환.
@@ -1309,6 +1400,7 @@ const MeowSettings = (() => {
       paintCfg();
       setSideStatus();
       syncApiKey();
+      paintSlack();
       logSyncBtn();
       if (!logPreviewLoaded) $("log-preview-text").textContent = t("settings.log.loading");
     }

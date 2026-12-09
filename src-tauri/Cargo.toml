@@ -26,6 +26,10 @@ zip = { version = "4", default-features = false, features = ["deflate-flate2-zli
 sys-locale = "0.3.2"
 # 훅 토큰용 OS 난수(이미 tauri 가 쓰는 버전).
 getrandom = "0.3"
+# 슬랙 Socket Mode: 동기 웹소켓 하나만 새로 받는다(0.30 은 digest·rand 새 판이 중복으로 따라와 0.28. TLS 는 ureq 가 이미 쓰는 rustls·webpki-roots 를 그대로).
+tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+webpki-roots = "1"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"

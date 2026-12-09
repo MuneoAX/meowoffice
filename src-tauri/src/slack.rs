@@ -1,0 +1,1259 @@
+//! 슬랙 연동 — 이 PC 의 대화 세션(서비스 무관)을 슬랙 스레드 하나와 잇는다. 세션 기록이 원본이고 스레드는 그 대화를 비추는 창이다.
+//!
+//! - 저장하는 것은 세션마다 `Link`(채널·스레드·마지막으로 세션에 넣은 글 ts·게시 이름)뿐이다(`chatstore::SavedChat::slack`).
+//!   대기 줄·상태 메시지·밀린 글 목록은 메모리(`Live`)에만 두고, 다시 켜면 `conversations.replies(oldest = last_ts)` 로 다시 읽는다.
+//! - 상태 머신: 연결(`ConnSm::on`, 순수), 턴마다의 상태 메시지(`outs`, 순수), 들어온 글 거르기(`accept`, 순수).
+//! - 스레드 둘: 소켓(읽고 바로 ack → `inbound`), 보내기(`Out` 줄을 차례로, 실패하면 기다렸다 다시 — 늦게 도착해도 된다).
+//!   세션 잠금을 쥔 채 네트워크를 부르지 않는다(`Runner::emit_in` 은 `enqueue` 만 한다).
+//! - 같은 슬랙 앱을 PC 여러 대가 쓴다: 이 PC 세션의 스레드가 아니면 ack 만 하고 버린다. 놓친 글은 주인 PC 가 `catch_up` 으로 읽는다.
+//! - 로그 규칙: 글 본문·채널·사람 이름·토큰·`wss://` 주소(접속 티켓)를 남기지 않는다. 종류·개수·오류 코드만.
+
+use crate::runner::{AgentEvent, Outcome, Runner};
+use crate::{config, i18n};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager};
+
+/// 상태 메시지를 고쳐 쓰는 최소 간격.
+const STATUS_EVERY: Duration = Duration::from_secs(3);
+/// 답 한 조각의 글자 수(`markdown_text` 한도 12,000 아래).
+const CHUNK: usize = 11_000;
+/// 답변 중에 받아 두는 슬랙 글 수 상한.
+const QUEUE_MAX: usize = 5;
+/// 보내기 줄 상한(넘으면 가장 오래된 것부터 버린다).
+const OUT_MAX: usize = 200;
+/// 소켓이 이 시간 동안 조용하면 끊긴 것으로 본다(절전에서 깨어난 뒤 등).
+const SILENT: Duration = Duration::from_secs(60);
+
+// ── 저장 구조 ───────────────────────────────────────────────────────────────
+
+/// 세션-스레드 연결(보관함에 남는 전부).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct Link {
+    pub channel: String,
+    pub thread_ts: String,
+    /// 세션에 넣은(또는 무시하기로 한) 마지막 슬랙 글의 ts. 이보다 새 글만 받는다.
+    #[serde(default)]
+    pub last_ts: String,
+    /// 게시 이름에 쓰는 고양이 이름.
+    #[serde(default)]
+    pub name: String,
+}
+
+/// 메모리에만 두는 스레드 사정(다시 켜면 비어서 시작).
+#[derive(Default)]
+pub struct Live {
+    tools: u32,
+    turn_at: Option<Instant>,
+    status_at: Option<Instant>,
+    answer: Option<String>,
+    /// 슬랙에서 받아 방금 세션에 넣은 글 — 같은 글의 `UserMessage` 는 스레드에 다시 올리지 않는다.
+    pub echo: Option<String>,
+    /// 답변 중에 받은 글 (ts, 글). 턴이 끝나면 한 턴으로 묶어 보낸다.
+    pub queue: Vec<(String, String)>,
+    /// 자리를 비운 사이 온 글 (ts, 글). 사용자가 [이어서 처리]·[무시] 를 고를 때까지 둔다.
+    pub missed: Vec<(String, String)>,
+    /// 스레드·채널에 닿지 않음.
+    pub lost: bool,
+    wait_said: bool,
+}
+
+/// 슬랙으로 보낼 것 하나.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Out {
+    /// 새 글(`thread_ts` 가 비면 스레드 밖). `md` 면 마크다운 본문.
+    Say { channel: String, thread_ts: String, name: String, text: String, md: bool },
+    /// 턴의 상태 메시지: `First` 는 새로 올리고, 그 뒤는 같은 글을 고쳐 쓴다.
+    Status { channel: String, thread_ts: String, name: String, text: String, step: Step },
+}
+
+/// 상태 메시지의 단계(5.5).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Step {
+    First,
+    Mid,
+    Last,
+}
+
+// ── 연결 상태 머신(5.1) ─────────────────────────────────────────────────────
+
+/// 슬랙 연결 상태.
+#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Conn {
+    #[default]
+    Off,
+    Connecting,
+    Online,
+    /// 재연결 대기.
+    Waiting,
+    /// 사용자에게 묻는 유일한 상태(토큰을 다시 넣어야 한다).
+    AuthFailed,
+}
+
+/// 연결 상태를 바꾸는 사건.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum ConnEv {
+    /// 토큰이 있고 연결하기로 함.
+    Start,
+    Hello,
+    /// 네트워크 오류·5xx·한도·소켓 끊김·60초 무소식.
+    NetErr,
+    AuthErr,
+    /// `disconnect`(`warning`·`refresh_requested`): 대기 없이 새 연결.
+    Refresh,
+    /// `disconnect`(`link_disabled`): Socket Mode 가 꺼짐.
+    LinkDisabled,
+    WaitDone,
+    /// 연결 끊기·토큰 바뀜.
+    Stop,
+}
+
+/// 연결 상태 머신. 전이는 `on` 하나로만 한다.
+#[derive(Default, Debug, PartialEq)]
+pub struct ConnSm {
+    pub state: Conn,
+    /// 다음 재연결까지 기다릴 초.
+    pub wait: u64,
+    pub auth_fails: u8,
+}
+
+impl ConnSm {
+    /// 사건 하나를 반영한다(순수). 표에 없는 조합은 그대로 둔다.
+    pub fn on(&mut self, ev: ConnEv) {
+        use Conn::*;
+        use ConnEv as E;
+        let next = match (self.state, ev) {
+            (_, E::Stop) => {
+                *self = ConnSm::default();
+                Off
+            }
+            (Off | AuthFailed, E::Start) => {
+                *self = ConnSm::default();
+                Connecting
+            }
+            (Connecting, E::Hello) => {
+                self.wait = 0;
+                self.auth_fails = 0;
+                Online
+            }
+            (Connecting | Online, E::NetErr) => {
+                self.wait = (self.wait * 2).clamp(1, 60);
+                Waiting
+            }
+            // 인증 오류는 1분에 걸쳐 3번 확인한 뒤에만 사용자에게 묻는다
+            (Connecting, E::AuthErr) => {
+                self.auth_fails += 1;
+                self.wait = 20;
+                if self.auth_fails >= 3 { AuthFailed } else { Waiting }
+            }
+            (Online, E::Refresh) => Connecting,
+            (Connecting | Online, E::LinkDisabled) => AuthFailed,
+            (Waiting, E::WaitDone) => Connecting,
+            (s, _) => s,
+        };
+        log::debug!("슬랙 연결: {:?} + {:?} → {:?} (대기 {}초, 인증 실패 {})", self.state, ev, next, self.wait, self.auth_fails);
+        self.state = next;
+    }
+}
+
+// ── 세션 이벤트 → 슬랙 글(5.5) ──────────────────────────────────────────────
+
+/// 걸린 시간 `분:초`.
+fn clock(d: Duration) -> String {
+    format!("{}:{:02}", d.as_secs() / 60, d.as_secs() % 60)
+}
+
+/// 긴 글을 `max` 글자 이하 조각으로 나눈다(되도록 줄바꿈에서).
+pub fn chunks(text: &str, max: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest: Vec<char> = text.chars().collect();
+    while rest.len() > max {
+        let cut = rest[..max].iter().rposition(|c| *c == '\n').filter(|i| *i > max / 2).map_or(max, |i| i + 1);
+        out.push(rest.drain(..cut).collect());
+    }
+    if !rest.is_empty() {
+        out.push(rest.into_iter().collect());
+    }
+    out
+}
+
+/// 세션 이벤트 하나가 스레드에 만들 글들(순수 — 시각은 인자로). 서비스와 무관하게 공통 이벤트만 본다.
+/// 중간 글·도구는 상태 메시지 하나에 접고, 마지막 답만 새 글로 올린다. `Delta` 는 보내지 않는다.
+pub fn outs(l: &Link, v: &mut Live, ev: &AgentEvent, now: Instant) -> Vec<Out> {
+    let say = |text: String, md: bool| Out::Say { channel: l.channel.clone(), thread_ts: l.thread_ts.clone(), name: l.name.clone(), text, md };
+    let status = |text: String, step: Step| Out::Status { channel: l.channel.clone(), thread_ts: l.thread_ts.clone(), name: l.name.clone(), text, step };
+    match ev {
+        // 턴의 시작: 어느 서비스든 `chat_send` 가 사용자 글을 먼저 낸다
+        AgentEvent::UserMessage { text, .. } => {
+            v.tools = 0;
+            v.answer = None;
+            v.turn_at = Some(now);
+            v.status_at = Some(now);
+            v.wait_said = false;
+            let mut o = Vec::new();
+            if v.echo.take().as_deref() != Some(text.as_str()) {
+                o.push(say(i18n::tf("slack.post.from_desktop", &[("text", text)]), false));
+            }
+            o.push(status(i18n::t("slack.post.working").into(), Step::First));
+            o
+        }
+        AgentEvent::ToolStart { .. } => {
+            v.tools += 1;
+            if v.status_at.is_some_and(|t| now.duration_since(t) < STATUS_EVERY) {
+                return vec![];
+            }
+            v.status_at = Some(now);
+            vec![status(i18n::tf("slack.post.working_n", &[("n", &v.tools.to_string())]), Step::Mid)]
+        }
+        AgentEvent::Message { text, .. } => {
+            v.answer = Some(text.clone());
+            vec![]
+        }
+        AgentEvent::Approval { .. } => vec![status(i18n::t("slack.post.approval").into(), Step::Mid)],
+        AgentEvent::ApprovalDone { .. } => vec![status(i18n::t("slack.post.working").into(), Step::Mid)],
+        AgentEvent::TurnEnd { outcome, error, .. } => {
+            let took = clock(v.turn_at.take().map(|t| now.duration_since(t)).unwrap_or_default());
+            let answer = v.answer.take();
+            match outcome {
+                Outcome::Done => {
+                    let mut o = vec![status(i18n::tf("slack.post.done", &[("time", &took)]), Step::Last)];
+                    o.extend(chunks(answer.as_deref().unwrap_or(""), CHUNK).into_iter().map(|c| say(c, true)));
+                    o
+                }
+                Outcome::Failed => vec![status(i18n::tf("slack.post.failed", &[("reason", error.map_or("unknown", |e| e.as_str()))]), Step::Last)],
+                Outcome::Interrupted => vec![status(i18n::t("slack.post.interrupted").into(), Step::Last)],
+            }
+        }
+        _ => vec![],
+    }
+}
+
+// ── 들어온 글 거르기(5.3) ───────────────────────────────────────────────────
+
+/// 슬랙 ts(`초.일련`)를 비교할 수 있는 값으로. 꼴이 다르면 None.
+fn ts_key(ts: &str) -> Option<(u64, u64)> {
+    let (a, b) = ts.split_once('.')?;
+    Some((a.parse().ok()?, b.parse().ok()?))
+}
+
+/// `ts` 가 `last` 보다 새 글인지(`last` 가 비었으면 항상 새 글).
+pub fn newer(ts: &str, last: &str) -> bool {
+    match (ts_key(ts), ts_key(last)) {
+        (Some(a), Some(b)) => a > b,
+        (Some(_), None) => true,
+        _ => false,
+    }
+}
+
+/// 슬랙 메시지 하나를 세션 입력으로 받을지(순수). 받으면 (ts, 글).
+/// 버리는 것: 봇 글(자기 글 포함), 수정·삭제·입장 같은 `subtype`(파일 첨부는 글만), 이미 처리한 ts, 빈 글,
+/// DM 스레드의 주인 아닌 사람(채널 스레드는 채널 사람 누구나).
+pub fn accept(m: &Value, l: &Link, owner: &str) -> Option<(String, String)> {
+    let s = |k: &str| m[k].as_str().unwrap_or("");
+    if !m["bot_id"].is_null() || !matches!(s("subtype"), "" | "file_share") {
+        return None;
+    }
+    let dm = l.channel.starts_with('D');
+    if dm && (owner.is_empty() || s("user") != owner) {
+        return None;
+    }
+    let text = s("text").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&");
+    (newer(s("ts"), &l.last_ts) && s("ts") != l.thread_ts && !text.trim().is_empty()).then(|| (s("ts").to_string(), text.trim().to_string()))
+}
+
+/// 소켓으로 온 글 하나의 뜻.
+#[derive(Debug, PartialEq)]
+pub enum Env {
+    Hello { connections: u64 },
+    Disconnect { link_disabled: bool },
+    /// ack 가 필요한 것(`kind` = `events_api`·`interactive` 등).
+    Event { id: String, kind: String, event: Value },
+    Other,
+}
+
+/// 소켓 글을 해석한다(순수).
+pub fn envelope(text: &str) -> Env {
+    let Ok(v) = serde_json::from_str::<Value>(text) else { return Env::Other };
+    let kind = v["type"].as_str().unwrap_or("");
+    match (kind, v["envelope_id"].as_str()) {
+        ("hello", _) => Env::Hello { connections: v["num_connections"].as_u64().unwrap_or(1) },
+        ("disconnect", _) => Env::Disconnect { link_disabled: v["reason"] == "link_disabled" },
+        (_, Some(id)) => Env::Event { id: id.into(), kind: kind.into(), event: v["payload"]["event"].clone() },
+        _ => Env::Other,
+    }
+}
+
+/// 결재 버튼 값(3단계 자리): `{실행 회차 표식}:{permit id}`. permit id 는 앱을 다시 켜면 `p1` 부터 다시 매겨지므로
+/// 표식이 다른(지난 실행의) 버튼은 받지 않는다 — 옛 버튼이 오늘의 같은 번호 결재를 수락시키지 못하게.
+#[allow(dead_code)]
+pub fn button_value(permit: &str) -> String {
+    format!("{}:{permit}", hub().boot)
+}
+
+/// `button_value` 의 반대. 이번 실행의 값이 아니면 None.
+#[allow(dead_code)]
+pub fn button_permit(value: &str) -> Option<&str> {
+    value.strip_prefix(hub().boot.as_str())?.strip_prefix(':')
+}
+
+// ── 공용 상태 ───────────────────────────────────────────────────────────────
+
+/// 설정 화면·상태 바에 보이는 연결 사정.
+#[derive(Serialize, Clone, Default, PartialEq)]
+pub struct Status {
+    pub state: Conn,
+    /// 토큰이 저장돼 있는지.
+    pub tokens: bool,
+    /// 개발 빌드라 이번 실행에서는 아직 연결하지 않음.
+    pub hold: bool,
+    pub team: String,
+    /// 워크스페이스 주소(`https://이름.slack.com/`) — 스레드 열기 링크용.
+    #[serde(skip)]
+    url: String,
+    pub owner: String,
+    pub owner_name: String,
+    /// 같은 슬랙 앱이 다른 곳(PC)에서도 연결돼 있음.
+    pub multi: bool,
+    /// 주인 확인 코드(기다리는 동안만).
+    pub pair: Option<String>,
+    /// 2분 넘게 끊겨 있음(상태 바 표시).
+    pub late: bool,
+}
+
+struct Hub {
+    out: Mutex<VecDeque<Out>>,
+    cv: Condvar,
+    /// 토큰 저장·연결 끊기·연결 요청마다 +1 — 소켓 스레드가 설정을 다시 읽는다.
+    gen: AtomicU64,
+    /// 이번 실행에서 연결할지(개발 빌드는 사용자가 켜기 전까지 false).
+    on: AtomicBool,
+    /// (봇 토큰, 앱 토큰) — 연결하기로 한 동안만.
+    tok: Mutex<Option<(String, String)>>,
+    st: Mutex<Status>,
+    app: OnceLock<AppHandle>,
+    /// 이번 실행의 표식(`button_value`).
+    boot: String,
+}
+
+fn hub() -> &'static Hub {
+    static HUB: OnceLock<Hub> = OnceLock::new();
+    HUB.get_or_init(|| Hub {
+        out: Mutex::new(VecDeque::new()),
+        cv: Condvar::new(),
+        gen: AtomicU64::new(1),
+        on: AtomicBool::new(false),
+        tok: Mutex::new(None),
+        st: Mutex::new(Status::default()),
+        app: OnceLock::new(),
+        boot: config::new_token(),
+    })
+}
+
+fn bot() -> Option<String> {
+    hub().tok.lock().unwrap().as_ref().map(|t| t.0.clone())
+}
+
+/// 지금 연결 사정(설정 화면용).
+pub fn status() -> Status {
+    hub().st.lock().unwrap().clone()
+}
+
+/// 연결 사정을 고치고, 바뀌었으면 화면에 알린다(`slack` 이벤트).
+fn set(f: impl FnOnce(&mut Status)) {
+    let h = hub();
+    let (now, changed) = {
+        let mut st = h.st.lock().unwrap();
+        let before = st.clone();
+        f(&mut st);
+        (st.clone(), *st != before)
+    };
+    if let (true, Some(app)) = (changed, h.app.get()) {
+        let _ = app.emit("slack", now);
+    }
+}
+
+/// 보낼 것을 줄에 넣는다(세션 잠금을 쥔 채 불러도 된다 — 네트워크를 부르지 않는다). 연결하지 않기로 한 동안은 버린다.
+pub fn enqueue(o: Out) {
+    let h = hub();
+    if h.tok.lock().unwrap().is_none() {
+        return;
+    }
+    let mut q = h.out.lock().unwrap();
+    if q.len() >= OUT_MAX {
+        q.pop_front();
+        log::debug!("슬랙 보내기 줄이 가득 차 가장 오래된 것을 버림");
+    }
+    q.push_back(o);
+    h.cv.notify_all();
+}
+
+fn say(l: &Link, text: String) {
+    enqueue(Out::Say { channel: l.channel.clone(), thread_ts: l.thread_ts.clone(), name: l.name.clone(), text, md: false });
+}
+
+/// 스레드에 퇴근 인사를 올린다(세션을 닫거나 연동을 끊을 때).
+pub fn bye(l: &Link) {
+    say(l, i18n::t("slack.post.bye").into());
+}
+
+// ── Web API ─────────────────────────────────────────────────────────────────
+
+/// Web API 실패 분류.
+#[derive(Debug, PartialEq)]
+pub enum ApiErr {
+    /// 토큰이 폐기됨·틀림.
+    Auth,
+    /// 네트워크·5xx — 기다렸다 다시.
+    Net,
+    /// 호출 한도 — 이 초만큼 기다렸다 다시.
+    Rate(u64),
+    /// 그 밖의 오류 코드(`channel_not_found` 등) — 다시 해도 같다.
+    Other(String),
+}
+
+/// 응답 본문을 분류한다(순수).
+pub fn classify(v: Value) -> Result<Value, ApiErr> {
+    if v["ok"] == true {
+        return Ok(v);
+    }
+    Err(match v["error"].as_str().unwrap_or("") {
+        "invalid_auth" | "not_authed" | "token_revoked" | "token_expired" | "account_inactive" => ApiErr::Auth,
+        "ratelimited" => ApiErr::Rate(5),
+        "" | "internal_error" | "fatal_error" | "service_unavailable" | "request_timeout" => ApiErr::Net,
+        e => ApiErr::Other(e.to_string()),
+    })
+}
+
+/// Web API 한 번 호출(폼 인코딩, 토큰은 `Authorization` 머리글로만).
+fn api(token: &str, method: &str, form: &[(&str, &str)]) -> Result<Value, ApiErr> {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    let agent = AGENT.get_or_init(|| ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).http_status_as_error(false).build().into());
+    let r = agent.post(format!("https://slack.com/api/{method}")).header("Authorization", format!("Bearer {token}")).send_form(form.iter().copied());
+    let r = r.and_then(|mut resp| {
+        if resp.status() == 429 {
+            let secs = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok()).unwrap_or(5);
+            return Ok(Err(ApiErr::Rate(secs)));
+        }
+        resp.body_mut().read_json::<Value>().map(classify)
+    });
+    let r = r.unwrap_or(Err(ApiErr::Net));
+    if let Err(e) = &r {
+        log::debug!("슬랙 API {method} 실패: {e:?}");
+    }
+    r
+}
+
+/// 글 하나를 올린다(게시 이름 `[Meowffice] <고양이 이름>`, 링크 미리보기 끔). 반환: (채널 id, 글 ts).
+fn post(token: &str, channel: &str, thread_ts: &str, name: &str, text: &str, md: bool) -> Result<(String, String), ApiErr> {
+    let user = if name.is_empty() { "Meowffice".to_string() } else { format!("[Meowffice] {name}") };
+    let mut form = vec![("channel", channel), ("username", user.as_str()), ("icon_emoji", ":cat:"), ("unfurl_links", "false"), ("unfurl_media", "false")];
+    form.push((if md { "markdown_text" } else { "text" }, text));
+    if !thread_ts.is_empty() {
+        form.push(("thread_ts", thread_ts));
+    }
+    let v = api(token, "chat.postMessage", &form)?;
+    Ok((v["channel"].as_str().unwrap_or(channel).to_string(), v["ts"].as_str().unwrap_or("").to_string()))
+}
+
+/// 보내기 스레드: 줄 맨 앞을 보내고, 성공하거나 다시 해도 소용없을 때만 줄에서 뺀다.
+fn run_sender() {
+    let h = hub();
+    let mut status: HashMap<String, String> = HashMap::new(); // 스레드 → 이번 턴 상태 메시지 ts
+    let mut wait = 1;
+    loop {
+        let (job, tok) = {
+            let mut q = h.out.lock().unwrap();
+            loop {
+                if let (Some(j), Some(t)) = (q.front().cloned(), bot()) {
+                    break (j, t);
+                }
+                q = h.cv.wait_timeout(q, Duration::from_secs(5)).unwrap().0;
+            }
+        };
+        let r = match &job {
+            Out::Say { channel, thread_ts, name, text, md } => post(&tok, channel, thread_ts, name, text, *md).map(|_| ()),
+            Out::Status { channel, thread_ts, name, text, step } => match status.get(thread_ts).filter(|_| *step != Step::First) {
+                Some(ts) => api(&tok, "chat.update", &[("channel", channel), ("ts", ts), ("text", text)]).map(|_| ()),
+                None => post(&tok, channel, thread_ts, name, text, false).map(|(_, ts)| {
+                    status.insert(thread_ts.clone(), ts);
+                }),
+            },
+        };
+        let pause = match r {
+            Ok(()) => {
+                wait = 1;
+                1 // 슬랙 게시 한도: 채널당 대략 초당 1건
+            }
+            Err(ApiErr::Rate(s)) => s,
+            Err(ApiErr::Net | ApiErr::Auth) => {
+                wait = (wait * 2).min(60);
+                std::thread::sleep(Duration::from_secs(wait));
+                continue;
+            }
+            Err(ApiErr::Other(_)) => 1,
+        };
+        if !matches!(r, Err(ApiErr::Rate(_))) {
+            if let Out::Status { thread_ts, step: Step::Last, .. } = &job {
+                status.remove(thread_ts);
+            }
+            let mut q = h.out.lock().unwrap();
+            if q.front() == Some(&job) {
+                q.pop_front();
+            }
+        }
+        std::thread::sleep(Duration::from_secs(pause));
+    }
+}
+
+// ── 소켓(Socket Mode) ───────────────────────────────────────────────────────
+
+type Ws = tungstenite::WebSocket<rustls::StreamOwned<rustls::ClientConnection, std::net::TcpStream>>;
+
+/// 토큰을 확인하고 소켓을 연다: `auth.test` → `apps.connections.open` → 웹소켓(이미 쓰는 rustls·webpki-roots).
+fn open(bot_tok: &str, app_tok: &str) -> Result<Ws, ConnEv> {
+    let ev = |e: ApiErr| if e == ApiErr::Auth { ConnEv::AuthErr } else { ConnEv::NetErr };
+    let me = api(bot_tok, "auth.test", &[]).map_err(ev)?;
+    let url = api(app_tok, "apps.connections.open", &[]).map_err(ev)?["url"].as_str().unwrap_or("").to_string();
+    let owner = status().owner;
+    let owner_name = if owner.is_empty() { String::new() } else { user_name(bot_tok, &owner) };
+    set(|s| {
+        s.team = me["team"].as_str().unwrap_or("").into();
+        s.url = me["url"].as_str().unwrap_or("").into();
+        s.owner_name = owner_name;
+    });
+    let net = |what: &str| {
+        log::debug!("슬랙 소켓 열기 실패: {what}");
+        ConnEv::NetErr
+    };
+    use tungstenite::client::IntoClientRequest;
+    let req = url.as_str().into_client_request().map_err(|_| net("주소"))?;
+    let host = req.uri().host().ok_or_else(|| net("주소"))?.to_string();
+    use std::net::ToSocketAddrs;
+    let addr = (host.as_str(), 443).to_socket_addrs().ok().and_then(|mut a| a.next()).ok_or_else(|| net("이름 풀이"))?;
+    let sock = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(15)).map_err(|_| net("접속"))?;
+    let _ = sock.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = sock.set_write_timeout(Some(Duration::from_secs(15)));
+    let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let tls = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .with_safe_default_protocol_versions()
+        .map_err(|_| net("TLS"))?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let name = rustls::pki_types::ServerName::try_from(host).map_err(|_| net("주소"))?;
+    let conn = rustls::ClientConnection::new(Arc::new(tls), name).map_err(|_| net("TLS"))?;
+    let (ws, _) = tungstenite::client(req, rustls::StreamOwned::new(conn, sock)).map_err(|_| net("핸드셰이크"))?;
+    Ok(ws)
+}
+
+/// 소켓을 읽는다: 받는 즉시 ack 하고 이벤트를 넘긴다. 돌려주는 값 = 연결이 끝난 사유(None = 설정이 바뀜).
+fn pump(ws: &mut Ws, rt: &Arc<Runner>, seen: u64, sm: &mut ConnSm) -> Option<ConnEv> {
+    let h = hub();
+    let mut last = Instant::now();
+    loop {
+        if h.gen.load(Ordering::SeqCst) != seen {
+            let _ = ws.close(None);
+            return None;
+        }
+        let text = match ws.read() {
+            Ok(tungstenite::Message::Text(t)) => t,
+            Ok(tungstenite::Message::Close(_)) => return Some(ConnEv::NetErr),
+            Ok(_) => {
+                last = Instant::now();
+                continue;
+            }
+            Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+                // 연결 중(hello 전)이면 15초, 연결된 뒤에는 60초 무소식을 끊김으로 본다
+                if last.elapsed() > if sm.state == Conn::Online { SILENT } else { Duration::from_secs(15) } {
+                    return Some(ConnEv::NetErr);
+                }
+                continue;
+            }
+            Err(_) => return Some(ConnEv::NetErr),
+        };
+        last = Instant::now();
+        match envelope(text.as_str()) {
+            Env::Hello { connections } => {
+                sm.on(ConnEv::Hello);
+                set(|s| {
+                    s.state = Conn::Online;
+                    s.multi = connections > 1;
+                    s.late = false;
+                });
+                let rt = rt.clone();
+                std::thread::spawn(move || {
+                    for key in rt.slack_keys() {
+                        catch_up(&rt, &key);
+                    }
+                });
+            }
+            Env::Disconnect { link_disabled } => return Some(if link_disabled { ConnEv::LinkDisabled } else { ConnEv::Refresh }),
+            Env::Event { id, kind, event } => {
+                if ws.send(tungstenite::Message::text(json!({ "envelope_id": id }).to_string())).is_err() {
+                    return Some(ConnEv::NetErr);
+                }
+                if kind == "events_api" && event["type"] == "message" {
+                    inbound(rt, &event);
+                } else {
+                    log::debug!("슬랙 이벤트 무시: 종류 {kind}");
+                }
+            }
+            Env::Other => {}
+        }
+    }
+}
+
+/// 소켓 스레드: 연결 상태 머신을 돌린다. 끊기면 조용히 다시 잇고, 인증 오류가 3번 이어질 때만 알림 카드로 묻는다.
+fn run_conn(rt: Arc<Runner>) {
+    let h = hub();
+    let mut sm = ConnSm::default();
+    let mut seen = 0;
+    let mut down: Option<Instant> = None;
+    loop {
+        let gen = h.gen.load(Ordering::SeqCst);
+        if gen != seen {
+            seen = gen;
+            sm.on(ConnEv::Stop);
+            let saved = config::slack_tokens(&config::load().config);
+            let tok = saved.clone().filter(|_| h.on.load(Ordering::SeqCst));
+            if tok.is_none() {
+                h.out.lock().unwrap().clear();
+            }
+            *h.tok.lock().unwrap() = tok.clone();
+            down = None;
+            if tok.is_some() {
+                sm.on(ConnEv::Start);
+            }
+            let owner = config::load().config.slack_owner;
+            set(|s| *s = Status { state: sm.state, tokens: saved.is_some(), hold: saved.is_some() && tok.is_none(), owner, pair: s.pair.clone().filter(|_| tok.is_some()), ..Status::default() });
+            h.cv.notify_all();
+        }
+        match sm.state {
+            Conn::Off | Conn::AuthFailed => std::thread::sleep(Duration::from_secs(1)),
+            Conn::Waiting => {
+                let until = Instant::now() + Duration::from_secs(sm.wait);
+                while Instant::now() < until && h.gen.load(Ordering::SeqCst) == seen {
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+                sm.on(ConnEv::WaitDone);
+            }
+            Conn::Connecting | Conn::Online => {
+                let tok = h.tok.lock().unwrap().clone().unwrap_or_default();
+                let end = match open(&tok.0, &tok.1) {
+                    Ok(mut ws) => pump(&mut ws, &rt, seen, &mut sm),
+                    Err(e) => Some(e),
+                };
+                let Some(ev) = end else { continue };
+                sm.on(ev);
+                if sm.state == Conn::AuthFailed {
+                    if let Some(app) = h.app.get() {
+                        crate::slack_auth_alert(app);
+                    }
+                }
+            }
+        }
+        if sm.state != Conn::Online {
+            let since = *down.get_or_insert_with(Instant::now);
+            set(|s| {
+                s.state = sm.state;
+                s.late = sm.state != Conn::Off && since.elapsed() > Duration::from_secs(120);
+            });
+        } else {
+            down = None;
+        }
+    }
+}
+
+/// 슬랙 연동을 시작한다(setup 에서 1회). 개발 빌드(`dev`)는 사용자가 설정에서 켜기 전까지 연결하지 않는다 —
+/// 설치본과 데이터 폴더(토큰)를 같이 써서 같은 앱에 두 번 접속하게 되기 때문.
+pub fn start(app: AppHandle, rt: Arc<Runner>, dev: bool) {
+    let h = hub();
+    let _ = h.app.set(app);
+    h.on.store(!dev, Ordering::SeqCst);
+    log::debug!("슬랙 연동 시작: 개발 빌드 {dev} → 자동 연결 {}", !dev);
+    std::thread::spawn(move || run_conn(rt));
+    std::thread::spawn(run_sender);
+}
+
+/// 설정이 바뀌었으니 다시 읽고 연결하라고 알린다. `on` 이 있으면 이번 실행의 연결 여부도 바꾼다.
+fn reload(on: Option<bool>) {
+    let h = hub();
+    if let Some(on) = on {
+        h.on.store(on, Ordering::SeqCst);
+    }
+    h.gen.fetch_add(1, Ordering::SeqCst);
+}
+
+// ── 설정 화면 명령 ──────────────────────────────────────────────────────────
+
+/// 설정을 읽어 고친 뒤 저장한다. 설정 파일을 못 읽은 상태면 저장하지 않는다(다른 설정을 기본값으로 덮지 않게).
+fn edit_config(f: impl FnOnce(&mut config::Config) -> Result<(), String>) -> Result<(), String> {
+    let l = config::load();
+    if l.note.is_some() {
+        return Err("config_unreadable".into());
+    }
+    let mut c = l.config;
+    f(&mut c)?;
+    config::save(&l.path, &c).map_err(|e| {
+        log::error!("설정 파일 저장 실패: {}", e.kind());
+        "save_failed".to_string()
+    })
+}
+
+/// 토큰 두 개를 확인하고 저장한다. 칸이 뒤바뀌어도 접두(`xoxb-`·`xapp-`)로 맞춘다. 실패 코드: `bad_token`·`network` 등.
+pub fn save_tokens(a: &str, b: &str) -> Result<(), String> {
+    let (a, b) = (a.trim(), b.trim());
+    let (bot_tok, app_tok) = if a.starts_with("xapp-") { (b, a) } else { (a, b) };
+    let shape = bot_tok.starts_with("xoxb-") && app_tok.starts_with("xapp-");
+    log::debug!("슬랙 토큰 저장: 접두 확인 {shape}");
+    if !shape {
+        return Err("bad_token".into());
+    }
+    let code = |e: ApiErr| if matches!(e, ApiErr::Net | ApiErr::Rate(_)) { "network".to_string() } else { "bad_token".to_string() };
+    let team = api(bot_tok, "auth.test", &[]).map_err(code)?["team_id"].as_str().unwrap_or("").to_string();
+    api(app_tok, "apps.connections.open", &[]).map_err(code)?;
+    edit_config(|c| {
+        // 다른 워크스페이스의 토큰이면 주인을 다시 정해야 한다(사용자 id 는 워크스페이스마다 다르다)
+        if c.slack_team != team {
+            c.slack_owner.clear();
+        }
+        c.slack_team = team;
+        config::set_slack_tokens(c, bot_tok, app_tok)
+    })?;
+    reload(Some(true));
+    Ok(())
+}
+
+/// 연결을 끊고 토큰·주인을 지운다(세션의 스레드 연결은 남는다 — 다시 연결하면 이어진다).
+pub fn disconnect() -> Result<(), String> {
+    edit_config(|c| {
+        c.slack_owner.clear();
+        c.slack_team.clear();
+        config::set_slack_tokens(c, "", "")
+    })?;
+    log::info!("슬랙 연결 끊음(토큰 삭제)");
+    reload(None);
+    Ok(())
+}
+
+/// 개발 빌드: 이번 실행에서 연결한다.
+pub fn connect() {
+    reload(Some(true));
+}
+
+/// 주인 확인 코드(6자리)를 만들어 돌려준다. 슬랙에서 봇에게 이 코드를 DM 하면 보낸 사람이 주인이 된다(`inbound`).
+pub fn pair() -> Result<String, String> {
+    let mut b = [0u8; 4];
+    getrandom::fill(&mut b).map_err(|_| "random".to_string())?;
+    let code = format!("{:06}", u32::from_le_bytes(b) % 1_000_000);
+    set(|s| s.pair = Some(code.clone()));
+    Ok(code)
+}
+
+/// 사람 이름(표시 이름 → 실명 → 빈 값).
+fn user_name(token: &str, user: &str) -> String {
+    let v = api(token, "users.info", &[("user", user)]).unwrap_or_default();
+    let p = &v["user"]["profile"];
+    [&p["display_name"], &p["real_name"], &v["user"]["name"]].iter().find_map(|x| x.as_str().filter(|s| !s.is_empty())).unwrap_or("").to_string()
+}
+
+/// 봇이 들어가 있는 채널 목록 `[{id, name}]`(새 대화 창의 채널 고르기).
+pub fn channels() -> Result<Value, String> {
+    let tok = bot().ok_or("slack_off")?;
+    let v = api(&tok, "users.conversations", &[("types", "public_channel,private_channel"), ("exclude_archived", "true"), ("limit", "200")]).map_err(|e| format!("{e:?}"))?;
+    Ok(v["channels"].as_array().into_iter().flatten().map(|c| json!({ "id": c["id"], "name": c["name"] })).collect())
+}
+
+/// 슬랙 앱 매니페스트(권한·이벤트·Socket Mode 를 다 채움). 나중에 권한을 더하면 다시 설치해야 하므로 결재 버튼(3단계) 몫까지 넣는다.
+fn manifest() -> Value {
+    json!({
+        "display_information": { "name": "Meowffice" },
+        "features": {
+            "app_home": { "messages_tab_enabled": true, "messages_tab_read_only_enabled": false },
+            "bot_user": { "display_name": "Meowffice", "always_online": false }
+        },
+        "oauth_config": { "scopes": { "bot": ["chat:write", "chat:write.customize", "im:history", "channels:history", "groups:history", "channels:read", "groups:read", "users:read"] } },
+        "settings": {
+            "event_subscriptions": { "bot_events": ["message.im", "message.channels", "message.groups"] },
+            "interactivity": { "is_enabled": true },
+            "org_deploy_enabled": false,
+            "socket_mode_enabled": true,
+            "token_rotation_enabled": false
+        }
+    })
+}
+
+/// JSON 값을 YAML 로(매니페스트에 나오는 꼴만: 맵·문자열 목록·참거짓·문자열).
+fn yaml(v: &Value, pad: usize, out: &mut String) {
+    for (k, x) in v.as_object().into_iter().flatten() {
+        out.push_str(&format!("{:pad$}{k}:", ""));
+        match x {
+            Value::Object(_) => {
+                out.push('\n');
+                yaml(x, pad + 2, out);
+            }
+            Value::Array(a) => {
+                out.push('\n');
+                for i in a {
+                    out.push_str(&format!("{:pad$}  - {}\n", "", i.as_str().unwrap_or("")));
+                }
+            }
+            Value::String(s) => out.push_str(&format!(" {s}\n")),
+            other => out.push_str(&format!(" {other}\n")),
+        }
+    }
+}
+
+/// 매니페스트 글: `json` 이면 JSON, 아니면 YAML(슬랙의 'Paste a manifest' 편집기는 둘 다 받는다).
+pub fn manifest_text(json: bool) -> String {
+    if json {
+        return serde_json::to_string_pretty(&manifest()).unwrap_or_default();
+    }
+    let mut out = String::new();
+    yaml(&manifest(), 0, &mut out);
+    out
+}
+
+/// 열 주소: `create` = 매니페스트가 채워진 슬랙 앱 만들기, `tokens` = 내 슬랙 앱 목록(토큰 만드는 곳), 그 밖 = 그 세션(열쇠)의 스레드.
+pub fn link_url(rt: &Arc<Runner>, what: &str) -> Option<String> {
+    match what {
+        "create" => {
+            let enc: String = manifest_text(false).bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+            Some(format!("https://api.slack.com/apps?new_app=1&manifest_yaml={enc}"))
+        }
+        "tokens" => Some("https://api.slack.com/apps".into()),
+        key => {
+            let l = rt.sessions.lock().unwrap().get(key)?.slack.clone()?;
+            let base = status().url;
+            (base.starts_with("https://") && base.ends_with(".slack.com/")).then(|| format!("{base}archives/{}/p{}", l.channel, l.thread_ts.replace('.', "")))
+        }
+    }
+}
+
+// ── 세션 ↔ 스레드 ───────────────────────────────────────────────────────────
+
+/// 세션에 슬랙 스레드를 열어 잇는다. `channel` 이 비면 주인과의 DM. 실패 코드: `slack_off`·`slack_no_owner`·`not_found`·슬랙 오류 코드.
+pub fn link(rt: &Arc<Runner>, key: &str, channel: &str, name: &str) -> Result<(), String> {
+    let tok = bot().ok_or("slack_off")?;
+    let owner = status().owner;
+    // DM: 채널 자리에 사용자 id 를 주면 봇과의 DM 에 올라가고, 응답이 그 DM 채널 id 를 돌려준다
+    let target = if channel.is_empty() { owner.as_str() } else { channel };
+    if target.is_empty() {
+        return Err("slack_no_owner".into());
+    }
+    let (svc, folder) = {
+        let g = rt.sessions.lock().unwrap();
+        let s = g.get(key).ok_or("not_found")?;
+        (s.service.provider(), crate::runner::project_of(&s.cwd)) // 폴더는 마지막 이름만(전체 경로에는 사용자 이름이 들어간다)
+    };
+    let name: String = name.trim().chars().take(40).collect();
+    let text = i18n::tf("slack.post.hello", &[("name", &name), ("svc", svc), ("folder", &folder)]);
+    let (channel, ts) = post(&tok, target, "", &name, &text, false).map_err(|e| match e {
+        ApiErr::Other(c) => c,
+        e => format!("{e:?}").to_lowercase(),
+    })?;
+    log::debug!("슬랙 스레드 열림: DM {}", channel.starts_with('D'));
+    if let Some(s) = rt.sessions.lock().unwrap().get_mut(key) {
+        s.slack = Some(Link { channel, thread_ts: ts.clone(), last_ts: ts, name });
+    }
+    rt.persist(key);
+    Ok(())
+}
+
+/// 세션의 스레드 연결을 끊는다(스레드에 인사를 남긴다).
+pub fn unlink(rt: &Arc<Runner>, key: &str) {
+    if let Some(l) = rt.sessions.lock().unwrap().get_mut(key).and_then(|s| {
+        s.slack_live = Live::default();
+        s.slack.take()
+    }) {
+        bye(&l);
+    }
+    rt.persist(key);
+}
+
+/// 소켓으로 온 메시지 이벤트: 주인 확인 코드면 주인을 정하고, 이 PC 세션의 스레드 답글이면 세션에 넣는다.
+/// 이 PC 세션의 스레드가 아니면 버린다(다른 PC 의 세션일 수 있다 — 그 PC 가 `catch_up` 으로 읽는다).
+fn inbound(rt: &Arc<Runner>, ev: &Value) {
+    let s = |k: &str| ev[k].as_str().unwrap_or("");
+    if s("channel_type") == "im" && ev["bot_id"].is_null() && status().pair.as_deref().is_some_and(|c| c == s("text").trim()) {
+        let user = s("user").to_string();
+        let saved = edit_config(|c| {
+            c.slack_owner = user.clone();
+            Ok(())
+        });
+        log::info!("슬랙 주인 확인: 저장 {}", saved.is_ok());
+        if saved.is_ok() {
+            let name = bot().map(|t| user_name(&t, &user)).unwrap_or_default();
+            set(|st| {
+                st.owner = user;
+                st.owner_name = name;
+                st.pair = None;
+            });
+            enqueue(Out::Say { channel: s("channel").into(), thread_ts: String::new(), name: String::new(), text: i18n::t("slack.post.paired").into(), md: false });
+        }
+        return;
+    }
+    let Some(key) = rt.slack_find(s("channel"), s("thread_ts")) else {
+        log::debug!("슬랙 글 버림: 이 PC 세션의 스레드가 아님(스레드 답글 {})", !s("thread_ts").is_empty());
+        return;
+    };
+    if rt.ensure_session(&key).is_err() {
+        return;
+    }
+    let owner = status().owner;
+    {
+        let mut g = rt.sessions.lock().unwrap();
+        let Some(ses) = g.get_mut(&key) else { return };
+        let Some(l) = ses.slack.clone() else { return };
+        let v = &mut ses.slack_live;
+        let got = accept(ev, &l, &owner).filter(|(ts, _)| !v.queue.iter().chain(&v.missed).any(|q| q.0 == *ts));
+        let Some(msg) = got else {
+            log::debug!("슬랙 글 버림: 봇 글·수정·중복·권한 없음 중 하나");
+            return;
+        };
+        log::debug!("슬랙 글 받음: {}자, 대화 상태 {:?}, 줄 {}", msg.1.chars().count(), ses.state, v.queue.len());
+        if v.queue.len() >= QUEUE_MAX {
+            say(&l, i18n::t("slack.post.full").into());
+            return;
+        }
+        v.queue.push(msg);
+        if ses.state.is_active() && !v.wait_said {
+            v.wait_said = true;
+            say(&l, i18n::t("slack.post.wait").into());
+        }
+    }
+    drain(rt, &key);
+}
+
+/// 대기 줄의 글을 한 턴으로 묶어 세션에 넣는다(대화가 쉬고 있을 때만). 턴이 끝날 때와 5초마다 다시 부른다.
+/// 넣는 데 성공해야 `last_ts` 를 올린다 — 그 전에 앱이 꺼지면 다음에 `catch_up` 이 다시 읽는다.
+pub fn drain(rt: &Arc<Runner>, key: &str) {
+    let (l, batch) = {
+        let mut g = rt.sessions.lock().unwrap();
+        let Some(s) = g.get_mut(key) else { return };
+        let Some(l) = s.slack.clone() else { return };
+        if s.state.is_active() || s.slack_live.queue.is_empty() {
+            return;
+        }
+        let batch = std::mem::take(&mut s.slack_live.queue);
+        s.slack_live.echo = Some(batch.iter().map(|m| m.1.as_str()).collect::<Vec<_>>().join("\n"));
+        (l, batch)
+    };
+    let text = batch.iter().map(|m| m.1.as_str()).collect::<Vec<_>>().join("\n");
+    let r = rt.chat_send(key, &text);
+    log::debug!("슬랙 글 {}개를 세션에 넣음: {}", batch.len(), r.as_ref().err().map_or("성공", |e| e.as_str()));
+    let mut g = rt.sessions.lock().unwrap();
+    let Some(s) = g.get_mut(key) else { return };
+    match r.as_ref().err().map(|e| e.as_str()) {
+        // 동시 답변 상한: 줄에 되돌려 두고 자리가 나면 다시 보낸다
+        Some("busy_limit") => {
+            s.slack_live.echo = None;
+            s.slack_live.queue.splice(0..0, batch);
+            if !s.slack_live.wait_said {
+                s.slack_live.wait_said = true;
+                say(&l, i18n::t("slack.post.queued").into());
+            }
+            return;
+        }
+        Some(e) => {
+            s.slack_live.echo = None;
+            say(&l, if e == "view_only" { i18n::t("slack.post.view_only").into() } else { i18n::tf("slack.post.failed", &[("reason", e)]) });
+        }
+        None => {}
+    }
+    if let (Some(link), Some(last)) = (s.slack.as_mut(), batch.last()) {
+        link.last_ts = last.0.clone();
+    }
+    drop(g);
+    rt.persist(key);
+}
+
+/// 스레드에서 아직 세션에 넣지 않은 글을 읽어 온다(앱 시작·재연결·대화를 열 때). 자동으로 실행하지 않고
+/// `missed` 에 두어 화면이 [이어서 처리]를 묻게 한다(`resume`). 앱이 꺼져 있던 동안의 글과 다른 PC 로 간 글이 같은 길로 온다.
+pub fn catch_up(rt: &Arc<Runner>, key: &str) {
+    let Some(tok) = bot() else { return };
+    let Some(l) = rt.sessions.lock().unwrap().get(key).and_then(|s| s.slack.clone()) else { return };
+    let oldest = if l.last_ts.is_empty() { &l.thread_ts } else { &l.last_ts };
+    let r = api(&tok, "conversations.replies", &[("channel", &l.channel), ("ts", &l.thread_ts), ("oldest", oldest), ("limit", "100")]);
+    let owner = status().owner;
+    let mut g = rt.sessions.lock().unwrap();
+    let Some(s) = g.get_mut(key) else { return };
+    let Some(l) = s.slack.clone() else { return }; // 읽는 사이 실시간으로 받은 글이 있으면 last_ts 가 올라가 있다
+    let v = &mut s.slack_live;
+    let (found, lost) = match r {
+        Ok(x) => (x["messages"].as_array().into_iter().flatten().filter_map(|m| accept(m, &l, &owner)).filter(|m| !v.queue.iter().any(|q| q.0 == m.0)).collect(), false),
+        Err(ApiErr::Other(code)) if ["channel_not_found", "not_in_channel", "thread_not_found", "is_archived"].contains(&code.as_str()) => (Vec::new(), true),
+        Err(_) => return,
+    };
+    log::debug!("슬랙 밀린 글 확인: {}개, 스레드 닿음 {}", found.len(), !lost);
+    if found == v.missed && lost == v.lost {
+        return;
+    }
+    let more = found.len() > v.missed.len();
+    v.missed = found;
+    v.lost = lost;
+    if more {
+        say(&l, i18n::tf("slack.post.missed", &[("n", &v.missed.len().to_string())]));
+    }
+    rt.emit_in(s, AgentEvent::Notice { code: "slack_thread".into() });
+}
+
+/// 밀린 글을 이어서 처리하거나(`go`) 무시한다.
+pub fn resume(rt: &Arc<Runner>, key: &str, go: bool) {
+    {
+        let mut g = rt.sessions.lock().unwrap();
+        let Some(s) = g.get_mut(key) else { return };
+        let missed = std::mem::take(&mut s.slack_live.missed);
+        log::debug!("슬랙 밀린 글 {}개: {}", missed.len(), if go { "이어서 처리" } else { "무시" });
+        if go {
+            s.slack_live.queue.splice(0..0, missed);
+        } else if let (Some(l), Some(last)) = (s.slack.as_mut(), missed.last()) {
+            l.last_ts = last.0.clone();
+        }
+    }
+    rt.persist(key);
+    drain(rt, key);
+}
+
+// ── Tauri 명령 ──────────────────────────────────────────────────────────────
+
+fn rt(app: &AppHandle) -> Arc<Runner> {
+    app.state::<crate::AppState>().runner.clone()
+}
+
+/// 네트워크를 부르는 일은 화면을 막지 않게 따로 돌린다.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
+}
+
+/// 연결 사정(설정 › 연동 › Slack, 새 대화 창, 상태 바). 바뀔 때마다 `slack` 이벤트로도 온다.
+#[tauri::command]
+pub fn slack_status() -> Status {
+    status()
+}
+
+/// 토큰 두 개를 확인하고 저장한 뒤 연결한다.
+#[tauri::command]
+pub async fn slack_save_tokens(a: String, b: String) -> Result<(), String> {
+    blocking(move || save_tokens(&a, &b)).await
+}
+
+/// 연결을 끊고 토큰을 지운다(화면이 먼저 확인을 받는다).
+#[tauri::command]
+pub fn slack_disconnect() -> Result<(), String> {
+    disconnect()
+}
+
+/// 개발 빌드: 이번 실행에서 연결한다.
+#[tauri::command]
+pub fn slack_connect() {
+    connect()
+}
+
+/// 주인 확인 코드를 새로 만든다.
+#[tauri::command]
+pub fn slack_pair() -> Result<String, String> {
+    pair()
+}
+
+/// 봇이 들어가 있는 채널 목록.
+#[tauri::command]
+pub async fn slack_channels() -> Result<Value, String> {
+    blocking(channels).await
+}
+
+/// 매니페스트 글(복사용).
+#[tauri::command]
+pub fn slack_manifest(json: bool) -> String {
+    manifest_text(json)
+}
+
+/// 브라우저로 연다: `create`(슬랙 앱 만들기)·`tokens`(내 슬랙 앱)·세션 열쇠(그 스레드). 주소는 여기서만 만든다.
+#[tauri::command]
+pub fn slack_open(app: AppHandle, what: String) -> Result<(), String> {
+    crate::open_link(&link_url(&rt(&app), &what).ok_or("not_found")?)
+}
+
+/// 대화에 슬랙 스레드를 열어 잇는다(`channel` 이 비면 주인과의 DM, `name` = 게시 이름에 쓸 고양이 이름).
+#[tauri::command]
+pub async fn chat_slack_link(app: AppHandle, key: String, channel: String, name: String) -> Result<(), String> {
+    let rt = rt(&app);
+    blocking(move || link(&rt, &key, &channel, &name)).await
+}
+
+/// 대화의 슬랙 연동을 끊는다.
+#[tauri::command]
+pub fn chat_slack_unlink(app: AppHandle, key: String) {
+    unlink(&rt(&app), &key)
+}
+
+/// 밀린 슬랙 글: 이어서 처리(`go`)하거나 무시한다.
+#[tauri::command]
+pub fn chat_slack_resume(app: AppHandle, key: String, go: bool) {
+    resume(&rt(&app), &key, go)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runner::{ErrCode, ToolKind};
+
+    fn link() -> Link {
+        Link { channel: "D1".into(), thread_ts: "100.000100".into(), last_ts: "100.000100".into(), name: "나비".into() }
+    }
+
+    /// 5.1 표: 연결 상태 전이.
+    #[test]
+    fn conn_table() {
+        use Conn::*;
+        use ConnEv as E;
+        let run = |evs: &[ConnEv]| {
+            let mut sm = ConnSm::default();
+            evs.iter().for_each(|e| sm.on(*e));
+            sm
+        };
+        assert_eq!(run(&[E::Hello, E::NetErr, E::WaitDone]).state, Off, "꺼진 동안의 사건은 무시");
+        assert_eq!(run(&[E::Start]).state, Connecting);
+        assert_eq!(run(&[E::Start, E::Hello]).state, Online);
+        // 재연결 대기는 1초부터 2배씩, 최대 60초
+        let mut sm = run(&[E::Start, E::NetErr]);
+        assert_eq!((sm.state, sm.wait), (Waiting, 1));
+        for want in [2, 4, 8, 16, 32, 60, 60] {
+            sm.on(E::WaitDone);
+            assert_eq!(sm.state, Connecting);
+            sm.on(E::NetErr);
+            assert_eq!(sm.wait, want);
+        }
+        // 연결되면 대기 시간이 처음으로 돌아간다
+        sm.on(E::WaitDone);
+        sm.on(E::Hello);
+        sm.on(E::NetErr);
+        assert_eq!((sm.state, sm.wait), (Waiting, 1));
+        // 갱신 요청은 대기 없이 바로, Socket Mode 꺼짐은 바로 묻는다
+        assert_eq!(run(&[E::Start, E::Hello, E::Refresh]).state, Connecting);
+        assert_eq!(run(&[E::Start, E::Hello, E::LinkDisabled]).state, AuthFailed);
+        // 인증 오류는 3번 이어져야 묻는다. 그 사이 한 번이라도 연결되면 다시 센다
+        assert_eq!(run(&[E::Start, E::AuthErr, E::WaitDone, E::AuthErr]).state, Waiting);
+        assert_eq!(run(&[E::Start, E::AuthErr, E::WaitDone, E::AuthErr, E::WaitDone, E::AuthErr]).state, AuthFailed);
+        assert_eq!(run(&[E::Start, E::AuthErr, E::WaitDone, E::AuthErr, E::WaitDone, E::Hello, E::Refresh, E::AuthErr]).state, Waiting);
+        // 인증 실패에서는 토큰을 다시 저장해야(Stop → Start) 움직인다
+        assert_eq!(run(&[E::Start, E::Hello, E::LinkDisabled, E::WaitDone, E::Hello]).state, AuthFailed);
+        assert_eq!(run(&[E::Start, E::Hello, E::LinkDisabled, E::Stop, E::Start]), ConnSm { state: Connecting, wait: 0, auth_fails: 0 });
+        assert_eq!(run(&[E::Start, E::Hello, E::Stop]).state, Off);
+    }
+
+    /// 5.5: 한 턴의 이벤트 열 → 슬랙 글. 중간 글·도구는 상태 메시지에 접히고 마지막 답만 새 글.
+    #[test]
+    fn turn_events_to_posts() {
+        i18n::set(i18n::Lang::Ko);
+        let (l, mut v, t0) = (link(), Live::default(), Instant::now());
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let tool = AgentEvent::ToolStart { item: "i".into(), kind: ToolKind::Command, title: "npm test".into(), detail: "비밀 경로".into() };
+        let kinds = |o: &[Out]| o.iter().map(|x| match x { Out::Say { md, .. } => if *md { "answer" } else { "say" }, Out::Status { step, .. } => match step { Step::First => "first", Step::Mid => "mid", Step::Last => "last" } }).collect::<Vec<_>>();
+
+        // 데스크톱에서 친 글: 스레드에 따라 올리고 상태 메시지를 새로 올린다
+        let o = outs(&l, &mut v, &AgentEvent::UserMessage { id: "u1".into(), text: "빌드해 줘".into() }, at(0));
+        assert_eq!(kinds(&o), ["say", "first"]);
+        assert!(matches!(&o[0], Out::Say { text, name, thread_ts, .. } if text.contains("빌드해 줘") && name == "나비" && thread_ts == "100.000100"));
+        assert!(outs(&l, &mut v, &AgentEvent::TurnStart { turn: "t1".into() }, at(0)).is_empty());
+        assert!(outs(&l, &mut v, &AgentEvent::Delta { item: "a".into(), text: "조각".into() }, at(1)).is_empty());
+        // 상태 메시지는 3초에 한 번만 고친다. 도구 제목·상세는 올리지 않는다(개수만)
+        assert!(outs(&l, &mut v, &tool, at(1)).is_empty());
+        let o = outs(&l, &mut v, &tool, at(4));
+        assert_eq!(kinds(&o), ["mid"]);
+        assert!(matches!(&o[0], Out::Status { text, .. } if text.contains('2') && !text.contains("npm") && !text.contains("비밀")));
+        assert!(outs(&l, &mut v, &AgentEvent::Message { item: "a".into(), text: "이제 빌드를 보겠습니다".into() }, at(5)).is_empty());
+        assert_eq!(kinds(&outs(&l, &mut v, &AgentEvent::Approval { permit: "p1".into(), question: false }, at(5))), ["mid"]);
+        assert_eq!(kinds(&outs(&l, &mut v, &AgentEvent::ApprovalDone { permit: "p1".into() }, at(6))), ["mid"]);
+        outs(&l, &mut v, &AgentEvent::Message { item: "b".into(), text: "끝났어요".into() }, at(130));
+        let o = outs(&l, &mut v, &AgentEvent::TurnEnd { turn: "t1".into(), outcome: Outcome::Done, error: None }, at(130));
+        assert_eq!(kinds(&o), ["last", "answer"]);
+        assert!(matches!(&o[0], Out::Status { text, .. } if text.contains("2:10")));
+        assert!(matches!(&o[1], Out::Say { text, .. } if text == "끝났어요"));
+
+        // 슬랙에서 받은 글은 스레드에 다시 올리지 않는다
+        v.echo = Some("슬랙에서 온 글".into());
+        assert_eq!(kinds(&outs(&l, &mut v, &AgentEvent::UserMessage { id: "u2".into(), text: "슬랙에서 온 글".into() }, at(200))), ["first"]);
+        // 실패·중단: 답 없이 상태 메시지만 마감
+        let o = outs(&l, &mut v, &AgentEvent::TurnEnd { turn: "t2".into(), outcome: Outcome::Failed, error: Some(ErrCode::Auth) }, at(201));
+        assert!(matches!(&o[..], [Out::Status { text, step: Step::Last, .. }] if text.contains("auth")));
+        outs(&l, &mut v, &AgentEvent::UserMessage { id: "u3".into(), text: "다시".into() }, at(300));
+        outs(&l, &mut v, &AgentEvent::Message { item: "c".into(), text: "하다 만 글".into() }, at(301));
+        assert_eq!(kinds(&outs(&l, &mut v, &AgentEvent::TurnEnd { turn: "t3".into(), outcome: Outcome::Interrupted, error: None }, at(302))), ["last"]);
+    }
+
+    #[test]
+    fn long_answer_is_split() {
+        let text = format!("{}\n{}", "가".repeat(9_000), "나".repeat(21_000));
+        let c = chunks(&text, CHUNK);
+        assert_eq!(c.len(), 3);
+        assert!(c.iter().all(|x| x.chars().count() <= CHUNK));
+        assert_eq!(c[0], format!("{}\n", "가".repeat(9_000)), "되도록 줄바꿈에서 나눈다");
+        assert_eq!(c.concat(), text);
+        assert!(chunks("", CHUNK).is_empty());
+    }
+
+    /// 5.3: 들어온 글 고정 자료별 결과.
+    #[test]
+    fn inbound_filter() {
+        let l = link();
+        let msg = |extra: Value| {
+            let mut m = json!({ "type": "message", "user": "U1", "text": "안녕 &lt;b&gt; &amp; 끝", "ts": "100.000200", "thread_ts": "100.000100", "channel": "D1" });
+            m.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            m
+        };
+        assert_eq!(accept(&msg(json!({})), &l, "U1"), Some(("100.000200".into(), "안녕 <b> & 끝".into())));
+        assert_eq!(accept(&msg(json!({ "bot_id": "B1" })), &l, "U1"), None, "봇 글(자기 글 포함)");
+        assert_eq!(accept(&msg(json!({ "subtype": "message_changed" })), &l, "U1"), None, "수정");
+        assert!(accept(&msg(json!({ "subtype": "file_share" })), &l, "U1").is_some(), "파일 첨부는 글만 받는다");
+        assert_eq!(accept(&msg(json!({ "user": "U2" })), &l, "U1"), None, "DM 은 주인만");
+        assert_eq!(accept(&msg(json!({})), &l, ""), None, "주인을 아직 안 정함");
+        assert_eq!(accept(&msg(json!({ "ts": "100.000100" })), &l, "U1"), None, "같은 이벤트 두 번(이미 처리한 ts)");
+        assert_eq!(accept(&msg(json!({ "ts": "99.999999" })), &l, "U1"), None, "더 오래된 글");
+        assert_eq!(accept(&msg(json!({ "text": "  " })), &l, "U1"), None, "빈 글");
+        // 채널 스레드는 채널 사람 누구나
+        let ch = Link { channel: "C1".into(), ..link() };
+        assert!(accept(&msg(json!({ "user": "U2" })), &ch, "U1").is_some());
+        // ts 는 숫자로 비교한다(자릿수가 달라도)
+        assert!(newer("1000.000001", "999.999999") && !newer("100.000100", "100.000100") && newer("1.1", ""));
+    }
+
+    #[test]
+    fn envelopes() {
+        assert_eq!(envelope(r#"{"type":"hello","num_connections":2}"#), Env::Hello { connections: 2 });
+        assert_eq!(envelope(r#"{"type":"disconnect","reason":"refresh_requested"}"#), Env::Disconnect { link_disabled: false });
+        assert_eq!(envelope(r#"{"type":"disconnect","reason":"link_disabled"}"#), Env::Disconnect { link_disabled: true });
+        let e = envelope(r#"{"type":"events_api","envelope_id":"e1","payload":{"event":{"type":"message","text":"x"}}}"#);
+        assert_eq!(e, Env::Event { id: "e1".into(), kind: "events_api".into(), event: json!({ "type": "message", "text": "x" }) });
+        assert!(matches!(envelope(r#"{"type":"interactive","envelope_id":"e2","payload":{}}"#), Env::Event { kind, .. } if kind == "interactive"));
+        assert_eq!(envelope("깨진 글"), Env::Other);
+    }
+
+    #[test]
+    fn api_errors_are_classified() {
+        assert!(classify(json!({ "ok": true, "ts": "1.1" })).is_ok());
+        assert_eq!(classify(json!({ "ok": false, "error": "token_revoked" })), Err(ApiErr::Auth));
+        assert_eq!(classify(json!({ "ok": false, "error": "ratelimited" })), Err(ApiErr::Rate(5)));
+        assert_eq!(classify(json!({ "ok": false, "error": "channel_not_found" })), Err(ApiErr::Other("channel_not_found".into())));
+        assert_eq!(classify(json!({})), Err(ApiErr::Net));
+    }
+
+    /// 결재 버튼 값은 이번 실행의 표식이 붙은 것만 받는다(옛 버튼이 새 결재를 수락시키지 못하게).
+    #[test]
+    fn button_value_is_bound_to_this_run() {
+        assert_eq!(button_permit(&button_value("p3")), Some("p3"));
+        assert_eq!(button_permit("p3"), None);
+        assert_eq!(button_permit("0123456789abcdef:p3"), None);
+    }
+
+    #[test]
+    fn manifest_has_both_forms() {
+        let y = manifest_text(false);
+        assert!(y.contains("socket_mode_enabled: true\n") && y.contains("      - chat:write.customize\n") && y.contains("  interactivity:\n    is_enabled: true\n"));
+        assert_eq!(serde_json::from_str::<Value>(&manifest_text(true)).unwrap(), manifest());
+    }
+}

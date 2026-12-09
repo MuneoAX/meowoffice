@@ -751,6 +751,14 @@ html[data-win="notify"], html[data-win="notify"] body { height: auto; }
 .svc-chatgpt { background-image: url("office/models/logos/chatgpt.svg"); }
 .svc-antigravity { background-image: url("office/models/logos/antigravity.png"); }
 .svc-gemini { background-image: url("office/models/logos/gemini.svg"); }
+.svc-slack { background-image: url("office/models/logos/slack.svg"); }
+/* 연동 › Slack: 줄 아래 붙는 보조 줄·토큰 칸·주인 확인 코드 (줄 글과 왼쪽을 맞춘다) */
+.slack-sub { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 0 0 14px 32px; }
+.slack-sub small { font-size: 11.5px; color: var(--muted); line-height: 1.5; }
+.slack-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.slack-form { display: flex; flex-direction: column; gap: 8px; margin: 0 0 14px 32px; }
+.slack-foot { justify-content: flex-end; margin-top: 12px; }
+.slack-code { margin: 2px 0 16px 32px; padding: 14px 0; border-radius: 10px; background: var(--panel); color: var(--text); text-align: center; font: 700 26px/1 ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: 0.32em; text-indent: 0.32em; user-select: all; }
 .svc-app { background-image: url("office/models/logos/meowffice-cat.svg"); }
 /* 알림 카드 좌상단 서비스 로고: 작은 흰 둥근 바탕 */
 .svc-badge { flex: none; width: 24px; height: 24px; border-radius: 8px; background: #fff; border: 1px solid #e3e8f0; display: inline-flex; align-items: center; justify-content: center; }

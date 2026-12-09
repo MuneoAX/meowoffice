@@ -11,7 +11,7 @@
 use crate::appserver::AppServer;
 use crate::jobobj::Job;
 use crate::chatstore::{self, Resident, SavedChat};
-use crate::{chatlog, codex, config, local, office, permit, resident, runner_agy, runner_claude, runner_codex, skills};
+use crate::{chatlog, codex, config, local, office, permit, resident, runner_agy, runner_claude, runner_codex, skills, slack};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -777,6 +777,10 @@ pub struct Session {
     pub user_at: Option<Instant>,
     /// 이 대화에 마지막으로 붙여 보낸 스킬의 표식(`skills::stamp`, 0 = 아직 안 보냄).
     pub skill_sent: u64,
+    /// 이 대화와 이어진 슬랙 스레드(보관함에 남는다). 사본으로 이어가기는 복사하지 않는다 — 한 스레드에 고양이 둘이 붙으면 안 된다.
+    pub slack: Option<slack::Link>,
+    /// 슬랙 스레드의 메모리 상태(대기 줄·밀린 글·이번 턴 상태 메시지).
+    pub slack_live: slack::Live,
 }
 
 impl Session {
@@ -824,6 +828,8 @@ impl Session {
             denied: 0,
             user_at: None,
             skill_sent: 0,
+            slack: None,
+            slack_live: slack::Live::default(),
         }
     }
 
@@ -928,6 +934,7 @@ fn session_from_saved(c: &SavedChat) -> (Session, bool) {
     s.turn_no = c.turn_no;
     s.resident = c.resident.clone();
     s.job_of = c.job_of.clone();
+    s.slack = c.slack.clone();
     s.started_at = c.started_at.clone();
     s.last_at = c.last_at.clone();
     let back = Instant::now().checked_sub(chatstore::since(&c.last_at));
@@ -957,6 +964,7 @@ fn saved_of(s: &Session) -> Option<SavedChat> {
         turn_no: s.turn_no,
         resident: s.resident.clone(),
         job_of: s.job_of.clone(),
+        slack: s.slack.clone(),
     })
 }
 
@@ -1096,6 +1104,18 @@ impl Runner {
         });
     }
 
+    /// 슬랙 스레드 → 이 PC 의 세션 열쇠. 등록부에 없으면 보관함에서 찾는다(오래 쉬어 정리된 세션도 답글이 오면 되살린다).
+    pub fn slack_find(&self, channel: &str, thread_ts: &str) -> Option<String> {
+        let hit = |l: &Option<slack::Link>| l.as_ref().is_some_and(|l| !thread_ts.is_empty() && l.channel == channel && l.thread_ts == thread_ts);
+        let found = self.sessions.lock().unwrap().values().find(|s| hit(&s.slack)).map(|s| s.key.clone());
+        found.or_else(|| self.saved.lock().unwrap().iter().find(|(_, c)| hit(&c.slack)).map(|(k, _)| k.clone()))
+    }
+
+    /// 슬랙 스레드와 이어진, 등록부에 있는 세션 열쇠들(연결될 때 밀린 글을 확인할 대상).
+    pub fn slack_keys(&self) -> Vec<String> {
+        self.sessions.lock().unwrap().values().filter(|s| s.slack.is_some()).map(|s| s.key.clone()).collect()
+    }
+
     /// 앱 종료 정리 중인지.
     pub fn is_stopping(&self) -> bool {
         self.stopping.load(Ordering::SeqCst)
@@ -1176,10 +1196,14 @@ impl Runner {
 
     // ── 이벤트·전이 ─────────────────────────────────────────────────────────
 
-    /// 이벤트를 세션 버퍼에 쌓고 오피스 창에 보낸다(잠금을 쥔 채 호출).
-    fn emit_in(&self, s: &mut Session, ev: AgentEvent) {
+    /// 이벤트를 세션 버퍼에 쌓고 오피스 창에 보낸다(잠금을 쥔 채 호출). 슬랙 스레드와 이어진 세션이면 같은 이벤트를 스레드로도 보낸다
+    /// (서비스 공통 — 여기서는 줄에 넣기만 하고 네트워크는 슬랙 보내기 스레드가 부른다).
+    pub(crate) fn emit_in(&self, s: &mut Session, ev: AgentEvent) {
         if !matches!(ev, AgentEvent::Delta { .. }) {
             log::debug!("채팅 {} · {}", key8(&s.key), log_line(&ev));
+        }
+        if let Some(l) = &s.slack {
+            slack::outs(l, &mut s.slack_live, &ev, Instant::now()).into_iter().for_each(slack::enqueue);
         }
         let payload = json!({ "key": s.key, "ev": ev });
         let seq = s.push(ev);
@@ -1314,6 +1338,9 @@ impl Runner {
             self.persist(key); // 턴이 끝남: 마지막 활동 시각·제목을 보관함에
         }
         self.run_actions(key, acts);
+        if end.is_some() {
+            slack::drain(self, key); // 답변 중에 슬랙으로 온 글을 다음 턴으로
+        }
     }
 
     /// 시작 실패(실행 파일 없음·RPC 오류 등): 보내는 중 → 오류.
@@ -1542,7 +1569,7 @@ impl Runner {
     // ── Tauri 명령 본체 ─────────────────────────────────────────────────────
 
     /// 기존 세션을 읽어 등록한다(없으면 `not_found`). 프로세스는 띄우지 않는다.
-    fn ensure_session(self: &Arc<Self>, key: &str) -> Result<(), String> {
+    pub(crate) fn ensure_session(self: &Arc<Self>, key: &str) -> Result<(), String> {
         if self.sessions.lock().unwrap().contains_key(key) {
             return Ok(());
         }
@@ -1608,6 +1635,11 @@ impl Runner {
         self.run_actions(key, acts);
         let g = self.sessions.lock().unwrap();
         let s = g.get(key).ok_or("not_found")?;
+        if s.slack.is_some() {
+            // 대화를 열 때 스레드의 밀린 글을 확인한다(다른 PC 로 간 글 포함). 달라졌으면 `Notice{slack_thread}` 가 온다
+            let (rt, key) = (self.clone(), key.to_string());
+            std::thread::spawn(move || slack::catch_up(&rt, &key));
+        }
         let live: Vec<Value> = s.live.iter().map(|(seq, ev)| json!({ "key": s.key, "seq": seq, "ev": ev })).collect();
         Ok(json!({
             "state": s.state,
@@ -1620,6 +1652,7 @@ impl Runner {
                 "cwd": s.cwd.to_string_lossy(), "project": project_of(&s.cwd), "title": s.title, "mode": s.mode,
                 "trusted": s.trusted, "can_takeover": s.service == Service::Codex && s.why.as_deref() == Some("maybe_open"),
                 "turn_active": s.state.is_active(), "started_at": s.started_at, "last_at": s.last_at,
+                "slack": s.slack.as_ref().map(|l| json!({ "dm": l.channel.starts_with('D'), "missed": s.slack_live.missed.len(), "lost": s.slack_live.lost })),
             }
         }))
     }
@@ -1643,7 +1676,7 @@ impl Runner {
                 json!({
                     "key": s.key, "service": s.service, "provider": s.service.provider(), "state": s.state,
                     "cwd": s.cwd.to_string_lossy(), "project": project_of(&s.cwd), "title": s.title,
-                    "busy": busy, "started_at": s.started_at, "last_at": s.last_at, "resident": resident,
+                    "busy": busy, "started_at": s.started_at, "last_at": s.last_at, "resident": resident, "slack": s.slack.is_some(),
                 })
             })
             .collect()
@@ -1975,6 +2008,9 @@ impl Runner {
                 return Err("turn_running".into());
             }
             let r = (s.service, s.id.clone(), s.codex_loaded);
+            if let Some(l) = &s.slack {
+                slack::bye(l);
+            }
             g.remove(key);
             r
         };
@@ -2036,6 +2072,13 @@ impl Runner {
         }
         if n % 30 == 0 {
             self.prune();
+        }
+        // 동시 답변 상한에 걸려 줄 서 있는 슬랙 글: 자리가 났는지 다시 본다
+        if n % 5 == 0 {
+            let keys: Vec<String> = self.sessions.lock().unwrap().values().filter(|s| !s.slack_live.queue.is_empty() && !s.state.is_active()).map(|s| s.key.clone()).collect();
+            for k in keys {
+                slack::drain(self, &k);
+            }
         }
         // 예약 실행: 끝난 것 닫기·30분 상한(매초), 예정 판정(시작 90초 뒤부터 20초마다)
         resident::finish_runs(self);
@@ -2630,6 +2673,30 @@ mod tests {
         assert_eq!((sent[0]["key"].as_str(), sent[0]["ev"]["t"].as_str(), sent[0]["ev"]["to"].as_str()), (Some("P:antigravity:tmp-1"), Some("rekey"), Some("P:antigravity:conv-9")));
         assert_eq!(sent[1]["key"], "P:antigravity:conv-9");
         assert!(rt.is_owned("conv-9") && rt.sessions.lock().unwrap().get(&to).is_some_and(|s| s.id == "conv-9" && s.started));
+    }
+
+    /// 슬랙 스레드 연결은 세션을 따라간다(보관함 왕복·열쇠 바뀜). 연결이 있어도 오피스 창으로 가는 이벤트 열은 그대로다.
+    #[test]
+    fn slack_link_follows_session() {
+        let rt = Runner::new();
+        let link = slack::Link { channel: "C1".into(), thread_ts: "1.1".into(), last_ts: "1.1".into(), name: "나비".into() };
+        let plain = Session::new(Service::Claude, "plain", PathBuf::from("."), true, Mode::Ask, String::new(), true);
+        let mut s = Session::new(Service::Antigravity, "tmp-1", PathBuf::from("."), true, Mode::Ask, String::new(), true);
+        s.slack = Some(link.clone());
+        assert_eq!(session_from_saved(&saved_of(&s).unwrap()).0.slack, Some(link));
+        assert_eq!(saved_of(&plain).unwrap().slack, None);
+        let (linked, plain_key) = (s.key.clone(), plain.key.clone());
+        rt.sessions.lock().unwrap().extend([(linked.clone(), s), (plain_key.clone(), plain)]);
+        for key in [&linked, &plain_key] {
+            rt.emit(key, AgentEvent::UserMessage { id: "u1".into(), text: "안녕".into() });
+            rt.emit(key, AgentEvent::TurnEnd { turn: "t1".into(), outcome: Outcome::Done, error: None });
+        }
+        let sent = rt.sent.lock().unwrap().clone();
+        assert_eq!((&sent[0]["ev"], &sent[1]["ev"]), (&sent[2]["ev"], &sent[3]["ev"]));
+        let to = rt.mark_started(&linked, "conv-9");
+        assert_eq!(rt.slack_find("C1", "1.1"), Some(to));
+        assert_eq!(rt.slack_find("C1", ""), None, "스레드 밖 글");
+        assert_eq!(rt.slack_find("C2", "1.1"), None, "다른 PC 세션의 스레드");
     }
 
     /// 상시근로자는 조용해도 목록·등록부에 남고, 예약 실행 대화는 목록에서 빠져 주인 줄의 busy 로 합쳐진다.

@@ -59,6 +59,7 @@ mod runner_agy;
 mod runner_claude;
 mod runner_codex;
 mod skills;
+mod slack;
 #[cfg(target_os = "macos")]
 mod shellpath;
 mod sysstat;
@@ -3350,6 +3351,24 @@ fn port_busy_alert(app: &AppHandle, port: u16) {
     }
 }
 
+/// 슬랙 인증이 3번 이어 실패했을 때 알림 카드 한 장(사용자에게 묻는 유일한 경우). 같은 카드가 이미 있으면 바꿔 넣는다.
+pub(crate) fn slack_auth_alert(app: &AppHandle) {
+    let added = app.state::<AppState>().alerts.lock().unwrap().add_local(alerts::Alert {
+        key: "app-slack".into(),
+        id: "app-slack".into(),
+        title: i18n::t("slack.auth.title").into(),
+        message: i18n::t("slack.auth.message").into(),
+        state: "status".into(),
+        env: "status".into(),
+        updated_at: Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
+        ..Default::default()
+    });
+    log::debug!("슬랙 인증 실패 알림 카드: 추가 {added}");
+    if added {
+        alerts_changed(app);
+    }
+}
+
 /// 방금 설치된 업데이트 내역(1회). 패널 시작 시 불러 모달로 표시.
 ///
 /// # 반환
@@ -4349,6 +4368,8 @@ fn main() {
 
             // 채팅 실행기 감시 스레드(시간 초과·다른 창 쓰기 감시·보기만 재판정·정리).
             app.state::<AppState>().runner.clone().start(app.handle().clone());
+            // 슬랙 연동(소켓·보내기 스레드). 개발 빌드(식별자 `.dev`)는 설정에서 켜기 전까지 연결하지 않는다.
+            slack::start(app.handle().clone(), app.state::<AppState>().runner.clone(), app.config().identifier.ends_with(".dev"));
 
             // 권한 요청 수신 서버(127.0.0.1). 연동 꺼져 있으면 요청을 결정 없이 돌려보냄.
             let host = PermitHost(app.handle().clone());
@@ -4519,6 +4540,17 @@ fn main() {
             runner::chat_fork,
             runner::chat_takeover,
             runner::chat_close,
+            slack::slack_status,
+            slack::slack_save_tokens,
+            slack::slack_disconnect,
+            slack::slack_connect,
+            slack::slack_pair,
+            slack::slack_channels,
+            slack::slack_manifest,
+            slack::slack_open,
+            slack::chat_slack_link,
+            slack::chat_slack_unlink,
+            slack::chat_slack_resume,
             chatstore::team_store_load,
             skills::skill_presets,
             resident::resident_get,

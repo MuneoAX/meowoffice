@@ -68,6 +68,9 @@ pub struct SavedChat {
     /// 있으면 예약 실행용 임시 대화(주인 고양이의 `Resident::rid`) — 고양이로 보이지 않는다.
     #[serde(default)]
     pub job_of: Option<String>,
+    /// 있으면 이 대화와 이어진 슬랙 스레드(없으면 칸을 쓰지 않는다).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slack: Option<crate::slack::Link>,
 }
 
 /// 상시근로자 고양이 프로필. 서비스·작업 폴더·승인 방식은 `SavedChat` 의 칸을 쓴다.
@@ -420,6 +423,7 @@ mod tests {
             turn_no: 1,
             resident: None,
             job_of: None,
+            slack: None,
         }
     }
 

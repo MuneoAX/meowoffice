@@ -106,6 +106,17 @@ pub struct Config {
     /// 기본값 빈 문자열(키 없음). 저장·복호는 `set_admin_key`·`admin_key` 가 한다.
     #[serde(default)]
     pub admin_api_key_enc: String,
+    /// 슬랙 봇 토큰(`xoxb-`)·앱 토큰(`xapp-`) — `admin_api_key_enc` 와 같은 꼴로 암호화. 저장·복호는 `set_slack_tokens`·`slack_tokens`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub slack_bot_token_enc: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub slack_app_token_enc: String,
+    /// 슬랙 세션 주인의 사용자 id(6자리 코드 DM 으로 정함). 빈 값 = 아직 안 정함.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub slack_owner: String,
+    /// 슬랙 워크스페이스 id — 다른 워크스페이스의 토큰으로 바꾸면 주인을 다시 정한다.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub slack_team: String,
     /// 다른 AI 서비스 연동(사무실 표시)을 켠 서비스: "chatgpt" · "antigravity". None = 아직 한 번도 저장 안 함(예전 화면 저장값을 옮겨 옴).
     ///
     /// 기본값 None.
@@ -229,6 +240,10 @@ impl Default for Config {
             panel_on_top: false,
             api_allocated_usd: 0.0,
             admin_api_key_enc: String::new(),
+            slack_bot_token_enc: String::new(),
+            slack_app_token_enc: String::new(),
+            slack_owner: String::new(),
+            slack_team: String::new(),
             providers_on: None,
             web_status_alerts: Vec::new(),
             codex_hook: false,
@@ -256,7 +271,24 @@ impl Default for Config {
 /// # 참조
 /// `crypto::decrypt` 호출.
 pub fn admin_key(c: &Config) -> Option<String> {
-    let enc = c.admin_api_key_enc.trim();
+    secret(&c.admin_api_key_enc)
+}
+
+/// 저장된 슬랙 토큰 (봇 `xoxb-`, 앱 `xapp-`). 둘 다 있어야 Some.
+pub fn slack_tokens(c: &Config) -> Option<(String, String)> {
+    Some((secret(&c.slack_bot_token_enc)?, secret(&c.slack_app_token_enc)?))
+}
+
+/// 슬랙 토큰 두 개를 설정에 저장(암호화)한다. 빈 값이면 지운다. 파일에 쓰지는 않는다(`save` 는 호출자 몫).
+pub fn set_slack_tokens(c: &mut Config, bot: &str, app: &str) -> Result<(), String> {
+    c.slack_bot_token_enc = seal("slack_bot", bot)?;
+    c.slack_app_token_enc = seal("slack_app", app)?;
+    Ok(())
+}
+
+/// 암호화해 둔 값(`*_enc` 칸)을 평문으로 꺼낸다. 비었거나 복호 실패·공백이면 None.
+fn secret(enc: &str) -> Option<String> {
+    let enc = enc.trim();
     if enc.is_empty() {
         return None;
     }
@@ -283,18 +315,24 @@ pub fn admin_key(c: &Config) -> Option<String> {
 /// # 참조
 /// `crypto::encrypt` 호출.
 pub fn set_admin_key(c: &mut Config, key: &str) -> Result<(), String> {
-    let key = key.trim();
-    c.admin_api_key_enc = if key.is_empty() {
-        crate::crypto::forget();
+    c.admin_api_key_enc = seal("admin_api_key", key)?;
+    Ok(())
+}
+
+/// 비밀 값을 `*_enc` 칸에 넣을 꼴로 바꾼다(`name` = `crypto::encrypt_as` 의 항목 이름). 빈 값이면 지우고 빈 문자열.
+/// Windows 는 DPAPI 암호문, macOS 는 키체인에 넣고 표시만, 그 외 OS 는 "plain:" 접두 평문. 암호화 실패는 평문으로 두지 않고 오류.
+fn seal(name: &str, value: &str) -> Result<String, String> {
+    let value = value.trim();
+    Ok(if value.is_empty() {
+        crate::crypto::forget_as(name);
         String::new()
     } else if cfg!(windows) {
-        crate::crypto::encrypt(key).ok_or(crate::i18n::t("config.err.dpapi"))?
+        crate::crypto::encrypt_as(name, value).ok_or(crate::i18n::t("config.err.dpapi"))?
     } else if cfg!(target_os = "macos") {
-        crate::crypto::encrypt(key).ok_or(crate::i18n::t("config.err.keychain"))?
+        crate::crypto::encrypt_as(name, value).ok_or(crate::i18n::t("config.err.keychain"))?
     } else {
-        format!("plain:{key}")
-    };
-    Ok(())
+        format!("plain:{value}")
+    })
 }
 
 /// `load` 의 결과 묶음 — 설정과 그 파일 경로, 안내 문구, 새로 만들었는지 여부.

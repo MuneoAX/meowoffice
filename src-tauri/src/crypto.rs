@@ -1,6 +1,6 @@
 //! 로컬 비밀 암호화 — Windows DPAPI(현재 사용자 계정·머신에 묶임), macOS 는 로그인 키체인.
 //! admin_api_key 를 평문으로 디스크에 두지 않기 위함. 같은 사용자만 복호 가능.
-//! macOS 는 비밀을 키체인에 두고 설정 파일에는 표시(`KEYCHAIN_MARKER`)만 남긴다.
+//! macOS 는 비밀을 키체인에 두고 설정 파일에는 표시(`keychain:<이름>`, `KC_ITEMS`)만 남긴다.
 
 /// Windows DPAPI(crypt32)·LocalFree(kernel32) 의 FFI 선언 모음.
 #[cfg(windows)]
@@ -162,12 +162,19 @@ pub fn decrypt(hex: &str) -> Option<String> {
     }
 }
 
-/// macOS: 설정 파일에 키 대신 남기는 표시. `decrypt` 가 이 값을 보면 키체인에서 읽는다.
+/// macOS 키체인 항목: (설정 파일에 값 대신 남기는 표시, 서비스, 계정). `decrypt` 가 표시를 보면 그 항목에서 읽는다.
 #[cfg(target_os = "macos")]
-pub const KEYCHAIN_MARKER: &str = "keychain:admin_api_key";
-/// macOS 키체인 항목(서비스, 계정).
+const KC_ITEMS: &[(&str, &str, &str)] = &[
+    ("keychain:admin_api_key", "co.kr.muneo.usage-tray.admin-api-key", "admin"),
+    ("keychain:slack_bot", "co.kr.muneo.usage-tray.slack", "bot"),
+    ("keychain:slack_app", "co.kr.muneo.usage-tray.slack", "app"),
+];
+
+/// 이름(`admin_api_key`·`slack_bot`·`slack_app`)의 키체인 항목.
 #[cfg(target_os = "macos")]
-const KC_ITEM: (&str, &str) = ("co.kr.muneo.usage-tray.admin-api-key", "admin");
+fn kc_item(name: &str) -> Option<&'static (&'static str, &'static str, &'static str)> {
+    KC_ITEMS.iter().find(|i| i.0.strip_prefix("keychain:") == Some(name))
+}
 
 /// 키체인 일반 암호 항목을 만들거나 바꾼다(`security -i` 에 명령을 stdin 으로 넣는다).
 ///
@@ -221,28 +228,38 @@ fn kc_delete(service: &str, account: &str) {
     log::debug!("키체인 삭제: 지움={ok}");
 }
 
-/// macOS: 평문을 로그인 키체인에 저장하고 설정 파일에 남길 표시를 돌려준다.
+/// macOS: 평문을 로그인 키체인의 `name` 항목(`admin_api_key`·`slack_bot`·`slack_app`)에 저장하고 설정 파일에 남길 표시를 돌려준다.
 ///
 /// # 반환
-/// `KEYCHAIN_MARKER`. 키체인 저장에 실패하면 None.
+/// 표시(`keychain:<name>`). 모르는 이름이거나 키체인 저장에 실패하면 None.
 #[cfg(target_os = "macos")]
-pub fn encrypt(plain: &str) -> Option<String> {
-    kc_set(KC_ITEM.0, KC_ITEM.1, plain).then(|| KEYCHAIN_MARKER.to_string())
+pub fn encrypt_as(name: &str, plain: &str) -> Option<String> {
+    let i = kc_item(name)?;
+    kc_set(i.1, i.2, plain).then(|| i.0.to_string())
 }
 
-/// macOS: `encrypt` 가 남긴 표시면 키체인에서 키를 읽는다.
+/// macOS 가 아닌 OS: 항목 이름은 쓰지 않는다(Windows 는 DPAPI 암호문이 설정 파일에 그대로 남는다).
+#[cfg(not(target_os = "macos"))]
+pub fn encrypt_as(_name: &str, plain: &str) -> Option<String> {
+    encrypt(plain)
+}
+
+/// macOS: `encrypt_as` 가 남긴 표시면 키체인에서 값을 읽는다.
 ///
 /// # 반환
 /// 평문. 표시가 아니거나(예: Windows 에서 옮겨 온 DPAPI 암호문) 항목이 없으면 None.
 #[cfg(target_os = "macos")]
 pub fn decrypt(enc: &str) -> Option<String> {
-    (enc == KEYCHAIN_MARKER).then(|| kc_get(KC_ITEM.0, KC_ITEM.1)).flatten()
+    let i = KC_ITEMS.iter().find(|i| i.0 == enc)?;
+    kc_get(i.1, i.2)
 }
 
 /// 저장된 비밀을 지운다(macOS 키체인 항목). 다른 OS 는 설정 값만 비우면 되므로 아무 일도 없다.
-pub fn forget() {
+pub fn forget_as(_name: &str) {
     #[cfg(target_os = "macos")]
-    kc_delete(KC_ITEM.0, KC_ITEM.1);
+    if let Some(i) = kc_item(_name) {
+        kc_delete(i.1, i.2);
+    }
 }
 
 /// Windows·macOS 가 아닌 OS: 암호화 수단이 없으므로 항상 None.
