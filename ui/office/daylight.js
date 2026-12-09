@@ -396,7 +396,7 @@ const OfficeDay = (() => {
     });
     // 밤에 켜지는 실내 천장 조명: 위에서 아래로 내리비추는 반구광 (책상·바닥·고양이 머리 윗면이 밝고, 옆면은 은은하게)
     const indoor = new BABYLON.HemisphericLight('indoorCeiling', new V3(0, 1, 0), scene);
-    indoor.diffuse = hex('#fff1dc'); indoor.groundColor = hex('#7a6a58'); indoor.specular = hex('#2a2620');
+    indoor.diffuse = hex('#ffdcae'); // 밤하늘빛·달빛(푸른 쪽)과 더해져 흰 바닥이 중성 흰색이 되게 따뜻한 쪽으로 indoor.groundColor = hex('#7a6a58'); indoor.specular = hex('#2a2620');
     indoor.intensity = 0;
     // 바깥 땅·길·나무·가로등에는 비추지 않음 (가구는 원점에 있는 원본의 인스턴스라 위치로 거르지 않고 바깥 것만 뺀다)
     const OUT = /^(ground|path|lawn|road|fCourt|loop|cloop|con|conE|pier|plank|post|canopy|mat$|tpl:pond|tpl:fountain|fountainJet|coping|tpl:tree|tpl:pine|tpl:bush|tpl:rock|tpl:flowers|tpl:bench|tpl:statue|tpl:lantern|tpl:streetLamp|tpl:gardenLight|tpl:upLight|outdoorLightPools|tpl:mound|tpl:bigTree)/i; // 천장 조명은 실내만 (길·잔교·정문 차양 등 바깥은 뺀다)
@@ -461,7 +461,7 @@ const OfficeDay = (() => {
       } else scene.fogMode = BABYLON.Scene.FOGMODE_NONE;
       if (pipe) pipe.imageProcessing.exposure = 0.88 + 0.04 * night;
       // 실내 간접조명
-      for (const p of pools) p.visibility = 0.32 * night + 0.06 * low;
+      for (const p of pools) p.visibility = 0.22 * night + 0.05 * low; // 흰 바닥이 날아가지 않게 약하게
       lampPools.forEach((p, i) => { if (!p) return; p.visibility = (LAMP_K[i] || 0.55) * night + 0.1 * low; }); // 바깥 등은 해 질 녘부터 켜짐
       const lit = Math.max(night, low * 0.5);
       if (fairy) { fairy.setEnabled(lit > 0.15); fairy.material.emissiveColor = hex('#ffd890').scale(0.6 + 0.4 * lit); }
@@ -476,7 +476,7 @@ const OfficeDay = (() => {
       coveMat.emissiveColor = hex('#ffcf8f').scale(0.25 + 0.75 * night);
       lineMat.emissiveColor = hex('#ffd9a3').scale(0.35 + 0.65 * Math.max(night, low * 0.6));
       for (const p of washes) p.visibility = 0.45 * night + 0.12 * low;
-      indoor.intensity = 0.9 * night + 0.1 * low; // 밤에 천장 조명 켜짐 (해 질 녘부터 조금씩)
+      indoor.intensity = 0.58 * night + 0.08 * low; // 밤에 천장 조명 켜짐 (해 질 녘부터 조금씩). 방 바닥이 오프화이트라 0.9 면 하얗게 날아간다
       // 화면 표시용
       const h = partsIn(d, loc().tz).hour;
       state.phase = night > 0.6 ? 'night' : low > 0.35 ? (h < 12 ? 'dawn' : 'dusk') : 'day';

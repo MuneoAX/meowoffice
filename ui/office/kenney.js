@@ -45,8 +45,8 @@ const Kenney = (() => {
     metalLight: ['white'],
     metalMedium: ['metal'],
     metalDark: ['dark'],
-    carpet: ['fabricBlue'],
-    carpetBlue: ['fabricBlue'],
+    carpet: ['fabric'],
+    carpetBlue: ['fabricGrey'],
     carpetWhite: ['white'],
     carpetDarker: ['rugDark'],
     plant: ['leaf'],
@@ -72,6 +72,31 @@ const Kenney = (() => {
    * 견본 캐시: 키(이름 + override JSON) → 숨긴 견본 메쉬를 담은 Promise.
    * @type {Map<string, Promise<BABYLON.Mesh>>}
    */
+  // 상판을 흰색으로 칠할 모델 (몸체·다리는 나무 그대로). 재질이 상판만 따로 나뉘어 있지 않아, 모델에서 가장 높은 수평면의 삼각형만 떼어 낸다 (splitTop)
+  const WHITE_TOP = new Set(['desk', 'table', 'tableRound', 'tableCoffee', 'tableCoffeeSquare', 'sideTable', 'kitchenBar', 'kitchenBarEnd', 'kitchenCabinet', 'kitchenCabinetDrawer', 'kitchenSink',
+    'bookcaseClosedWide', 'bookcaseClosedDoors', 'cabinetBed']);
+  /**
+   * 부품 m 에서 높이 yMax(세계 좌표)에 놓인 삼각형만 떼어 흰 상판 메시로 만든다. 없으면 null.
+   * @param {BABYLON.Scene} scene 장면
+   * @param {BABYLON.Mesh} m 부품 (세계 행렬 계산 끝난 것)
+   * @param {number} yMax 모델 맨 윗면 높이
+   * @returns {BABYLON.Mesh|null} 상판 메시
+   */
+  function splitTop(scene, m, yMax) {
+    const wm = m.getWorldMatrix(), pos = m.getVerticesData('position'), idx = m.getIndices();
+    const high = (i) => V3.TransformCoordinates(V3.FromArray(pos, i * 3), wm).y > yMax - 0.002;
+    const top = [], rest = [];
+    for (let i = 0; i < idx.length; i += 3) (high(idx[i]) && high(idx[i + 1]) && high(idx[i + 2]) ? top : rest).push(idx[i], idx[i + 1], idx[i + 2]);
+    if (!top.length || !rest.length) return null;
+    const t = m.clone(m.name + ':top');
+    t.makeGeometryUnique();
+    t.setIndices(top);
+    m.setIndices(rest);
+    t.material = OfficePalette.mat(scene, 'top');
+    t.computeWorldMatrix(true);
+    return t;
+  }
+
   const raw = new Map(); // name → Promise<Mesh> (숨긴 견본)
 
   /**
@@ -108,6 +133,10 @@ const Kenney = (() => {
     for (const m of parts) {
       m.material = remap(scene, m.material ? m.material.name : '_defaultMat', override);
       m.computeWorldMatrix(true);
+    }
+    if (WHITE_TOP.has(name)) {
+      const yMax = Math.max(...parts.map((m) => m.getBoundingInfo().boundingBox.maximumWorld.y));
+      parts.push(...parts.map((m) => splitTop(scene, m, yMax)).filter(Boolean));
     }
     let merged;
     if (parts.length === 1) {

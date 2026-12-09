@@ -10,6 +10,7 @@
  */
 // 개방형 사무실 (ㄷ자 건물 + 중정 + 공원).
 //   왼쪽 날개: 업무 책상 24자리(북쪽 8자리는 유리 가벽으로 나눈 상주 라인) / 본관(가장 안쪽): 토의실 · 로비와 대표실 · 라운지 / 오른쪽 날개: 서재 · 카페
+//   색: 방 바닥·벽은 오프화이트, 복도만 오크 널 마루. 가구는 나무 몸체 + 흰 상판(kenney.js WHITE_TOP), 천은 웜베이지·웜그레이, 초록은 화분만 (palette.js)
 //   별관(본관을 동쪽으로 늘인 곳 x 32~44): 카페·라운지 사이 복도를 그대로 이은 복도 + 북쪽 방 셋(탈의실 · 세탁실 · 수면실)
 //   탈의실은 옷장 화면의 입구 자리: 사물함 메시에 metadata.wardrobe = true, 고양이가 서는 자리는 종류 'dress' (byKind('dress') — dress-0·dress-1 사물함 앞, dress-mirror 거울 앞)
 //   중정: 사각 연못(대표실 앞, 배산임수) + 둘레 나무 데크 산책로 + 한가운데 분수대
@@ -405,6 +406,8 @@ const OpenOffice = (() => {
   });
   put('pottedPlant', 0.55, 0.55);
   put('pottedPlant', 0.55, 17.4);
+  // 초록 포인트: 흰 바닥·나무 가구 사이에 화분을 더 둔다 (업무실 동쪽 구석 둘, 본관 복도 벽 앞 셋, 서재·라운지·카페·세탁실 하나씩)
+  for (const [x, z] of [[8.05, 0.55], [8.05, 17.4], [2.2, 18.6], [6.5, 18.6], [28.5, 18.6], [29.6, 7.8], [21.4, 27.4], [31.45, 11.2], [36.45, 20.75]]) put('pottedPlant', x, z);
   // 서쪽 벽 낮은 수납장 (통로 선 사이)
   for (const z of [8.1, 8.9]) put('bookcaseOpenLow', 0.5, z, FACE.east);
   put('books', 0.5, 8.0, 0.3, 0.8);
@@ -597,7 +600,7 @@ const OpenOffice = (() => {
   // 방 안쪽: 탈의실 x 32.0~35.9 · 세탁실 x 36.1~39.9 · 수면실 x 40.1~43.8 (모두 z 20.3~27.8). 방마다 문에서 곧게 들어오는 통로 선 하나(LINES)
   for (const x of [36, 40, 43.45]) put('pottedPlant', x, 18.6); // 복도 남쪽 낮은 벽 앞
   // 탈의실: 북쪽 벽 사물함 줄 — 옷장 화면의 입구(create 가 isPickable·metadata.wardrobe 를 붙인다). 동쪽 화장대와 거울, 서쪽 긴 의자 둘
-  const LOCKERS = [32.7, 33.55, 34.4, 35.25].map((x) => put('bookcaseClosedDoors', x, 27.5, FACE.south, 0, { wood: ['rugDark'] }));
+  const LOCKERS = [32.7, 33.55, 34.4, 35.25].map((x) => put('bookcaseClosedDoors', x, 27.5, FACE.south));
   [33.55, 34.4].forEach((x, i) => spot(`dress-${i}`, 'dress', x, 26.7, FACE.north)); // 사물함 앞 (옷 갈아입는 자리)
   put('sideTable', 35.63, 23.6, FACE.west);
   put('bathroomMirror', 35.7, 23.6, FACE.west, 0.77);
@@ -1463,7 +1466,7 @@ const OpenOffice = (() => {
         boxAt(scene, 'note1', 0.3, 0.3, 0.01, -0.6, 1.5, -0.03, 'book3'),
         boxAt(scene, 'note2', 0.3, 0.3, 0.01, -0.2, 1.3, -0.03, 'book1'),
         boxAt(scene, 'note3', 0.3, 0.3, 0.01, 0.5, 1.45, -0.03, 'book4'),
-        boxAt(scene, 'line', 0.9, 0.02, 0.01, 0.4, 1.15, -0.03, 'fabricBlue'),
+        boxAt(scene, 'line', 0.9, 0.02, 0.01, 0.4, 1.15, -0.03, 'dark'),
         boxAt(scene, 'legL', 0.05, 0.9, 0.05, -1.0, 0, 0, 'metal'),
         boxAt(scene, 'legR', 0.05, 0.9, 0.05, 1.0, 0, 0, 'metal'),
       ]);
@@ -1726,7 +1729,7 @@ const OpenOffice = (() => {
       deck(0, 0, 0, 0.9); deck(-0.25, 1.0, 0, 0.55); deck(0.25, 1.6, 0.1, 0.5); deck(0, 0.6, -0.2, 0.45);
       const bed = BABYLON.MeshBuilder.CreateTorus('bed', { diameter: 0.4, thickness: 0.12, tessellation: 16 }, scene);
       bed.position.set(0.25, 1.68, 0.1);
-      bed.material = P.mat(scene, 'flowerPink');
+      bed.material = P.mat(scene, 'fabric');
       parts.push(bed);
       return merge('tpl:catTower', parts);
     },
@@ -1873,16 +1876,16 @@ const OpenOffice = (() => {
     zone('fMeet', 0.2, 20.1, 12, 27.8, 'floorMeet');
     zone('fLobby', 12, 20.1, 20.7, 27.8, 'floorCeo');
     zone('fLounge', 20.7, 20.1, 31.8, 27.8, 'floorLounge');
-    // 본관 복도: 데코타일 (회의실·로비·라운지 앞을 잇는 띠)
+    // 본관 복도: 내추럴 오크 널 마루 (회의실·로비·라운지 앞을 잇는 띠). 방 안은 오프화이트 바닥 — 복도만 나무 톤이라 길이 한눈에 읽힌다
     {
       const xa = 0.2, xb = ax - T, za = 18.1, zb2 = 20.1; // 별관 복도까지 한 띠
       const m = boxAt(scene, 'fHall', xb - xa, 0.014, zb2 - za, (xa + xb) / 2, 0, (za + zb2) / 2, 'tile');
-      m.material = P.tiles(scene, 'hall', xb - xa, zb2 - za, { tile: 0.6 });
+      m.material = P.tiles(scene, 'hall', xb - xa, zb2 - za, { plank: 'x' });
       add(m, false);
       // 양쪽 날개의 중정 쪽 복도 (ㄷ자)
       for (const [n, a, b] of [['hallL', 8.7, 9.8], ['hallR', 22.2, 23.5]]) {
         const w = boxAt(scene, n, b - a, 0.014, 17.9, (a + b) / 2, 0, 0.2 + 17.9 / 2, 'tile');
-        w.material = P.tiles(scene, n, b - a, 17.9, { tile: 0.6, seed: n.length * 3 });
+        w.material = P.tiles(scene, n, b - a, 17.9, { plank: 'z', seed: n.length * 3 });
         add(w, false);
       }
     }

@@ -26,23 +26,25 @@ const OfficePalette = (() => {
    * @type {Object<string, string>}
    */
   const COLORS = {
-    floor: '#d9b98f',
+    floor: '#e9e5dd',
     floorEdge: '#d8bd96',
     wall: '#f6f3f0',
     wallTop: '#e9e4df',
     wallBase: '#ebe6e1',
     glass: '#e3f0fa',
-    frame: '#c9ced8',
-    wood: '#e2c49b',
-    woodDark: '#b98f63',
+    frame: '#d2cfc9',
+    wood: '#d8b88b',
+    woodDark: '#b38d62',
     white: '#fbfaf8',
-    dark: '#3b3f4a',
+    dark: '#46433f',
     lampBody: '#2b2f38', lampBulb: '#fff1cf', screenOff: '#16181d',
-    metal: '#a7adb8',
+    metal: '#b5b1aa',
     screen: '#5d8fd8',
-    fabricBlue: '#7d9cc4',
+    fabric: '#d5c7b2', // 웜베이지 (의자·소파·이불)
+    fabricGrey: '#b3aba0', // 웜그레이 (쿠션)
+    top: '#f6f4ef', // 가구 상판 (kenney.js WHITE_TOP)
     fabricCream: '#efe6da',
-    rug: '#c9d6e6',
+    rug: '#d6cfc3',
     corridor: '#efebe7',
     facade: '#f7f5f3',
     facadeGlass: '#a9bfdc',
@@ -52,10 +54,10 @@ const OfficePalette = (() => {
     leafLight: '#8cc47f',
     slabEdge: '#d9d6df',
     slotEmpty: '#e1dde6',
-    floorRest: '#e4d9c8',
-    floorLounge: '#e2c9a6',
-    floorMeet: '#e3e0ea',
-    tile: '#f1ede6',
+    floorRest: '#e9e5dd',
+    floorLounge: '#ebe7e0',
+    floorMeet: '#e2e0db',
+    tile: '#e4e2dd',
     path: '#e9dfc9',
     pathEdge: '#d6c9ad',
     water: '#86bfe0',
@@ -73,27 +75,27 @@ const OfficePalette = (() => {
     flowerWilt: '#b48a72', // 가을 시든 꽃잎
     flowerWiltLight: '#cdb07c',
     leafWilt: '#a7a160', // 가을 시든 잎
-    floorCeo: '#cfa77a',
+    floorCeo: '#e5e1d8',
     courtPave: '#e6e0d2',
     nameplate: '#3b3f4a',
     gold: '#e0b65a',
     stampPad: '#7a2d2a',
     stampRed: '#d4483b',
-    rugBoss: '#b5463e',
-    rugBossDark: '#8f3530',
-    bossChair: '#7a3b33',
+    rugBoss: '#9c9182',
+    rugBossDark: '#817667',
+    bossChair: '#5e4b3b',
     hill: '#9cc785',
     rope: '#d8c09a',
     cardboard: '#d9b07c',
     tape: '#c99558',
     smoke: '#6f7480',
-    rugDark: '#a9bad0',
+    rugDark: '#c0b7a9',
     leaf: '#74b26d',
     leafDark: '#4f9150',
     pot: '#efe9e2',
     lampShade: '#fff4dc',
-    book1: '#e7a3a0', book2: '#8fb3d9', book3: '#f2cf8a', book4: '#a8cfa4', book5: '#b9a7d6',
-    art: '#b8d3e8',
+    book1: '#c8a58d', book2: '#b9b2a6', book3: '#e3d3ae', book4: '#8f8a80', book5: '#d8cfc2',
+    art: '#d5dbd9',
   };
 
   /**
@@ -143,11 +145,11 @@ const OfficePalette = (() => {
    * @param {string} name 텍스처·재질 이름에 붙일 구분 이름
    * @param {number} w 면의 가로(m)
    * @param {number} d 면의 세로(m)
-   * @param {TileOpts} [opts] tile, base, grout, seed
+   * @param {TileOpts} [opts] tile, base, grout, seed, plank('x'|'z': 그 방향으로 긴 널 마루)
    * @returns {BABYLON.StandardMaterial} 얼려 둔 타일 재질
    * @see hex
    */
-  function tiles(scene, name, w, d, { tile = 0.6, base = '#ece5d9', grout = '#cdc3b3', seed = 7 } = {}) {
+  function tiles(scene, name, w, d, { tile = 0.6, base = '#cba77a', grout = '#b08a5e', seed = 7, plank } = {}) {
     const N = 8, S = 512, px = S / N;
     const tex = new BABYLON.DynamicTexture('t_' + name, { width: S, height: S }, scene, true);
     const ctx = tex.getContext();
@@ -164,15 +166,16 @@ const OfficePalette = (() => {
       ctx.fillRect(i * px, j * px, px, px);
     }
     ctx.strokeStyle = grout;
-    ctx.lineWidth = 3;
+    ctx.lineWidth = plank ? 2 : 3;
     for (let i = 0; i <= N; i++) {
-      ctx.beginPath(); ctx.moveTo(i * px, 0); ctx.lineTo(i * px, S); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(0, i * px); ctx.lineTo(S, i * px); ctx.stroke();
+      if (plank !== 'x') { ctx.beginPath(); ctx.moveTo(i * px, 0); ctx.lineTo(i * px, S); ctx.stroke(); }
+      if (plank !== 'z') { ctx.beginPath(); ctx.moveTo(0, i * px); ctx.lineTo(S, i * px); ctx.stroke(); }
     }
     tex.update();
     tex.wrapU = tex.wrapV = BABYLON.Texture.WRAP_ADDRESSMODE;
-    tex.uScale = w / (N * tile);
-    tex.vScale = d / (N * tile);
+    // plank: 널 마루 — 'x' 면 x 방향으로 긴 널(1.2 × 0.16m), 'z' 면 z 방향. 널 끝은 선 없이 칸마다 다른 밝기로만 구분한다
+    tex.uScale = w / (N * (plank === 'x' ? 1.2 : plank === 'z' ? 0.16 : tile));
+    tex.vScale = d / (N * (plank === 'z' ? 1.2 : plank === 'x' ? 0.16 : tile));
     tex.anisotropicFilteringLevel = 8;
     const m = new BABYLON.StandardMaterial('m_tiles_' + name, scene);
     m.diffuseTexture = tex;
