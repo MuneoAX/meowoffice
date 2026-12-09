@@ -8,6 +8,7 @@
 //! - 같은 슬랙 앱을 PC 여러 대가 쓴다: 이 PC 세션의 스레드가 아니면 ack 만 하고 버린다. 놓친 글은 주인 PC 가 `catch_up` 으로 읽는다.
 //! - 로그 규칙: 글 본문·채널·사람 이름·토큰·`wss://` 주소(접속 티켓)를 남기지 않는다. 종류·개수·오류 코드만.
 
+use crate::permit::{ChatApproval, Permit};
 use crate::runner::{AgentEvent, Outcome, Runner};
 use crate::{config, i18n};
 use serde::{Deserialize, Serialize};
@@ -62,6 +63,8 @@ pub struct Live {
     /// 밀린 글을 마지막으로 확인한 시각(대화 창이 상태를 5초마다 다시 읽어도 슬랙은 드물게 부른다).
     checked: Option<Instant>,
     wait_said: bool,
+    /// 떠 있는 질문형 결재(permit id) — 그동안 스레드 답글은 그 질문의 '기타' 답이 된다.
+    ask: Option<String>,
 }
 
 /// 슬랙으로 보낼 것 하나.
@@ -71,6 +74,12 @@ pub enum Out {
     Say { channel: String, thread_ts: String, name: String, text: String, md: bool },
     /// 턴의 상태 메시지: `First` 는 새로 올리고, 그 뒤는 같은 글을 고쳐 쓴다.
     Status { channel: String, thread_ts: String, name: String, text: String, step: Step },
+    /// 결재 글(본문 + 버튼). 올린 글의 ts 는 보내기 스레드가 permit id 로 기억한다.
+    Ask { channel: String, thread_ts: String, name: String, permit: String, text: String, blocks: Value },
+    /// 결재가 닫힘: 결재 글의 버튼을 지우고 결과 한 줄을 붙인다(올린 적 없는 결재면 아무것도 안 한다).
+    Done { channel: String, permit: String, text: String },
+    /// 그 사람에게만 보이는 글.
+    Whisper { channel: String, thread_ts: String, user: String, text: String },
 }
 
 /// 상태 메시지의 단계(5.5).
@@ -235,6 +244,55 @@ pub fn outs(l: &Link, v: &mut Live, ev: &AgentEvent, now: Instant) -> Vec<Out> {
     }
 }
 
+/// 결재 본문 상한(전체는 데스크톱 카드에서 본다).
+const ASK_MAX: usize = 600;
+
+/// 결재 카드 사건 하나가 스레드에 만들 글(5.4, 순수). `p` = 열린 결재의 내용(`Open` 일 때만 쓴다).
+/// 수락/거절은 버튼, 질문형은 버튼 없이 '스레드 답글이 답' 안내(선택지 버튼은 아직 없다).
+pub fn approval(l: &Link, v: &mut Live, ev: &ChatApproval, p: Option<&Permit>) -> Vec<Out> {
+    let done = |id: &str, key: &'static str| vec![Out::Done { channel: l.channel.clone(), permit: id.into(), text: i18n::t(key).into() }];
+    match ev {
+        ChatApproval::Open { id, question } => {
+            let Some(p) = p else { return vec![] };
+            let body = if *question {
+                p.questions.as_array().into_iter().flatten().filter_map(|q| q["question"].as_str()).collect::<Vec<_>>().join("\n")
+            } else {
+                p.detail.clone()
+            };
+            let body = if body.chars().count() > ASK_MAX { format!("{}…", body.chars().take(ASK_MAX).collect::<String>()) } else { body };
+            let text = if *question {
+                v.ask = Some(id.clone());
+                i18n::tf("slack.post.ask_question", &[("body", &body)])
+            } else {
+                i18n::tf("slack.post.ask", &[("tool", &p.tool), ("body", &body)])
+            };
+            let btn = |label: &'static str, act: &str, style: &str| json!({ "type": "button", "text": { "type": "plain_text", "text": i18n::t(label) }, "style": style, "action_id": act, "value": button_value(id) });
+            let mut blocks = vec![json!({ "type": "section", "text": { "type": "plain_text", "text": text } })];
+            if !*question {
+                blocks.push(json!({ "type": "actions", "elements": [btn("slack.btn.allow", "allow", "primary"), btn("slack.btn.deny", "deny", "danger")] }));
+            }
+            vec![Out::Ask { channel: l.channel.clone(), thread_ts: l.thread_ts.clone(), name: l.name.clone(), permit: id.clone(), text, blocks: Value::Array(blocks) }]
+        }
+        ChatApproval::Closed { id, allow } => {
+            if v.ask.as_ref() == Some(id) {
+                v.ask = None;
+            }
+            done(id, match allow {
+                Some(true) => "slack.post.allowed",
+                Some(false) => "slack.post.denied",
+                None => "slack.post.elsewhere",
+            })
+        }
+        ChatApproval::TimedOut { id } => {
+            if v.ask.as_ref() == Some(id) {
+                v.ask = None;
+            }
+            done(id, "slack.post.timeout")
+        }
+        ChatApproval::Denied => vec![],
+    }
+}
+
 // ── 들어온 글 거르기(5.3) ───────────────────────────────────────────────────
 
 /// 슬랙 ts(`초.일련`)를 비교할 수 있는 값으로. 꼴이 다르면 None.
@@ -285,22 +343,50 @@ pub fn envelope(text: &str) -> Env {
     match (kind, v["envelope_id"].as_str()) {
         ("hello", _) => Env::Hello { connections: v["num_connections"].as_u64().unwrap_or(1) },
         ("disconnect", _) => Env::Disconnect { link_disabled: v["reason"] == "link_disabled" },
+        // 버튼(`interactive`)은 payload 자체가 내용이다
+        ("interactive", Some(id)) => Env::Event { id: id.into(), kind: kind.into(), event: v["payload"].clone() },
         (_, Some(id)) => Env::Event { id: id.into(), kind: kind.into(), event: v["payload"]["event"].clone() },
         _ => Env::Other,
     }
 }
 
-/// 결재 버튼 값(3단계 자리): `{실행 회차 표식}:{permit id}`. permit id 는 앱을 다시 켜면 `p1` 부터 다시 매겨지므로
+/// 결재 버튼 값: `{실행 회차 표식}:{permit id}`. permit id 는 앱을 다시 켜면 `p1` 부터 다시 매겨지므로
 /// 표식이 다른(지난 실행의) 버튼은 받지 않는다 — 옛 버튼이 오늘의 같은 번호 결재를 수락시키지 못하게.
-#[allow(dead_code)]
 pub fn button_value(permit: &str) -> String {
     format!("{}:{permit}", hub().boot)
 }
 
 /// `button_value` 의 반대. 이번 실행의 값이 아니면 None.
-#[allow(dead_code)]
 pub fn button_permit(value: &str) -> Option<&str> {
     value.strip_prefix(hub().boot.as_str())?.strip_prefix(':')
+}
+
+/// 결재 버튼 누름의 처리(5.4).
+#[derive(Debug, PartialEq)]
+pub enum Press<'a> {
+    /// 이 PC 세션의 스레드가 아님(다른 PC 의 결재) — ack 만.
+    Ignore,
+    /// 주인이 아닌 사람 — 그 사람에게만 안내.
+    NotOwner,
+    /// 지난 실행의 버튼 — "이미 처리된 요청".
+    Stale,
+    /// 이 결재에 수락(true)·거절로 답한다(이미 끝났으면 "이미 처리된 요청").
+    Answer(&'a str, bool),
+}
+
+/// 버튼 누름(`block_actions`)을 해석한다(순수). `ours` = 누른 글이 이 PC 세션의 스레드에 있는지.
+pub fn press<'a>(p: &'a Value, ours: bool, owner: &str) -> Press<'a> {
+    if !ours {
+        return Press::Ignore;
+    }
+    if owner.is_empty() || p["user"]["id"].as_str() != Some(owner) {
+        return Press::NotOwner;
+    }
+    let a = &p["actions"][0];
+    match button_permit(a["value"].as_str().unwrap_or("")) {
+        Some(id) => Press::Answer(id, a["action_id"] == "allow"),
+        None => Press::Stale,
+    }
 }
 
 // ── 공용 상태 ───────────────────────────────────────────────────────────────
@@ -450,11 +536,14 @@ fn api(token: &str, method: &str, form: &[(&str, &str)]) -> Result<Value, ApiErr
     r
 }
 
-/// 글 하나를 올린다(게시 이름 `[Meowffice] <고양이 이름>`, 링크 미리보기 끔). 반환: (채널 id, 글 ts).
-fn post(token: &str, channel: &str, thread_ts: &str, name: &str, text: &str, md: bool) -> Result<(String, String), ApiErr> {
+/// 글 하나를 올린다(게시 이름 `[Meowffice] <고양이 이름>`, 링크 미리보기 끔). `blocks` 가 비지 않으면 Block Kit(그때 `text` 는 알림용). 반환: (채널 id, 글 ts).
+fn post(token: &str, channel: &str, thread_ts: &str, name: &str, text: &str, md: bool, blocks: &str) -> Result<(String, String), ApiErr> {
     let user = if name.is_empty() { "Meowffice".to_string() } else { format!("[Meowffice] {name}") };
     let mut form = vec![("channel", channel), ("username", user.as_str()), ("icon_emoji", ":cat:"), ("unfurl_links", "false"), ("unfurl_media", "false")];
     form.push((if md { "markdown_text" } else { "text" }, text));
+    if !blocks.is_empty() {
+        form.push(("blocks", blocks));
+    }
     if !thread_ts.is_empty() {
         form.push(("thread_ts", thread_ts));
     }
@@ -466,6 +555,7 @@ fn post(token: &str, channel: &str, thread_ts: &str, name: &str, text: &str, md:
 fn run_sender() {
     let h = hub();
     let mut status: HashMap<String, String> = HashMap::new(); // 스레드 → 이번 턴 상태 메시지 ts
+    let mut asks: HashMap<String, (String, String, String)> = HashMap::new(); // permit id → 결재 글 (채널, ts, 본문). 재시작하면 결재도 사라진다
     let mut wait = 1;
     loop {
         let (job, tok) = {
@@ -478,13 +568,30 @@ fn run_sender() {
             }
         };
         let r = match &job {
-            Out::Say { channel, thread_ts, name, text, md } => post(&tok, channel, thread_ts, name, text, *md).map(|_| ()),
+            Out::Say { channel, thread_ts, name, text, md } => post(&tok, channel, thread_ts, name, text, *md, "").map(|_| ()),
             Out::Status { channel, thread_ts, name, text, step } => match status.get(thread_ts).filter(|_| *step != Step::First) {
                 Some(ts) => api(&tok, "chat.update", &[("channel", channel), ("ts", ts), ("text", text)]).map(|_| ()),
-                None => post(&tok, channel, thread_ts, name, text, false).map(|(_, ts)| {
+                None => post(&tok, channel, thread_ts, name, text, false, "").map(|(_, ts)| {
                     status.insert(thread_ts.clone(), ts);
                 }),
             },
+            Out::Ask { channel, thread_ts, name, permit, text, blocks } => post(&tok, channel, thread_ts, name, text, false, &blocks.to_string()).map(|(ch, ts)| {
+                asks.insert(permit.clone(), (ch, ts, text.clone()));
+            }),
+            Out::Done { permit, text, .. } => match asks.get(permit).cloned() {
+                // 버튼을 지우고 결과 한 줄 + 원래 본문으로 바꾼다(plain_text 라 본문의 특수 문자를 그대로 보인다)
+                Some((ch, ts, body)) => {
+                    let all = format!("{text}\n{body}");
+                    let blocks = json!([{ "type": "section", "text": { "type": "plain_text", "text": all } }]).to_string();
+                    let r = api(&tok, "chat.update", &[("channel", &ch), ("ts", &ts), ("text", &all), ("blocks", &blocks)]).map(|_| ());
+                    if !matches!(r, Err(ApiErr::Net | ApiErr::Auth | ApiErr::Rate(_))) {
+                        asks.remove(permit);
+                    }
+                    r
+                }
+                None => Ok(()),
+            },
+            Out::Whisper { channel, thread_ts, user, text } => api(&tok, "chat.postEphemeral", &[("channel", channel), ("thread_ts", thread_ts), ("user", user), ("text", text)]).map(|_| ()),
         };
         let pause = match r {
             Ok(()) => {
@@ -600,6 +707,8 @@ fn pump(ws: &mut Ws, rt: &Arc<Runner>, seen: u64, sm: &mut ConnSm) -> Option<Con
                 }
                 if kind == "events_api" && event["type"] == "message" {
                     inbound(rt, &event);
+                } else if kind == "interactive" && event["type"] == "block_actions" {
+                    action(rt, &event);
                 } else {
                     log::debug!("슬랙 이벤트 무시: 종류 {kind}");
                 }
@@ -862,7 +971,7 @@ pub fn link(rt: &Arc<Runner>, key: &str, channel: &str, name: &str) -> Result<()
     };
     let name: String = name.trim().chars().take(40).collect();
     let text = i18n::tf("slack.post.hello", &[("name", &name), ("svc", svc), ("folder", &folder)]);
-    let (channel, ts) = post(&tok, &target, "", &name, &text, false).map_err(code)?;
+    let (channel, ts) = post(&tok, &target, "", &name, &text, false, "").map_err(code)?;
     log::debug!("슬랙 스레드 열림: DM {}", channel.starts_with('D'));
     if let Some(s) = rt.sessions.lock().unwrap().get_mut(key) {
         s.slack = Some(Link { channel, thread_ts: ts.clone(), last_ts: ts, name });
@@ -912,6 +1021,24 @@ fn inbound(rt: &Arc<Runner>, ev: &Value) {
         return;
     }
     let owner = status().owner;
+    // 질문형 결재가 떠 있으면 주인의 답글이 그 질문의 '기타' 답이 된다(결재는 주인만). 그 사이 닫혔으면 보통 글로 받는다
+    let ask = {
+        let g = rt.sessions.lock().unwrap();
+        g.get(&key).and_then(|ses| Some((ses.slack_live.ask.clone()?, accept(ev, ses.slack.as_ref()?, &owner)?)))
+    };
+    if let Some((id, (ts, text))) = ask.filter(|_| !owner.is_empty() && s("user") == owner) {
+        let ok = decide(&id, true, Some(&text));
+        log::debug!("슬랙 답글 → 질문 결재 {id} 의 답: 전달 {ok}");
+        if ok {
+            if let Some(l) = rt.sessions.lock().unwrap().get_mut(&key).and_then(|ses| ses.slack.as_mut()) {
+                if newer(&ts, &l.last_ts) {
+                    l.last_ts = ts;
+                }
+            }
+            rt.persist(&key);
+            return;
+        }
+    }
     {
         let mut g = rt.sessions.lock().unwrap();
         let Some(ses) = g.get_mut(&key) else { return };
@@ -937,6 +1064,45 @@ fn inbound(rt: &Arc<Runner>, ev: &Value) {
         }
     }
     drain(rt, &key);
+}
+
+/// 떠 있는 결재 하나의 내용(결재 글을 만들 때).
+pub fn permit(id: &str) -> Option<Permit> {
+    hub().app.get()?.state::<crate::AppState>().permits.lock().unwrap().visible().into_iter().find(|p| p.id == id)
+}
+
+/// 결재에 답한다(카드의 `answer_permit` 과 같은 길 — 대기 쪽이 깨어나 카드도 닫힌다). `reply` 가 있으면 질문마다 그 글을 '기타' 답으로.
+/// 이미 끝난 결재면 false.
+fn decide(id: &str, allow: bool, reply: Option<&str>) -> bool {
+    let Some(app) = hub().app.get() else { return false };
+    let answers = reply.and_then(|r| {
+        let p = permit(id)?;
+        Some(Value::Object(p.questions.as_array()?.iter().filter_map(|q| q["question"].as_str()).map(|q| (q.to_string(), json!(r))).collect()))
+    });
+    app.state::<crate::AppState>().permits.lock().unwrap().answer(id, allow, answers)
+}
+
+/// 소켓으로 온 결재 버튼 누름(`block_actions`). ack 는 이미 했다.
+fn action(rt: &Arc<Runner>, p: &Value) {
+    let channel = p["channel"]["id"].as_str().unwrap_or("");
+    let thread = p["message"]["thread_ts"].as_str().unwrap_or("");
+    let ours = rt.slack_find(channel, thread).is_some();
+    let owner = status().owner;
+    let whisper = |key: &'static str| enqueue(Out::Whisper { channel: channel.into(), thread_ts: thread.into(), user: p["user"]["id"].as_str().unwrap_or("").into(), text: i18n::t(key).into() });
+    let got = press(p, ours, &owner);
+    log::debug!("슬랙 결재 버튼: 이 PC 스레드 {ours}, 주인 정함 {} → {got:?}", !owner.is_empty());
+    match got {
+        Press::Ignore => {}
+        Press::NotOwner => whisper("slack.post.owner_only"),
+        Press::Stale => whisper("slack.post.stale"),
+        Press::Answer(id, allow) => {
+            let ok = decide(id, allow, None);
+            log::info!("권한 요청 {id}: 슬랙에서 {} ({})", if allow { "수락" } else { "거절" }, if ok { "전달됨" } else { "이미 끝난 요청" });
+            if !ok {
+                whisper("slack.post.stale");
+            }
+        }
+    }
 }
 
 /// 대기 줄의 글을 한 턴으로 묶어 세션에 넣는다(대화가 쉬고 있을 때만). 턴이 끝날 때와 5초마다 다시 부른다.
@@ -1177,7 +1343,7 @@ mod tests {
         let (l, mut v, t0) = (link(), Live::default(), Instant::now());
         let at = |s: u64| t0 + Duration::from_secs(s);
         let tool = AgentEvent::ToolStart { item: "i".into(), kind: ToolKind::Command, title: "npm test".into(), detail: "비밀 경로".into() };
-        let kinds = |o: &[Out]| o.iter().map(|x| match x { Out::Say { md, .. } => if *md { "answer" } else { "say" }, Out::Status { step, .. } => match step { Step::First => "first", Step::Mid => "mid", Step::Last => "last" } }).collect::<Vec<_>>();
+        let kinds = |o: &[Out]| o.iter().map(|x| match x { Out::Say { md, .. } => if *md { "answer" } else { "say" }, Out::Status { step, .. } => match step { Step::First => "first", Step::Mid => "mid", Step::Last => "last" }, _ => "other" }).collect::<Vec<_>>();
 
         // 데스크톱에서 친 글: 스레드에 따라 올리고 상태 메시지를 새로 올린다
         let o = outs(&l, &mut v, &AgentEvent::UserMessage { id: "u1".into(), text: "빌드해 줘".into() }, at(0));
@@ -1253,7 +1419,8 @@ mod tests {
         assert_eq!(envelope(r#"{"type":"disconnect","reason":"link_disabled"}"#), Env::Disconnect { link_disabled: true });
         let e = envelope(r#"{"type":"events_api","envelope_id":"e1","payload":{"event":{"type":"message","text":"x"}}}"#);
         assert_eq!(e, Env::Event { id: "e1".into(), kind: "events_api".into(), event: json!({ "type": "message", "text": "x" }) });
-        assert!(matches!(envelope(r#"{"type":"interactive","envelope_id":"e2","payload":{}}"#), Env::Event { kind, .. } if kind == "interactive"));
+        let e = envelope(r#"{"type":"interactive","envelope_id":"e2","payload":{"type":"block_actions"}}"#);
+        assert_eq!(e, Env::Event { id: "e2".into(), kind: "interactive".into(), event: json!({ "type": "block_actions" }) });
         assert_eq!(envelope("깨진 글"), Env::Other);
     }
 
@@ -1272,6 +1439,50 @@ mod tests {
         assert_eq!(button_permit(&button_value("p3")), Some("p3"));
         assert_eq!(button_permit("p3"), None);
         assert_eq!(button_permit("0123456789abcdef:p3"), None);
+    }
+
+    /// 5.4: 버튼 누름 — 다른 PC 스레드·주인 아님·옛 버튼·수락/거절.
+    #[test]
+    fn button_press() {
+        let p = |user: &str, value: &str, act: &str| json!({ "type": "block_actions", "user": { "id": user }, "actions": [{ "action_id": act, "value": value }] });
+        let now = button_value("p2");
+        assert_eq!(press(&p("U1", &now, "allow"), false, "U1"), Press::Ignore, "이 PC 세션의 스레드가 아님");
+        assert_eq!(press(&p("U2", &now, "allow"), true, "U1"), Press::NotOwner);
+        assert_eq!(press(&p("U1", &now, "allow"), true, ""), Press::NotOwner, "주인을 아직 안 정함");
+        assert_eq!(press(&p("U1", "oldrun:p2", "allow"), true, "U1"), Press::Stale, "지난 실행의 버튼");
+        assert_eq!(press(&p("U1", &now, "allow"), true, "U1"), Press::Answer("p2", true));
+        assert_eq!(press(&p("U1", &now, "deny"), true, "U1"), Press::Answer("p2", false));
+    }
+
+    /// 5.4: 결재 카드 사건 → 결재 글(버튼·600자) → 닫힘 결과.
+    #[test]
+    fn approval_posts() {
+        i18n::set(i18n::Lang::Ko);
+        let (l, mut v) = (link(), Live::default());
+        let permit = |kind: &'static str, detail: String, questions: Value| Permit { id: "p1".into(), kind, provider: "claude", project: String::new(), tool: "Bash".into(), detail, description: String::new(), created_at: String::new(), questions, session: "s".into(), tool_input: Value::Null };
+        let open = |q| ChatApproval::Open { id: "p1".into(), question: q };
+        assert!(approval(&l, &mut v, &open(false), None).is_empty(), "결재가 이미 사라짐");
+
+        let o = approval(&l, &mut v, &open(false), Some(&permit("tool", "가".repeat(700), Value::Null)));
+        let Out::Ask { text, blocks, permit: id, thread_ts, .. } = &o[0] else { panic!("{o:?}") };
+        assert_eq!((id.as_str(), thread_ts.as_str()), ("p1", "100.000100"));
+        assert!(text.contains("Bash") && text.contains(&format!("{}…", "가".repeat(600))) && !text.contains(&"가".repeat(601)));
+        let btns = blocks[1]["elements"].as_array().unwrap();
+        assert_eq!(btns.iter().map(|b| (b["action_id"].as_str().unwrap(), button_permit(b["value"].as_str().unwrap()))).collect::<Vec<_>>(), [("allow", Some("p1")), ("deny", Some("p1"))]);
+        assert!(v.ask.is_none());
+        let done = |o: Vec<Out>| match &o[..] { [Out::Done { permit, text, .. }] if permit == "p1" => text.clone(), x => panic!("{x:?}") };
+        assert!(done(approval(&l, &mut v, &ChatApproval::Closed { id: "p1".into(), allow: Some(true) }, None)).contains("수락"));
+        assert!(done(approval(&l, &mut v, &ChatApproval::Closed { id: "p1".into(), allow: Some(false) }, None)).contains("거절"));
+        assert!(done(approval(&l, &mut v, &ChatApproval::Closed { id: "p1".into(), allow: None }, None)).contains("다른 곳"));
+        assert!(done(approval(&l, &mut v, &ChatApproval::TimedOut { id: "p1".into() }, None)).contains("시간"));
+
+        // 질문형: 버튼 없이 질문을 올리고, 닫힐 때까지 스레드 답글을 답으로 받는다
+        let o = approval(&l, &mut v, &open(true), Some(&permit("question", String::new(), json!([{ "question": "어디까지?" }]))));
+        assert!(matches!(&o[..], [Out::Ask { text, blocks, .. }] if text.contains("어디까지?") && blocks.as_array().unwrap().len() == 1));
+        assert_eq!(v.ask.as_deref(), Some("p1"));
+        approval(&l, &mut v, &ChatApproval::Closed { id: "p1".into(), allow: Some(true) }, None);
+        assert!(v.ask.is_none());
+        assert!(approval(&l, &mut v, &ChatApproval::Denied, None).is_empty());
     }
 
     #[test]

@@ -1387,9 +1387,14 @@ impl Runner {
     /// 승인 카드 수명 사건(`permit::Host::chat_approval` 이 호출). `sid` = 서비스 세션 id.
     pub fn on_approval(self: &Arc<Self>, sid: &str, ev: permit::ChatApproval) {
         use permit::ChatApproval as A;
+        // 결재 내용은 세션 잠금 밖에서 읽는다(결재 목록 잠금과 겹쳐 쥐지 않게)
+        let permit = if let A::Open { id, .. } = &ev { slack::permit(id) } else { None };
         let acts = {
             let mut g = self.sessions.lock().unwrap();
             let Some(s) = g.values_mut().find(|s| s.id == sid) else { return };
+            if let Some(l) = &s.slack {
+                slack::approval(l, &mut s.slack_live, &ev, permit.as_ref()).into_iter().for_each(slack::enqueue);
+            }
             match ev {
                 A::Open { id, question } => {
                     s.approvals.insert(id.clone());
@@ -1397,7 +1402,7 @@ impl Runner {
                     self.emit_in(s, AgentEvent::Approval { permit: id, question });
                     a
                 }
-                A::Closed { id } => {
+                A::Closed { id, .. } => {
                     let had = s.approvals.remove(&id);
                     if had {
                         self.emit_in(s, AgentEvent::ApprovalDone { permit: id });

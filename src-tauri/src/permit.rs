@@ -191,8 +191,8 @@ pub trait Host: Send + Sync + 'static {
 pub enum ChatApproval {
     /// 카드가 떴다(`question` = 질문형).
     Open { id: String, question: bool },
-    /// 카드가 닫혔다(응답·다른 곳에서 처리·연결 종료).
-    Closed { id: String },
+    /// 카드가 닫혔다(응답·다른 곳에서 처리·연결 종료). `allow` = 수락·거절(다른 곳에서 처리됐으면 None).
+    Closed { id: String, allow: Option<bool> },
     /// 대기 한도를 넘겨 닫혔다.
     TimedOut { id: String },
     /// 무인(예약) 턴이라 카드 없이 바로 거절했다.
@@ -267,7 +267,8 @@ pub fn wait_outcome<H: Host>(host: &H, permit: Permit, wait: Duration, cancelled
         host.changed();
     }
     if chat {
-        host.chat_approval(&session, if why == Waited::TimedOut { ChatApproval::TimedOut { id } } else { ChatApproval::Closed { id } });
+        let allow = decision.as_ref().map(|d| matches!(d, Decision::Allow(_)));
+        host.chat_approval(&session, if why == Waited::TimedOut { ChatApproval::TimedOut { id } } else { ChatApproval::Closed { id, allow } });
     }
     (decision, why)
 }
@@ -1007,7 +1008,7 @@ mod tests {
             (gate == "g1").then(|| ("conv1".to_string(), std::env::temp_dir(), Mode::Ask))
         }
         fn agy_gate_denied(&self, _gate: &str, kill: bool) {
-            self.events.lock().unwrap().push(ChatApproval::Closed { id: format!("denied kill={kill}") });
+            self.events.lock().unwrap().push(ChatApproval::Closed { id: format!("denied kill={kill}"), allow: None });
         }
         fn chat_resident(&self, _session: &str) -> Option<bool> {
             self.resident
@@ -1064,7 +1065,7 @@ mod tests {
         let out = post_gate(host.clone(), "chat-pretool", "g1", r#"{"conversationId":"conv1","toolCall":{"name":"run_command","args":{"CommandLine":"echo hi"}}}"#);
         t.join().unwrap();
         assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["decision"], "deny");
-        assert!(host.events.lock().unwrap().iter().any(|e| *e == ChatApproval::Closed { id: "denied kill=false".into() }));
+        assert!(host.events.lock().unwrap().iter().any(|e| *e == ChatApproval::Closed { id: "denied kill=false".into(), allow: None }));
     }
 
     /// 문지기 머리글을 붙여 agy 채팅 훅 요청을 `handle` 에 보낸다.
