@@ -603,6 +603,7 @@
     gauge: '<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>',
     menu: '<path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/>',
     help: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
+    cat: '<path d="M12 5c.67 0 1.35.09 2 .26 1.78-2 5.03-2.84 6.42-2.26 1.4.58-.42 7-.42 7 .57 1.07 1 2.24 1 3.44C21 17.9 16.97 21 12 21s-9-3-9-7.56c0-1.25.5-2.4 1-3.44 0 0-1.89-6.42-.5-7 1.39-.58 4.72.23 6.5 2.23A9.04 9.04 0 0 1 12 5Z"/><path d="M8 14v.5"/><path d="M16 14v.5"/><path d="M11.25 16.25h1.5L12 17l-.75-.75Z"/>',
     bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
     sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
     moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
@@ -2352,7 +2353,7 @@
     }
     window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && settings.isOpen()) settings.close(); });
   } catch (e) { console.warn('설정 화면 준비 실패', e); }
-  // ☰ 메뉴(막대 맨 오른쪽): 밖에는 설정·업데이트·전체 화면만 두고(오류 제보는 아래 상태 바 맨 오른쪽), 결재함·간식·소리·화질·알림·도움말은 이 팝오버 안에 (아이콘 + 이름)
+  // ☰ 메뉴(막대 맨 오른쪽): 밖에는 업무 현황·최근 알림(panel.js 팝오버 단추)·설정·업데이트·전체 화면만 두고(오류 제보는 아래 상태 바 맨 오른쪽), 결재함·간식·소리·화질·도움말은 이 팝오버 안에 (아이콘 + 이름)
   const topBar = document.querySelector('.topbar');
   if (topBar) {
     const menuBtn = document.createElement('button');
@@ -2366,8 +2367,6 @@
     menu.hidden = true;
     const hudEl = document.getElementById('hud');
     if (hudEl) menu.appendChild(hudEl);
-    const bell = topBar.querySelector('.h-bell');
-    if (bell) menu.appendChild(bell);
     const helpBox = document.createElement('div');
     helpBox.className = 'tm-help';
     helpBox.innerHTML = `<div class="tm-h">${svg('help')}<span data-i18n="office.menu.help"></span></div>`
@@ -2389,7 +2388,7 @@
     });
     document.addEventListener('click', (e) => { if (!menu.hidden && !menu.contains(e.target)) setOpen(false); });
     window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.hidden) setOpen(false); });
-    // 안쪽에 빨간 배지(결재 대기·새 알림)가 있으면 ☰ 에 점
+    // 안쪽에 빨간 배지(결재 대기)가 있으면 ☰ 에 점
     const dot = menuBtn.querySelector('.dot');
     const syncDot = () => { dot.hidden = !menu.querySelector('.bad:not([hidden])'); };
     new MutationObserver(syncDot).observe(menu, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden'] });

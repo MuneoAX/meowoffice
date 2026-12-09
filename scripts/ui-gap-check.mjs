@@ -126,11 +126,12 @@ const click = (p, sel, text) => (text ? p.locator(sel, { hasText: text }) : p.lo
 /** 장면: [이름, 주소, 가짜 Tauri 옵션, 여는 순서(p, check) — check(이름) 을 부를 때마다 그 화면을 검사한다] */
 const SCENES = [
   ['office', OFFICE, {}, async (p, check) => {
-    await check('widgets');
+    await check('closed'); // 팝오버는 모두 닫힌 채 시작한다
     await click(p, '.sb-ov'); await check('overview');
-    await p.keyboard.press('Escape');
-    await click(p, '.cat-row'); await p.waitForTimeout(600); await check('cat-card');
+    await click(p, '.tb-alerts'); await p.waitForTimeout(300); await check('alerts'); // 위쪽 종 단추 → 최근 알림 팝오버(현황은 닫힌다)
     await click(p, '.al-reply'); await check('alert-reply'); // 최근 알림 행의 답장 입력칸
+    await click(p, '.tb-cats'); await p.waitForTimeout(300); await check('cats'); // 위쪽 고양이 단추 → 업무 현황 팝오버
+    await click(p, '.cat-row'); await p.waitForTimeout(600); await check('cat-card'); // 고르면 팝오버는 닫히고 도크가 열린다
   }],
   ['wardrobe', OFFICE, {}, async (p, check) => { // 고양이를 고르고 머리 위 [옷장] 단추 → 산 옷·살 수 있는 옷·간식이 모자란 옷, 입어 보기, 사기 확인
     await click(p, '.cat-row'); await p.waitForTimeout(600);

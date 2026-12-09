@@ -73,7 +73,7 @@ const OfficeTour = (() => {
       text: 'tour.cat.text',
     },
     {
-      target: '.wg[data-id="cats"]', // 옮겨도 따라가도록 카드 기준
+      target: '.topbar .tb-cats', // 업무 현황은 위쪽 단추로 여는 팝오버
       title: 'tour.cats.title',
       text: 'tour.cats.text',
     },
@@ -299,7 +299,7 @@ const OfficeTour = (() => {
     const pad = 8;
     hole.style.cssText = `left:${r.left - pad}px;top:${r.top - pad}px;width:${r.width + pad * 2}px;height:${r.height + pad * 2}px;`;
     // 말풍선: 오른쪽 → 왼쪽 → 아래 → 위 중 들어가는 쪽
-    const cw = 360, ch = card.offsetHeight || 220, m = 18;
+    const cw = 408, ch = card.offsetHeight || 220, m = 18; // cw = 카드 바깥 너비(안쪽 여백 포함) — 안쪽 너비(360)로 재면 왼쪽에 놓인 카드가 밝힌 단추를 48px 덮는다
     const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
     // 쪽은 단계마다 한 번만 정해 말풍선이 좌우로 튀지 않게 (고양이를 따라가면 결국 화면 가운데에 오므로 가운데 기준)
     if (!side) {
@@ -313,7 +313,7 @@ const OfficeTour = (() => {
     else { x = cx - cw / 2; y = r.top - m - ch; }
     x = Math.max(12, Math.min(innerWidth - cw - 12, x));
     y = Math.max(12, Math.min(innerHeight - ch - 12, y));
-    card.style.cssText = `left:${x}px;top:${y}px;width:${cw}px;`;
+    card.style.cssText = `left:${x}px;top:${y}px;width:${cw}px;box-sizing:border-box;`;
     card.dataset.side = side;
   }
 

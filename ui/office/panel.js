@@ -1,11 +1,11 @@
 /**
  * @file 사무실 위 화면 구성 (시안: design/AI 코딩 에이전트 가상 오피스 대시보드.png).
  * - 왼쪽: 현황(활성 세션 수 + 추이, 사용 한도 고리·막대, 프로젝트별 세션 수)
- * - 오른쪽 위: 연결 상태 점 · 날짜·시각 · 결재/간식/소리/화질/전체 화면 · 오른쪽: 업무 현황(고양이마다 지금 하는 일), 최근 알림
+ * - 오른쪽 위: 연결 상태 점 · 날짜·시각 · 업무 현황 단추(고양이마다 지금 하는 일) · 최근 알림 단추 · 설정/업데이트/전체 화면/☰
  * - 왼쪽 아래: 고른 고양이 상세 · 오른쪽 아래: 확대 막대(office.js, 확대했을 때만)
- * 밝은 반투명 카드. 카드 머리를 누르면 접고 펼침(기억함). 데이터는 office.js 가 update() 로 넣는다.
+ * 현황·업무 현황·최근 알림은 단추로 여는 팝오버다(늘 닫힌 채 시작, 한 번에 하나만 — setPop). 데이터는 office.js 가 update() 로 넣는다.
  * 공개 API: OfficePanel.{ init(stage, opts), overButton() (상태 바에 붙일 '현황' 단추), useCells() (그 옆 서비스별 사용률 칸), update(data), select(id), unselect(), resetLayout(), alertsVisible(), onUsage(fn) }.
- * 카드 위치·접힘·탭은 localStorage(office.layout · office.collapsed · office.overTab)에 저장.
+ * 고른 고양이 카드·대화 도크 위치와 탭은 localStorage(office.layout · office.overTab · office.workTab)에 저장.
  */
 /**
  * @typedef {Object} PanelOpen
@@ -59,7 +59,7 @@
  * @property {function(string):void} [onFocus] 고양이 행 클릭(고양이 id)
  * @property {function():void} [onUnselect] 상세 닫기
  * @property {function(PanelOpen):void} [onOpen] 세션·알림 열기
- * @property {function():void} [onAlertsShown] 최근 알림이 펼쳐져 보임
+ * @property {function():void} [onAlertsShown] 최근 알림 팝오버가 열림
  * @property {function(?string):void} [onChat] 고양이를 고름(고양이 id)·해제(null): 채팅 도크 열기·닫기. 주면 상세 카드 대신 도크를 쓴다
  * @property {function(PanelCat, string, {logo: string, chip: string}):void} [onInfo] 도크 '정보' 탭에 넣을 본문 HTML(고른 고양이, 본문, 로고·상태 칩 HTML)
  * @property {function():({time?: Date, tz?: string, place?: string, phase?: string, label?: string}|null)} [clock] 오피스 시계·낮밤 정보
@@ -103,7 +103,6 @@ const OfficePanel = (() => {
   const PROJ_COLORS = ['#f0a35e', '#5b8def', '#d9b44a', '#7a6ff0', '#4fb08a', '#e0708f'];
 
   let root, onFocus = () => {}, onUnselect = () => {}, onOpen = () => {}, onAlertsShown = () => {}, clockFn = null, onUsage = () => {}, onChat = () => {}, onInfo = () => {}, onTeam = () => {}, docked = false;
-  const collapsed = (() => { try { return JSON.parse(localStorage.getItem('office.collapsed') || '{}'); } catch (e) { return {}; } })();
   const history = []; // 활성 세션 수 추이 (1분마다)
   let lastSample = 0;
   let selected = null;
@@ -114,26 +113,34 @@ const OfficePanel = (() => {
   let overTab = (() => { try { return okTab(localStorage.getItem('office.overTab') || 'all'); } catch (e) { return 'all'; } })();
 
   /**
-   * 접고 펼 수 있는 카드(.wg) 요소 만들기.
-   * 머리·본문 틀을 만들고, 머리를 누르면 접힘 상태를 토글해 localStorage(office.collapsed)에 저장. 최근 알림이 펼쳐지면 onAlertsShown 호출.
+   * 팝오버 카드(.wg) 요소 만들기 — 닫힌 채로. 머리(아이콘·제목·숫자)와 본문 틀.
    * @param {string} id 카드 id("over"|"cats"|"alerts")
-   * @param {string} title 머리 제목(HTML)
-   * @param {string} [icon] 머리 아이콘(HTML)
+   * @param {string} title 머리 제목의 번역 키
+   * @param {string} icon 머리 아이콘(HTML)
+   * @param {string} cls 자리 클래스("ov-pop" 상태 바 위 | "top-pop" 위쪽 단추 아래)
    * @returns {HTMLElement} <section class="wg">
-   * @see init, dragCard
+   * @see init, setPop
    */
-  function card(id, title, icon) {
+  function card(id, title, icon, cls) {
     const el = document.createElement('section');
-    el.className = 'wg' + (collapsed[id] ? ' closed' : '');
-    el.dataset.id = id;
-    el.innerHTML = `<header><span class="wg-ic">${icon || ''}</span><span class="wg-t" data-i18n="${title}">${t(title)}</span><span class="wg-n"></span><span class="wg-x" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m7 10 5 5 5-5"/></svg></span></header><div class="wg-b"></div>`;
-    el.querySelector('header').onclick = () => {
-      el.classList.toggle('closed');
-      collapsed[id] = el.classList.contains('closed');
-      try { localStorage.setItem('office.collapsed', JSON.stringify(collapsed)); } catch (e) { /* 저장 못 해도 동작 */ }
-      if (id === 'alerts' && !collapsed[id]) onAlertsShown();
-    };
+    el.className = 'wg ' + cls; el.id = id + 'Pop'; el.dataset.id = id; el.hidden = true; el.tabIndex = -1;
+    el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', t(title)); el.setAttribute('data-i18n-aria-label', title);
+    el.innerHTML = `<header><span class="wg-ic">${icon}</span><span class="wg-t" data-i18n="${title}">${t(title)}</span><span class="wg-n"></span></header><div class="wg-b"></div>`;
     return el;
+  }
+  /**
+   * 팝오버를 여는 단추. aria 로 팝오버와 잇고, 누르면 열고 닫는다(같은 단추 = 닫기).
+   * @param {string} id 팝오버 id
+   * @param {string} cls 단추 클래스
+   * @returns {HTMLButtonElement}
+   * @see setPop
+   */
+  function popBtn(id, cls) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = cls;
+    b.setAttribute('aria-haspopup', 'dialog'); b.setAttribute('aria-controls', id + 'Pop'); b.setAttribute('aria-expanded', 'false');
+    b.onclick = () => setPop(openPop === id ? null : id);
+    return b;
   }
   /**
    * 초기화까지 남은 시간 문구.
@@ -178,25 +185,48 @@ const OfficePanel = (() => {
    */
   const hhmm = (iso) => { const d = new Date(iso); return isNaN(d) ? '-' : d.toLocaleTimeString(lc(), { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }); };
 
-  let wOver, ovBtn, ovUse, wCats, wAlerts, wSel, clockEl, bellBtn;
+  let wOver, ovBtn, ovUse, wCats, wAlerts, wSel, clockEl, catsBtn, bellBtn;
   /** 서비스별 한도 사용률(가장 많이 쓴 한도 %)과 툴팁 문구. 연동 안 됐거나 한도를 모르면 열쇠 없음. @type {Object<string,{p: number, tip: string}>} */
   let use = {};
   let lastUse = '';
+  /** 팝오버 id → [팝오버, 여는 단추]. @type {Object<string,[HTMLElement, HTMLElement]>} */
+  const pops = {};
+  /** 지금 열린 팝오버 id ("over"|"cats"|"alerts"), 없으면 null — 한 번에 하나만 열린다. 기억하지 않는다(늘 닫힌 채 시작: 사무실을 가리지 않게). */
+  let openPop = null;
   /**
-   * 현황 팝오버 열고 닫기. 열면 팝오버로, 닫으면(안에 있던) 초점을 단추로 돌린다.
-   * @param {boolean} on 열지 여부
+   * 팝오버 하나를 열거나(다른 것은 닫힘) 모두 닫는다. 열면 초점을 팝오버로(쓰던 답장이 있으면 그 입력칸으로), 닫으면 안에 있던 초점을 단추로 돌린다.
+   * 최근 알림이 열리면 onAlertsShown(읽음 처리).
+   * @param {?string} id 열 팝오버 id, null 이면 닫기
+   * @returns {void}
+   * @see placePop
+   */
+  function setPop(id) {
+    const prev = pops[openPop], next = pops[id];
+    if (!prev && !next) return;
+    const had = prev && (prev[0].contains(document.activeElement) || document.activeElement === document.body); // 탭을 눌러 본문이 다시 그려지면 초점이 body 로 떨어져 있다
+    try { if (window.__TAURI__) window.__TAURI__.core.invoke('log_ui', { level: 'debug', message: `panel pop: ${openPop || '-'} → ${next ? id : '-'}` }).catch(() => {}); } catch (_) { /* 무시 */ }
+    if (prev) { prev[0].hidden = true; prev[1].setAttribute('aria-expanded', 'false'); }
+    openPop = next ? id : null;
+    if (!next) { if (had) prev[1].focus(); return; }
+    next[0].hidden = false; next[1].setAttribute('aria-expanded', 'true');
+    placePop();
+    (next[0].querySelector('.al-rep textarea') || next[0]).focus();
+    if (id === 'alerts') onAlertsShown();
+  }
+  /**
+   * 열린 위쪽 팝오버(업무 현황·최근 알림)의 오른쪽 끝을 단추 오른쪽 끝에 맞춘다. 좁은 창에서는 왼쪽 여백(MARGIN)이 남는 데까지만.
    * @returns {void}
    */
-  function setOver(on) {
-    const had = wOver.contains(document.activeElement);
-    wOver.hidden = !on;
-    ovBtn.setAttribute('aria-expanded', String(on));
-    if (on) wOver.focus(); else if (had || document.activeElement === document.body) ovBtn.focus(); // 탭을 눌러 본문이 다시 그려지면 초점이 body 로 떨어져 있다
+  function placePop() {
+    const p = pops[openPop];
+    if (!p || !p[0].classList.contains('top-pop')) return;
+    const o = rootBox(), right = o.right - p[1].getBoundingClientRect().right;
+    p[0].style.right = Math.max(MARGIN, Math.min(right, o.width - MARGIN - p[0].offsetWidth)) + 'px';
   }
   let rowOrder = []; // 업무 현황 줄 순서(고양이 id) — 마우스가 목록 위에 있을 때 재정렬을 미루는 데 씀
   /**
    * 패널 위젯을 만들어 무대(stage)에 붙인다.
-   * 위쪽 막대(Live·시계·낮밤·날씨·알림 단추)와 카드 3장(현황·업무 현황·최근 알림)·고른 고양이 카드를 만들고, 클릭 위임(탭·열기·행 선택·상세 닫기)·날씨 표시·1초 시계를 건다. 카드 끌기·저장 위치는 layoutInit.
+   * 위쪽 막대(Live·시계·낮밤·날씨·업무 현황 단추·최근 알림 단추)와 팝오버 3장(현황·업무 현황·최근 알림)·고른 고양이 카드를 만들고, 클릭 위임(탭·열기·행 선택·상세 닫기)·팝오버 닫기(바깥 누름·Esc)·날씨 표시·1초 시계를 건다. 카드 끌기·저장 위치는 layoutInit.
    * @param {HTMLElement} stage 위젯을 붙일 무대 요소
    * @param {PanelOpts} [opts={}] 콜백 묶음
    * @returns {void}
@@ -218,30 +248,25 @@ const OfficePanel = (() => {
     top.innerHTML = `<div class="pill live"><i data-i18n-title="panel.conn.off" title="${t('panel.conn.off')}"></i><span class="conn-t" data-i18n="panel.conn.lost">${t('panel.conn.lost')}</span><span class="clock"></span><span class="dayph"></span><span class="wx" hidden></span></div>`;
     clockEl = top.querySelector('.clock');
     for (const id of ['hud', 'fsBtn']) { const el = document.getElementById(id); if (el) top.appendChild(el); }
-    bellBtn = document.createElement('button');
-    bellBtn.className = 'ib h-bell'; // office.js 가 ☰ 메뉴 안으로 옮긴다
-    bellBtn.title = t('panel.bell'); bellBtn.setAttribute('data-i18n-title', 'panel.bell');
-    bellBtn.innerHTML = (window.__icon ? window.__icon('bell') : '🔔') + `<span class="lb" data-i18n="panel.bell">${t('panel.bell')}</span><em class="bad" hidden></em>`;
-    /**
-     * 알림 단추: 최근 알림 카드 접기/펼치기.
-     * 접힘 상태를 office.collapsed 에 저장하고, 펼쳐지면 onAlertsShown 을 부른다.
-     * @returns {void}
-     */
-    bellBtn.onclick = () => { wAlerts.classList.toggle('closed'); collapsed.alerts = wAlerts.classList.contains('closed'); try { localStorage.setItem('office.collapsed', JSON.stringify(collapsed)); } catch (e) { /* 무시 */ } if (!collapsed.alerts) onAlertsShown(); };
-    top.insertBefore(bellBtn, top.querySelector('#fsBtn'));
+    // 업무 현황·최근 알림: 고정 카드가 아니라 위쪽 단추로 여는 팝오버(사무실을 가리지 않게). 숫자·색은 update 가 채운다
+    catsBtn = popBtn('cats', 'ib tb-cats'); bellBtn = popBtn('alerts', 'ib tb-alerts');
+    catsBtn.innerHTML = window.__icon('cat') + '<em hidden></em>'; bellBtn.innerHTML = window.__icon('bell') + '<em class="bad" hidden></em>';
+    top.append(catsBtn, bellBtn);
     const left = document.createElement('div'); left.className = 'wg-col wg-left';
-    const right = document.createElement('div'); right.className = 'wg-col wg-right';
-    // 현황: 고정 카드가 아니라 상태 바 '현황' 단추(ovBtn)로 여는 팝오버. 단추는 office.js 가 상태 바에 붙인다(overButton)
-    wOver = document.createElement('section');
-    wOver.className = 'wg ov-pop'; wOver.id = 'ovPop'; wOver.dataset.id = 'over'; wOver.hidden = true; wOver.tabIndex = -1;
-    wOver.setAttribute('role', 'dialog'); wOver.setAttribute('aria-label', t('panel.card.over')); wOver.setAttribute('data-i18n-aria-label', 'panel.card.over');
-    wOver.innerHTML = `<header><span class="wg-ic">📁</span><span class="wg-t" data-i18n="panel.card.over">${t('panel.card.over')}</span></header><div class="wg-b"></div>`;
-    ovBtn = document.createElement('button');
-    ovBtn.className = 'sb-ov'; ovBtn.setAttribute('aria-haspopup', 'dialog'); ovBtn.setAttribute('aria-controls', 'ovPop'); ovBtn.setAttribute('aria-expanded', 'false');
-    ovBtn.onclick = () => setOver(wOver.hidden);
+    // 현황: 상태 바 '현황' 단추(ovBtn)로 여는 팝오버. 단추는 office.js 가 상태 바에 붙인다(overButton)
+    wOver = card('over', 'panel.card.over', '📁', 'ov-pop');
+    ovBtn = popBtn('over', 'sb-ov');
     ovUse = document.createElement('span'); ovUse.className = 'sb-svc'; ovUse.setAttribute('role', 'group');
-    document.addEventListener('pointerdown', (e) => { if (!wOver.hidden && !wOver.contains(e.target) && !ovBtn.contains(e.target)) setOver(false); }, true);
-    window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !wOver.hidden) setOver(false); });
+    wCats = card('cats', 'panel.card.cats', '🐾', 'top-pop');
+    wAlerts = card('alerts', 'panel.card.alerts', '🔔', 'top-pop');
+    Object.assign(pops, { over: [wOver, ovBtn], cats: [wCats, catsBtn], alerts: [wAlerts, bellBtn] });
+    // 바깥을 누르면 닫는다. 답장을 쓰던 글이 있으면 닫지 않는다(실수로 사무실을 눌러 글을 잃지 않게 — 취소·Esc·같은 단추로 닫는다)
+    document.addEventListener('pointerdown', (e) => {
+      const p = pops[openPop], ta = p && p[0].querySelector('.al-rep textarea');
+      if (p && !p[0].contains(e.target) && !p[1].contains(e.target) && !(ta && ta.value.trim())) setPop(null);
+    }, true);
+    window.addEventListener('keydown', (e) => { if (e.key === 'Escape') setPop(null); });
+    window.addEventListener('resize', placePop);
     // 서비스 로고에 마우스를 올리면 한도 근거를 툴팁으로 (로고는 곳곳에서 다시 그려지므로 문서에서 한 번만 듣는다)
     document.addEventListener('mouseover', (e) => {
       const box = e.target.closest && e.target.closest('.pv-logo, .coin-logo, .al-svc'); // 둥근 바탕(링 자리)에 올려도 같은 툴팁
@@ -249,15 +274,12 @@ const OfficePanel = (() => {
       const k = el && Object.keys(use).find((n) => el.classList.contains('pv-' + n));
       if (k) box.title = use[k].tip; else if (el && box === el) el.removeAttribute('title');
     });
-    wCats = card('cats', 'panel.card.cats', '🐾');
-    wAlerts = card('alerts', 'panel.card.alerts', '🔔');
-    right.append(wCats, wAlerts);
     // 아래: 고른 고양이 상세 + 범례
     wSel = document.createElement('section');
     wSel.className = 'wg sel';
     wSel.dataset.id = 'sel'; // 끌어 옮긴 위치 저장 키
     wSel.hidden = true;
-    root.append(top, left, right, wSel, wOver); // 앱 이름·설명은 창 제목 줄에 (화면 안 이름표는 뺌) // 상태 범례는 뺌: 상태는 고양이마다 말풍선·자세로 보인다
+    root.append(top, left, wSel, wOver, wCats, wAlerts); // 앱 이름·설명은 창 제목 줄에 (화면 안 이름표는 뺌) // 상태 범례는 뺌: 상태는 고양이마다 말풍선·자세로 보인다
     stage.appendChild(root);
     layoutInit();
     /**
@@ -273,6 +295,9 @@ const OfficePanel = (() => {
       if (wt) { setWorkTab(wt.dataset.wtab); return; }
       const td = e.target.closest('[data-team-del]');
       if (td) { onTeam('del', td.dataset.teamDel); return; }
+      // 목록에서 고르면(고양이·팀 방·세션·알림 열기, 사용량 상세) 팝오버를 먼저 닫는다 — 따라갈 고양이·열릴 도크를 가리지 않고, 초점도 도크가 가져가게. 답장 단추·답장 칸은 그대로 둔다
+      const pp = pops[openPop];
+      if (pp && pp[0].contains(e.target) && e.target.closest('[data-team-new], [data-team], [data-open-cat], [data-ended], [data-al], [data-cat], [data-usage]') && !e.target.closest('[data-al-reply]')) setPop(null);
       if (e.target.closest('[data-team-new]')) { onTeam('new'); return; }
       const tm = e.target.closest('[data-team]');
       if (tm) { onTeam('open', tm.dataset.team); return; }
@@ -288,7 +313,7 @@ const OfficePanel = (() => {
       if (alr) { const a = shownAlerts[+alr.dataset.al]; if (a) onOpen({ kind: 'alert', url: a.url || '', project: a.project || '', provider: a.provider }); return; }
       const row = e.target.closest('[data-cat]');
       if (row) { select(row.dataset.cat); onFocus(row.dataset.cat); }
-      if (e.target.closest('[data-usage]')) { setOver(false); onUsage(overTab); } // 지금 고른 서비스 탭으로 상세를 연다
+      if (e.target.closest('[data-usage]')) onUsage(overTab); // 지금 고른 서비스 탭으로 상세를 연다
       if (e.target.closest('.sel-x')) { unselect(); onUnselect(); }
     });
     const dayEl = top.querySelector('.dayph');
@@ -333,13 +358,11 @@ const OfficePanel = (() => {
     setInterval(tick, 1000);
   }
   // ── 카드 끌어 옮기기: 8px 격자 + 자석(창 가장자리·다른 카드 모서리) + 겹침 피함 + 저장 ──────────
-  // 카드마다 따로 옮긴다(열 전체가 아님): 옮긴 카드는 열(.wg-col)에서 빠져나와 #widgets 에 직접 놓이고,
-  // 안 옮긴 카드는 기존대로 열 안에서 쌓인다. 위치는 가까운 모서리 기준(h:l|r, v:t|b)으로 저장해 창 크기가 바뀌어도 자연스럽다.
-  // 고른 고양이 카드(.wg.sel)도 옮길 수 있다. 열이 없어 기본 자리는 CSS 의 왼쪽 아래이고, 본문을 통째로 다시 그리므로 끌기는 카드에서 위임으로 듣는다.
+  // 옮길 수 있는 것은 고른 고양이 카드(.wg.sel)와 대화 도크다(업무 현황·최근 알림은 위쪽 단추 팝오버라 옮기지 않는다 — 예전 저장값 layout.cats·alerts 는 읽지 않는다).
+  // 위치는 가까운 모서리 기준(h:l|r, v:t|b)으로 저장해 창 크기가 바뀌어도 자연스럽다. 기본 자리는 CSS(고른 고양이 = 왼쪽 아래, 도크 = 오른쪽)이고, 고른 고양이 카드는 본문을 통째로 다시 그리므로 끌기는 카드에서 위임으로 듣는다.
   const GRID = 8, MARGIN = 16, GAP = 16, MAGNET = 10, MOVE_MIN = 4;
   const TOP = 80; // 위쪽 툴바 띠(새 대화 단추·위쪽 막대, 화면 위 80px): 패널은 이 아래에만 놓인다 — 끌기·자석·빈자리 찾기·다시 놓기 모두
   // shortcut: 왼쪽 열(.wg-left)은 비어 있다(현황은 상태 바 팝오버). fit() 이 그 자리를 계산에 써서 빈 열을 남겨 둠 — 왼쪽에 카드를 다시 둘 일이 없다고 굳어지면 fit 과 함께 걷어 낸다
-  const ORDER = ['cats', 'alerts']; // 기본 열(오른쪽) 안 순서
   let layout = (() => { try { return JSON.parse(localStorage.getItem('office.layout') || '{}') || {}; } catch (e) { return {}; } })();
   let guide = null;
   /**
@@ -354,9 +377,9 @@ const OfficePanel = (() => {
   const rootBox = () => root.getBoundingClientRect();
   /**
    * 옮길 수 있는 카드들.
-   * @returns {HTMLElement[]} [업무 현황, 최근 알림, 고른 고양이, 대화 도크]
+   * @returns {HTMLElement[]} [고른 고양이, 대화 도크]
    */
-  const cardsOf = () => [wCats, wAlerts, wSel, root && root.querySelector('.chat-dock')].filter(Boolean); // 대화 도크는 chat.js 가 나중에 붙인다
+  const cardsOf = () => [wSel, root && root.querySelector('.chat-dock')].filter(Boolean); // 대화 도크는 chat.js 가 나중에 붙인다
   /**
    * 카드 위치(루트 기준 px) → 가까운 모서리 기준 저장값.
    * 창 크기가 바뀌어도 자연스럽게 하려고 가까운 가로·세로 모서리에서의 거리로 저장한다.
@@ -387,13 +410,13 @@ const OfficePanel = (() => {
     s.top = e.v === 't' ? e.y + 'px' : ''; s.bottom = e.v === 'b' ? e.y + 'px' : '';
   }
   /**
-   * 카드를 열에서 빼 #widgets 에 직접 놓는다(보이는 자리 그대로).
+   * 카드를 기본 자리에서 떼어 놓는다(보이는 자리 그대로).
    * 이미 free 면 아무것도 안 한다.
    * @param {HTMLElement} el 카드
    * @returns {void}
    * @see setHome
    */
-  function setFree(el) { // 열에서 빼서 #widgets 에 직접 놓음 (보이는 자리 그대로)
+  function setFree(el) {
     if (el.classList.contains('free')) return;
     const r = el.getBoundingClientRect(), o = rootBox();
     root.appendChild(el);
@@ -401,19 +424,15 @@ const OfficePanel = (() => {
     el.style.left = r.left - o.left + 'px'; el.style.top = r.top - o.top + 'px'; el.style.right = ''; el.style.bottom = '';
   }
   /**
-   * 카드를 기본 열로 되돌린다.
-   * free·dragging·bad 클래스와 위치 style 을 지우고 ORDER 순서에 맞는 자리(왼쪽 열 = over, 오른쪽 열 = 나머지)에 끼워 넣는다.
+   * 카드를 기본 자리(CSS: 고른 고양이 = 왼쪽 아래, 도크 = 오른쪽)로 되돌린다.
+   * free·dragging·bad 클래스와 위치 style 을 지운다.
    * @param {HTMLElement} el 카드
    * @returns {void}
-   * @see setFree, ORDER
+   * @see setFree
    */
-  function setHome(el) { // 기본 열로 되돌림
+  function setHome(el) {
     el.classList.remove('free', 'dragging', 'bad');
     el.style.left = el.style.top = el.style.right = el.style.bottom = '';
-    if (el === wSel || el.dataset.id === 'dock') return; // 열이 없다: CSS 기본 자리(고른 고양이 = 왼쪽 아래, 도크 = 오른쪽)
-    const col = root.querySelector('.wg-right');
-    const next = ORDER.slice(ORDER.indexOf(el.dataset.id) + 1).map((id) => col.querySelector(`.wg[data-id="${id}"]`)).find(Boolean);
-    col.insertBefore(el, next || null);
   }
   /**
    * 끌 때 피할 사각형들: 위쪽 막대, 다른 카드(고른 고양이 카드 포함) (루트 기준).
@@ -424,7 +443,7 @@ const OfficePanel = (() => {
    */
   function obstacles(except) {
     const o = rootBox(), out = [];
-    for (const el of [...root.querySelectorAll('.topbar, .wg:not(.ov-pop), .chat-dock')]) {
+    for (const el of [...root.querySelectorAll('.topbar, .wg.sel, .chat-dock')]) {
       if (el === except || el.hidden || el.closest('[hidden]')) continue;
       const r = el.getBoundingClientRect();
       if (r.width && r.height) out.push({ l: r.left - o.left, t: r.top - o.top, r: r.right - o.left, b: r.bottom - o.top });
@@ -523,10 +542,9 @@ const OfficePanel = (() => {
     gx.style.display = lx == null ? 'none' : 'block'; if (lx != null) gx.style.left = lx + 'px';
     gy.style.display = ly == null ? 'none' : 'block'; if (ly != null) gy.style.top = ly + 'px';
   }
-  // ── 영역 재배치기: 위젯·영역은 서로 겹치지 않는다 (위쪽 막대, 대화 도크, 왼쪽·오른쪽 열, 옮겨 둔 카드, 고른 고양이 카드) ──
-  // 창 크기·카드 높이·도크 열림이 바뀔 때마다 fit 한 곳에서 다시 맞춘다. 우선순위: 고정 영역 → 왼쪽 열 → 오른쪽 열 → 옮겨 둔 카드.
+  // ── 영역 재배치기: 위젯·영역은 서로 겹치지 않는다 (위쪽 막대, 대화 도크, 왼쪽 열, 옮겨 둔 카드, 고른 고양이 카드). 팝오버는 잠깐 위에 뜨는 것이라 따지지 않는다 ──
+  // 창 크기·카드 높이·도크 열림이 바뀔 때마다 fit 한 곳에서 다시 맞춘다. 우선순위: 고정 영역 → 왼쪽 열 → 옮겨 둔 카드.
   // 옮겨 둔 카드는 사용자가 놓은 자리(layout 저장값)에서 출발해, 겹치면 가까운 빈 자리로 '잠시' 비킨다(저장값은 그대로라 도크가 닫히면 돌아온다).
-  const COL_MIN_W = 240; // 오른쪽 열을 이보다 좁게 줄여야 하면 도크가 열린 동안 숨긴다
   /**
    * 요소의 루트 기준 사각형. 숨었거나 크기가 0 이면 null.
    * @param {?Element} el 요소
@@ -548,11 +566,6 @@ const OfficePanel = (() => {
    * @returns {Array<?Rect>} 보이지 않는 단추는 null
    */
   const topBtns = () => ['.chat-new-btn', '.team-btn'].map((q) => rectOf(root.querySelector(q)));
-  /**
-   * 오른쪽 열이 비켜야 하는 도크 폭(px) — chat.js 가 #widgets 의 --dock-w 로 알린다.
-   * @returns {number}
-   */
-  const dockW = () => parseFloat(getComputedStyle(root).getPropertyValue('--dock-w')) || 0;
   let fitQueued = false;
   const parked = {}; // 자리가 없어 기본 자리로 돌아간 카드 → 그때의 화면 조건(창 크기·도크 열림). 조건이 바뀔 때만 다시 시도한다(매 프레임 왕복 방지)
   /**
@@ -567,8 +580,7 @@ const OfficePanel = (() => {
   /**
    * 모든 영역을 겹치지 않게 다시 맞춘다.
    * 1) 왼쪽 열 높이 = 아래쪽 고정 영역(기본 자리의 고른 고양이 카드)까지 남은 공간.
-   * 2) 오른쪽 열 폭 = 왼쪽 열과 도크 사이에 남은 공간(최대 300). COL_MIN_W 보다 좁으면 숨김(도크를 닫으면 다시 보임). 높이 = 바닥까지.
-   * 3) 옮겨 둔 카드: 저장 자리에서 출발해 화면 안으로 맞추고, 앞서 놓인 영역과 겹치면 가장 가까운 빈 자리(freeSpot)로, 빈 자리가 없으면 원래 열로 잠시 돌아간다.
+   * 2) 옮겨 둔 카드: 저장 자리에서 출발해 화면 안으로 맞추고, 앞서 놓인 영역과 겹치면 가장 가까운 빈 자리(freeSpot)로, 빈 자리가 없으면 원래 열로 잠시 돌아간다.
    * 끄는 중인 카드는 건드리지 않는다.
    * @returns {void}
    * @see freeSpot, applyEntry, setHome, setFree
@@ -577,7 +589,7 @@ const OfficePanel = (() => {
     if (!root) return;
     const o = rootBox(), W = o.width, H = o.height;
     if (!W || !H || root.querySelector('.dragging')) return; // 끄는 중(카드·도크)에는 손대지 않는다
-    const leftCol = root.querySelector('.wg-left'), rightCol = root.querySelector('.wg-right');
+    const leftCol = root.querySelector('.wg-left');
     const fixed = [rectOf(root.querySelector('.topbar')), dockRect()];
     const selHome = !wSel.classList.contains('free') ? rectOf(wSel) : null; // 기본 자리(왼쪽 아래)의 고른 고양이 카드
     if (selHome) fixed.push(selHome);
@@ -591,24 +603,16 @@ const OfficePanel = (() => {
     let lBottom = H - MARGIN;
     for (const f of fixed) if (f && f.t > lTop && f.l < lR && f.r > lL) lBottom = Math.min(lBottom, f.t - GAP);
     leftCol.style.maxHeight = Math.max(120, lBottom - lTop) + 'px';
-    // 2) 오른쪽 열: 도크 왼쪽에서 왼쪽 열 오른쪽까지
-    const dk = root.querySelector('.chat-dock');
-    const rRight = 26 + (dk && dk.classList.contains('free') ? 0 : dockW()), leftR = rectOf(leftCol); // 도크를 옮겨 두었으면 오른쪽 열은 비키지 않는다
-    rightCol.style.right = rRight + 'px';
-    const room = W - rRight - (leftR ? leftR.r + GAP : MARGIN);
-    const rw = Math.min(300, room);
-    rightCol.classList.toggle('squeezed', rw < COL_MIN_W);
-    rightCol.style.width = rw >= COL_MIN_W ? rw + 'px' : '';
-    rightCol.style.maxHeight = Math.max(120, H - MARGIN - 82) + 'px';
-    // 3) 옮겨 둔 카드
+    // 2) 옮겨 둔 카드
+    const dk = root.querySelector('.chat-dock'), leftR = rectOf(leftCol);
     const dkOpen = !!(dk && !dk.hidden);
     const sig = `${Math.round(W)}x${Math.round(H)}|${dkOpen}`;
     let again = false; // 이번에 기본 자리로 돌아간 것이 있으면 열·다른 카드를 그 결과로 한 번 더 맞춘다(같은 조건에선 재시도하지 않으니 끝난다)
     const placed = fixed.filter(Boolean);
-    for (const c of [leftR, rectOf(rightCol)]) if (c) placed.push(c);
+    if (leftR) placed.push(leftR);
     for (const el of cardsOf().sort((a, b) => (b.dataset.id === 'dock') - (a.dataset.id === 'dock'))) { // 큰 도크를 먼저 놓는다 (작은 카드가 먼저 자리를 차지하면 도크가 들어갈 곳이 없다)
       const e = layout[el.dataset.id];
-      if (!e) continue; // 열에 있는 카드
+      if (!e) continue; // 기본 자리의 카드
       if (!el.classList.contains('free')) { // 지난번에 자리가 없어 기본 자리로 돌아간 카드: 화면 조건이 바뀌었을 때만 다시 시도
         if (parked[el.dataset.id] === sig) continue;
         setFree(el); applyEntry(el, e);
@@ -633,7 +637,7 @@ const OfficePanel = (() => {
    */
   function overlaps() {
     const items = [['topbar', root.querySelector('.topbar')], ['newbtn', root.querySelector('.chat-new-btn')], ['teambtn', root.querySelector('.team-btn')],
-      ['left', root.querySelector('.wg-left')], ['right', root.querySelector('.wg-right')]];
+      ['left', root.querySelector('.wg-left')]];
     for (const el of cardsOf()) if (el.classList.contains('free') || el === wSel || el.dataset.id === 'dock') items.push([el.dataset.id, el]);
     const rs = items.map(([n, el]) => [n, el && getComputedStyle(el).display !== 'none' ? rectOf(el) : null]).filter(([, r]) => r);
     const out = [];
@@ -642,7 +646,7 @@ const OfficePanel = (() => {
   }
   /**
    * 카드 위치를 모두 기본으로 되돌린다.
-   * 저장값(office.layout)을 지우고 모든 카드를 기본 열로.
+   * 저장값(office.layout)을 지우고 모든 카드를 기본 자리로.
    * @returns {void}
    * @see setHome
    */
@@ -813,14 +817,13 @@ const OfficePanel = (() => {
     window.addEventListener('resize', fitSoon);
     // 접고 펼쳐 카드 높이가 바뀔 때, 고른 고양이 카드가 나타나고 사라질 때, 열 높이가 바뀔 때
     if (window.ResizeObserver) { const ro = new ResizeObserver(fitSoon); for (const el of [...cardsOf(), ...root.querySelectorAll('.wg-col, .topbar')]) ro.observe(el); }
-    // 대화 도크: chat.js 가 #widgets 에 --dock-w 를 쓰고(style), 도크의 hidden 을 바꾼다. 오른쪽 열은 0.18초 동안 미끄러지므로 끝난 뒤 한 번 더
+    // 대화 도크: chat.js 가 #widgets 에 --dock-w 를 쓰고(style), 도크의 hidden 을 바꾼다
     if (window.MutationObserver) {
       new MutationObserver(fitSoon).observe(root, { attributes: true, attributeFilter: ['style'] });
       // 도크가 붙는 순간만 본다(직계 자식만). 카드 본문·시계 같은 하위 변경으로는 다시 맞추지 않는다
       new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.classList && n.classList.contains('chat-dock')) attachDock(n); else if (n.matches && n.matches('.chat-new-btn, .team-btn')) fitSoon(); }) // 왼쪽 위 단추가 붙으면 왼쪽 열을 그 아래로
         .observe(root, { childList: true });
     }
-    root.querySelector('.wg-right').addEventListener('transitionend', fitSoon);
     const d0 = root.querySelector('.chat-dock'); if (d0) attachDock(d0);
   }
   /**
@@ -932,7 +935,33 @@ const OfficePanel = (() => {
     dot.firstChild.title = t(ck); dot.firstChild.setAttribute('data-i18n-title', ck);
   }
 
-  let lastOver = '', lastCats = '', lastAlerts = '', lastSel = '';
+  let lastOver = '', lastCats = '', lastAlerts = '', lastSel = '', lastTop = '';
+  const WAITING = ['permission', 'question', 'error']; // 사용자가 손대야 풀리는 요청(결재·질문·오류). 보고·전달(report·deliver)은 급하지 않다
+  let lastUnread = Infinity; // 새 알림(안 읽은 수가 늘어남) 판단용. 처음 그릴 때는 흔들지 않는다
+  /**
+   * 위쪽 단추 두 개의 배지·머리 숫자·툴팁(읽어 주는 말)을 맞춘다 — 값이 바뀔 때만 DOM 을 건드린다.
+   * 업무 현황: 숫자 = 출근한 고양이 수(늘 같은 뜻), 색 = 기다리는 고양이(결재·질문·오류)가 있으면 빨강, 없으면 기본 색.
+   * 최근 알림: 안 읽은 알림 수(빨강). 수가 늘면 종을 한 번 흔든다 — 팝오버는 저절로 열지 않는다(알림 창이 따로 뜬다).
+   * @param {number} n 출근한 고양이 수
+   * @param {number} wait 그중 사용자를 기다리는 고양이 수
+   * @param {number} unread 안 읽은 알림 수
+   * @returns {void}
+   */
+  function topBadges(n, wait, unread) {
+    const sig = [n, wait, unread, lc()].join();
+    if (sig === lastTop) return;
+    lastTop = sig;
+    const put = (btn, pop, num, cls, tip) => {
+      const b = btn.lastChild;
+      b.hidden = !num; b.textContent = num; b.className = cls;
+      pop.querySelector('.wg-n').textContent = num || '';
+      btn.title = tip; btn.setAttribute('aria-label', tip);
+    };
+    put(catsBtn, wCats, n, wait ? 'bad' : 'cnt', !n ? t('panel.card.cats') : wait ? t('panel.top.catsWait', { n, w: wait }) : t('panel.top.cats', { n }));
+    put(bellBtn, wAlerts, unread, 'bad', unread ? t('panel.top.unread', { n: unread }) : t('panel.card.alerts'));
+    if (unread > lastUnread && !matchMedia('(prefers-reduced-motion: reduce)').matches) bellBtn.firstChild.animate({ transform: ['rotate(0)', 'rotate(16deg)', 'rotate(-13deg)', 'rotate(8deg)', 'rotate(0)'] }, { duration: 600, easing: 'ease-out' });
+    lastUnread = unread;
+  }
   /** 최근 알림 카드에 지금 그려진 알림(행 순서 그대로 — 행 클릭이 이 목록에서 찾는다). */
   let shownAlerts = [];
   /**
@@ -942,7 +971,7 @@ const OfficePanel = (() => {
   let lastData = null;
   /**
    * office.js 가 넣어 주는 데이터로 패널 전체를 갱신한다.
-   * 1분마다 활성 세션 수를 추이에 쌓고, 현황(서비스 탭·활성 세션·한도·프로젝트)·업무 현황(요청 우선·최근 순)·지난 세션·최근 알림(최대 8)·알림 배지·고른 고양이 상세를 만든다. 지난번과 HTML 이 같으면 DOM 은 건드리지 않는다.
+   * 1분마다 활성 세션 수를 추이에 쌓고, 현황(서비스 탭·활성 세션·한도·프로젝트)·업무 현황(요청 우선·최근 순)·지난 세션·최근 알림(최대 8)·위쪽 단추 배지(topBadges)·고른 고양이 상세를 만든다. 지난번과 HTML 이 같으면 DOM 은 건드리지 않는다.
    * @param {PanelData} data 고양이·플랜·알림·지난 세션
    * @returns {void}
    * @see card 본문 .wg-b, ring, spark, sevColor, untilText, agoText, durText, hhmm
@@ -1059,7 +1088,6 @@ const OfficePanel = (() => {
       catsHtml = tabsW + (workTab === 'team' ? teamHtml : soloHtml);
     }
     if (catsHtml !== lastCats) { wCats.querySelector('.wg-b').innerHTML = catsHtml; lastCats = catsHtml; }
-    wCats.querySelector('.wg-n').textContent = cats.length || '';
     // 최근 알림
     // 아직 안 끝난(처리 전) 알림을 먼저, 그다음 끝난 알림을 최근 순으로 8줄까지. 안 끝난 알림은 8줄을 넘어도 모두 보인다 —
     // 예전엔 최근 8건만 그려서, 오래 대기 중인 알림이 끝난 알림 8건에 밀리면 숫자에는 세는데 목록에는 없었다(펼쳐도 볼 수 없는 알림).
@@ -1072,11 +1100,9 @@ const OfficePanel = (() => {
       : `<div class="wg-empty">${t('panel.al.none')}</div>`;
     // 답장을 쓰는 중이면 목록을 다시 그리지 않는다(입력칸이 사라짐) — 닫을 때 alertReply 가 다시 그림
     if (alHtml !== lastAlerts && !wAlerts.querySelector('.al-rep')) { wAlerts.querySelector('.wg-b').innerHTML = alHtml; lastAlerts = alHtml; shownAlerts = al; }
-    // 숫자는 안 읽은 알림 수 — 카드를 펼쳐 확인하면(mark_alerts_read) 사라짐. 끝난(resolved) 건은 읽음으로 침.
-    // 세는 알림(안 끝남 + 안 읽음)은 위에서 모두 목록에 그려지므로, 펼쳐서 볼 수 있는 것과 숫자가 어긋나지 않는다
-    const openN = allAl.filter((e) => !e.resolved && !e.read).length;
-    wAlerts.querySelector('.wg-n').textContent = openN || '';
-    const b = bellBtn.querySelector('.bad'); b.hidden = !openN; b.textContent = openN;
+    // 숫자는 안 읽은 알림 수 — 팝오버를 열어 확인하면(mark_alerts_read) 사라짐. 끝난(resolved) 건은 읽음으로 침.
+    // 세는 알림(안 끝남 + 안 읽음)은 위에서 모두 목록에 그려지므로, 열어서 볼 수 있는 것과 숫자가 어긋나지 않는다
+    topBadges(cats.length, cats.filter((c) => WAITING.includes(c.alert)).length, allAl.filter((e) => !e.resolved && !e.read).length);
     // 고른 고양이 상세
     if (selected) {
       const c = cats.find((x) => x.id === selected);
@@ -1091,10 +1117,6 @@ const OfficePanel = (() => {
     }
   }
 
-  /**
-   * 최근 알림 카드가 펼쳐져 보이는지 (읽음 처리 판단용).
-   * @returns {boolean}
-   */
   /**
    * 업무 현황 카드의 탭을 바꾼다 ('solo' 단일 업무 | 'team' 팀 업무). 마지막 탭은 office.workTab 에 저장.
    * @param {string} name "solo" | "team"
@@ -1131,7 +1153,11 @@ const OfficePanel = (() => {
     ta.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send(); else if (e.key === 'Escape') close(); };
     ta.focus();
   }
-  function alertsVisible() { return !!wAlerts && !wAlerts.classList.contains('closed'); }
+  /**
+   * 최근 알림 팝오버가 열려 보이는지 (읽음 처리 판단용).
+   * @returns {boolean}
+   */
+  function alertsVisible() { return openPop === 'alerts'; }
 
   /**
    * 공개 API 묶음.
@@ -1139,7 +1165,7 @@ const OfficePanel = (() => {
    * @returns {{init: function, resetLayout: function, update: function, select: function, unselect: function, alertsVisible: function, onUsage: function(function(string):void):void}}
    */
   // 언어가 바뀌면 캐시를 비우고 본문을 다시 그린다 (카드 제목·툴팁은 data-i18n 으로 I18N.apply 가 채움)
-  window.addEventListener('meow-lang', () => { lastOver = lastCats = lastAlerts = lastSel = ''; if (lastData) update(lastData); });
+  window.addEventListener('meow-lang', () => { lastOver = lastCats = lastAlerts = lastSel = lastTop = ''; if (lastData) update(lastData); });
 
   return { init, overButton: () => ovBtn, useCells: () => ovUse, resetLayout, update, select, unselect, alertsVisible, overlaps, setWorkTab, onUsage: (fn) => { onUsage = fn; } };
 })();

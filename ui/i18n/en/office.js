@@ -137,7 +137,7 @@ I18N.add('en', {
   "office.zoom.reset": "Back to the default view (100%)",
   "tour.cat.text": "When an AI job like Claude Code starts, a cat arrives and sits at a desk. It types while working and goes to rest when done.<br>Click a cat to zoom in and follow it.",
   "tour.cat.title": "One cat = one AI session",
-  "tour.cats.text": "See what each cat is doing and which project it's on. Click a row to jump to that cat.",
+  "tour.cats.text": "The cat button up top shows how many cats are at work. Click it to see what each cat is doing and which project it's on, then click a row to jump to that cat.",
   "tour.cats.title": "Tasks",
   "tour.ctl.next": "Get started",
   "tour.ctl.text": "Use the <b>?</b> button at the top to see this guide again any time.",

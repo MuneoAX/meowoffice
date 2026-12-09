@@ -178,7 +178,8 @@ html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; }
 .pill.live.on i { width: 8px; height: 8px; border: 0; background: #1f9d5f; box-shadow: 0 0 0 3px rgba(31, 157, 95, 0.18); }
 .pill.live.on .conn-t { display: none; }
 .pill.live.on .clock { margin-left: 0; padding-left: 0; border-left: 0; }
-@media (max-width: 820px) { .pill.live .dayph, .pill.live .wx, .pill.live .conn-t { display: none; } .pill.live .clock { margin-left: 0; padding-left: 0; border-left: 0; } } /* 좁은 창: 왼쪽 위 [새 대화]·[팀 채팅] 단추와 겹치지 않게 낮밤·날씨 칸과 끊김 글자를 접는다(빈 고리는 남는다) */
+@media (max-width: 1100px) { .pill.live .dayph, .pill.live .wx, .pill.live .conn-t { display: none; } .pill.live .clock { margin-left: 0; padding-left: 0; border-left: 0; } } /* 좁은 창: 왼쪽 위 [새 대화]·[팀 채팅] 단추와 겹치지 않게 낮밤·날씨 칸과 끊김 글자를 접는다(빈 고리는 남는다) */
+@media (max-width: 860px) { .topbar { gap: 6px; } .topbar .pill { padding: 0 12px; } } /* 가장 좁은 창(800px)·긴 일본어 단추 이름에서도 [팀 채팅] 과 16px 넘게 떨어지게 */
 .pill .clock { margin-left: 10px; padding-left: 14px; border-left: 1px solid var(--line); font-weight: 500; color: #4a5162; font-variant-numeric: tabular-nums; }
 .topbar #hud { position: static; display: flex; gap: 8px; font: inherit; }
 .topbar #hud span, .topbar #hud button, .topbar #fsBtn {
@@ -191,25 +192,16 @@ html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; }
 /* 카드 */
 .wg-col { position: absolute; display: flex; flex-direction: column; gap: var(--gap); }
 .wg-left { top: 82px; left: 22px; width: 262px; max-height: calc(100% - 294px); } /* 위쪽 툴바 띠(새 대화 단추) 아래부터 */
-.wg-right { top: 82px; right: calc(26px + var(--dock-w, 0px)); width: 300px; max-height: calc(100% - 260px); transition: right 0.18s ease; } /* 채팅 도크가 열리면 그만큼 왼쪽으로 */
 .wg {
   border-radius: 18px; overflow: hidden; display: flex; flex-direction: column; min-height: 0;
   background: var(--card); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
   border: 1px solid rgba(255, 255, 255, 0.6); box-shadow: 0 8px 28px rgba(30, 40, 80, 0.1);
 }
-.wg header { display: flex; align-items: center; gap: 8px; padding: 18px 20px 12px; cursor: pointer; user-select: none; }
+.wg header { display: flex; align-items: center; gap: 8px; padding: 18px 20px 12px; user-select: none; }
 .wg-ic { font-size: 15px; }
 .wg-t { font-size: 15px; font-weight: 700; }
 .wg-n { font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 10px; background: rgba(31, 36, 48, 0.07); color: #4a5162; }
 .wg-n:empty { display: none; }
-.wg-x { margin-left: auto; flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%;
-  border: 1.5px solid #fff; background: #f4f3f8; color: #3a4050; box-shadow: 0 1px 4px rgba(30, 40, 80, 0.16);
-  transition: background 0.15s, color 0.15s; }
-.wg-x svg { width: 14px; height: 14px; transform: rotate(180deg); transition: transform 0.2s ease; } /* 펼침 = 위 */
-.wg.closed .wg-x svg { transform: none; } /* 접힘 = 아래 */
-.wg header:hover .wg-x { background: var(--pri, #8b6dff); color: #fff; }
-.wg.closed .wg-b { display: none; }
-.wg.closed header { padding-bottom: 18px; }
 .wg-b { padding: 0 20px 18px; overflow-y: auto; overflow-x: hidden; min-height: 0; }
 /* 스크롤바: 화면 전체 2px (세로만 쓰고 가로는 막음) */
 .wg-empty { font-size: 13px; color: var(--sub); padding: 2px 0; }
@@ -285,8 +277,6 @@ html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; }
 .nametag { background: rgba(255, 255, 255, 0.9); color: #1f2430; box-shadow: 0 2px 8px rgba(30, 40, 80, 0.15); font-weight: 700; }
 /* 상시근로자 이름표 (고양이 발밑) */
 .nametag.res-tag { font-size: 11px; font-weight: 600; padding: 2px 8px; }
-@media (max-width: 1000px) { .wg-right { display: none; } }
-.wg-right.squeezed { display: none; } /* 도크가 열려 왼쪽 열과 도크 사이가 너무 좁음 (panel.js fit) — 도크를 닫으면 다시 보임 */
 
 /* 위쪽 막대 아이콘 단추 (시안: 흰 원형) */
 .topbar .ib {
@@ -303,7 +293,8 @@ html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; }
 }
 .topbar .ib .bad { background: #e5534b; color: #fff; box-shadow: 0 0 0 2px #fff; }
 .topbar .ib .cnt { background: var(--pri, #8b6dff); color: #fff; box-shadow: 0 0 0 2px #fff; }
-.topbar .ib .bad[hidden] { display: none; }
+.topbar .ib em[hidden] { display: none; }
+.topbar .ib[aria-expanded="true"] { color: var(--pri, #8b6dff); box-shadow: 0 0 0 2px var(--pri, #8b6dff), 0 4px 16px rgba(30, 40, 80, 0.08); } /* 팝오버·메뉴가 열려 있는 단추 */
 
 /* 낮·밤 표시 (시각 옆) */
 .pill .dayph { display: inline-flex; align-items: center; gap: 5px; margin-left: 10px; padding-left: 12px; border-left: 1px solid var(--line); font-weight: 700; }
@@ -631,12 +622,14 @@ html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; }
 .tour-hole.track { transition: none; }
 
 /* 카드 끌어 옮기기: 머리를 잡고 끈다 (8px 격자·자석). 옮긴 카드는 #widgets 에 직접 놓임 */
-.wg header { cursor: grab; touch-action: none; } /* 고른 고양이 카드도 끌어 옮긴다 */
+.wg.sel header { cursor: grab; touch-action: none; } /* 고른 고양이 카드를 끌어 옮긴다 */
 .wg.dragging header { cursor: grabbing; }
-.wg.free { position: absolute; box-sizing: border-box; width: 300px; max-height: calc(100% - 260px); z-index: 2; } /* 열에 있을 때와 같은 높이 한도 */
+.wg.free { position: absolute; box-sizing: border-box; z-index: 2; }
 /* 현황 팝오버: 상태 바 '현황' 단추 바로 위(#stage 왼쪽 아래)에 뜬다 */
 .wg.ov-pop { position: absolute; left: 12px; bottom: 8px; width: 368px; max-width: calc(100% - 24px); max-height: calc(100% - 100px); z-index: 6; box-shadow: 0 14px 38px rgba(30, 40, 80, 0.22); outline: 0; }
-.wg.ov-pop header { cursor: default; }
+/* 업무 현황·최근 알림 팝오버: 위쪽 단추(42px) 아래로 12px 띄워 뜬다. 가로 자리는 panel.js placePop 이 단추 오른쪽 끝에 맞춘다. 창이 낮으면 본문(.wg-b)이 안에서 스크롤 */
+.wg.top-pop { position: absolute; top: 76px; right: 26px; box-sizing: border-box; width: 340px; max-width: calc(100% - 32px); max-height: calc(100% - 92px); z-index: 6; box-shadow: 0 14px 38px rgba(30, 40, 80, 0.22); outline: 0; animation: cardIn 0.16s ease; }
+@media (prefers-reduced-motion: reduce) { .wg.top-pop { animation: none; } }
 .wg.free.sel { left: auto; bottom: auto; width: 440px; max-width: calc(100% - 52px); max-height: 42%; } /* 고른 고양이 카드는 원래 크기 그대로 */
 .wg.dragging { z-index: 5; box-shadow: 0 14px 38px rgba(60, 40, 140, 0.22); user-select: none; transition: none; }
 .wg.dragging.bad { outline: 2px dashed rgba(229, 83, 75, 0.55); outline-offset: 2px; } /* 겹침: 놓으면 가까운 빈 자리로 */
@@ -647,7 +640,6 @@ html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; }
 .wg-guide i { position: absolute; display: none; background: rgba(139, 109, 255, 0.55); }
 .wg-guide .gx { top: 0; bottom: 0; width: 1px; }
 .wg-guide .gy { left: 0; right: 0; height: 1px; }
-@media (max-width: 1000px) { .wg.free[data-id="cats"], .wg.free[data-id="alerts"] { display: none; } }
 
 /* ── 아래 상태 바 (statusbar.js): 높이 32px. 켜지면 #stage 를 그만큼 줄여 위젯·도크와 겹치지 않는다 ──
    왼쪽부터 현황 단추 | 서비스별 사용률 셋 | CPU | 메모리 | 배터리 | fps (칸마다 얇은 세로 줄), 오른쪽에 확대 막대 · 100% · 오류 제보. 이름표는 회색, 값은 진한 색 */
@@ -758,17 +750,16 @@ button.paw-busy > .paw-load { margin-left: 8px; color: inherit; vertical-align: 
 @media (prefers-color-scheme: dark) {
   #widgets, .us-overlay { --ink: #e9ecf3; --sub: #a3a9b8; --line: rgba(255, 255, 255, 0.1); --card: rgba(36, 39, 50, 0.88); --pri: #b7a6ff; --pri-soft: rgba(139, 109, 255, 0.24); --ring-track: #454a59; }
   .us-overlay, .tour { color: #e9ecf3; }
-  .wg header:hover .wg-x, .topbar .ib .cnt, .us-btn:not(.ex-ghost), .zn-1 { --pri: #8b6dff; }
+  .topbar .ib .cnt, .us-btn:not(.ex-ghost), .zn-1 { --pri: #8b6dff; }
   /* 바탕 */
   .wg { border-color: rgba(255, 255, 255, 0.08); }
   .us-card { background: rgba(43, 47, 59, 0.97); }
   .top-menu, .tour-card, .ap-ov .ap-card { background: var(--panel); }
   .topbar .ib { background: var(--card); color: var(--ink); }
-  .topbar .ib:hover, .topbar #hud button:hover, .topbar #fsBtn:hover, .wg-x, .t-prev, .ap-btn, .ap-cmd button { background: #3a3f4d; }
+  .topbar .ib:hover, .topbar #hud button:hover, .topbar #fsBtn:hover, .t-prev, .ap-btn, .ap-cmd button { background: #3a3f4d; }
   .ov-more { background: #30343f; }
   .us-days button.on { background: #4a4f5e; color: #e9ecf3; }
   .topbar .ib .bad, .topbar .ib .cnt, .topbar .menu-btn .dot { box-shadow: 0 0 0 2px #242732; }
-  .wg-x { border-color: rgba(255, 255, 255, 0.16); }
   .wg-n, .sel-x, .zn-b, .us-x, .chip, .ring .rb, .bar, .us-bar, .us-stack, .us-days, .us-login code { background: rgba(255, 255, 255, 0.1); }
   .ring .rb { stroke: rgba(255, 255, 255, 0.1); }
   .cat-row:hover, .end-row:hover, .ov-na-box, .us-lim, .chip.off { background: rgba(255, 255, 255, 0.06); }
@@ -781,7 +772,7 @@ button.paw-busy > .paw-load { margin-left: 8px; color: inherit; vertical-align: 
   .paw-cover { background: rgba(29, 32, 41, 0.78); } .paw-cover.clear { background: none; } .paw-cover.clear .paw-load { background: rgba(43, 47, 59, 0.94); }
   .nametag { background: var(--bubble-bg); color: var(--bubble-fg); }
   /* 글자 */
-  .wg-x, .us-tabs button.on, .ap-steps, .t-prev, .ap-btn, .ap-cmd button { color: #e9ecf3; }
+  .us-tabs button.on, .ap-steps, .t-prev, .ap-btn, .ap-cmd button { color: #e9ecf3; }
   .pill.live .conn-t, .pill .clock, .pill .wx, .wg-n, .ov-l, .lim-h, .pj span, .pj b, .al-m, .chip, .sel-x, .zn-b, .ov-na-box, .us-x, .us-lh, .us-legend, .us-kv span, .us-days button, .us-model span, .us-web-d, .tour-card p, .ap-lead, .ap-conn, .paw-load-x { color: #c9cedb; }
   .ov-tabs button, .us-tabs button, .chip.off, .top-menu .val, .tm-h, .tour-ctrl span, .t-skip, .ap-muted, .us-ses small, .c-stamp.no { color: #a3a9b8; }
   .ov-tabs button:hover, .ov-tabs button.on { color: var(--ink); }
