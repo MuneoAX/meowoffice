@@ -277,6 +277,7 @@ html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; }
 .nametag { background: rgba(255, 255, 255, 0.9); color: #1f2430; box-shadow: 0 2px 8px rgba(30, 40, 80, 0.15); font-weight: 700; }
 /* 상시근로자 이름표 (고양이 발밑) */
 .nametag.res-tag { font-size: 11px; font-weight: 600; padding: 2px 8px; }
+.nametag .tag-slack { width: 11px; height: 11px; margin-right: 4px; vertical-align: -1.5px; }
 
 /* 위쪽 막대 아이콘 단추 (시안: 흰 원형) */
 .topbar .ib {

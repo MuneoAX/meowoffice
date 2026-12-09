@@ -498,6 +498,7 @@ const OfficeChat = (() => {
         break;
       }
       case 'notice': {
+        if (ev.code === 'slack_thread') { recheck(s); break; } // 슬랙 스레드의 밀린 글·닿음 여부가 달라짐: 사정을 다시 읽어 띠에 보인다
         const k = 'chat.notice.' + String(ev.code || '');
         const txt = tr(k) !== k ? tr(k) : tr('chat.notice.other', { code: ev.code || '' });
         append(s, { u: ++uid, kind: 'note', text: txt });
@@ -599,7 +600,7 @@ const OfficeChat = (() => {
     s.rechecking = true;
     try {
       const op = await o.invoke('chat_open', { key: s.key });
-      s.state = op.state || s.state; s.why = op.why || ''; s.canSend = op.can_send !== false && s.state !== 'view_only';
+      s.state = op.state || s.state; s.why = op.why || ''; s.canSend = op.can_send !== false && s.state !== 'view_only'; s.meta = op.meta || s.meta;
       if (s.state !== 'view_only') confirmTake = false;
       if (s.key === cur) { paintHead(); paintBanner(); paintInput(); }
     } catch (e) { bad('recheck', e); } finally { s.rechecking = false; }
@@ -643,6 +644,7 @@ const OfficeChat = (() => {
       more.addEventListener('click', (e) => {
         e.stopPropagation(); menuEl.hidden = !menuEl.hidden;
         const ob = menuEl.querySelector('[data-open]'); if (ob) ob.hidden = !(cur && o.canOpen && o.canOpen(cur)); // 열 방법이 없는 세션(클라우드 링크 없음 등)
+        for (const b of menuEl.querySelectorAll('[data-slack]')) b.hidden = !(s && s.meta && s.meta.slack); // 슬랙 스레드와 이어진 대화만
       });
       headEl.appendChild(more);
     }
@@ -688,6 +690,11 @@ const OfficeChat = (() => {
         b.appendChild(r);
       }
     }
+    // 슬랙 스레드: 자리를 비운 사이(앱이 꺼져 있었거나 다른 PC 로 간) 글은 자동으로 실행하지 않고 묻는다
+    const sk = s.meta && s.meta.slack;
+    const resume = (go) => o.invoke('chat_slack_resume', { key: s.key, go }).then(() => { sk.missed = 0; paintBanner(); }, (e) => bad('slack', e));
+    if (sk && sk.missed) add('info', tr('chat.slack.missed', { n: sk.missed }), [btn(tr('chat.slack.resume'), () => resume(true), 'pri'), btn(tr('chat.slack.skip'), () => resume(false))]);
+    if (sk && sk.lost) add('warn', tr('chat.slack.lost'));
     const svc = svcOf(cur);
     // 로그인 만료: 그 서비스의 로그인을 바로 띄우는 단추 (로그인을 마친 뒤 다시 보내면 이어서 진행)
     if (s.err) add('err', errText(s.err), errText(s.err) === tr('chat.err.auth') && svc ? [btn(tr('chat.new.login'), () => MeowOnboard.login(svc).then((how) => o.toast(how ? tr('chat.login.started') : (MeowOnboard.view(svc) || {}).err || tr('chat.login.fail'))), 'pri')] : []); // 다른 화면과 같은 로그인 흐름(확인되면 연동까지)
@@ -956,8 +963,9 @@ const OfficeChat = (() => {
   async function openNew() {
     if (!live() || modal || opening) return;
     opening = true; // 준비(서비스·설정 조회)하는 동안 또 눌러도 창이 두 번 뜨지 않게
-    let cfg = null, codexAuto = false, presets = [];
+    let cfg = null, codexAuto = false, presets = [], slackSt = null;
     const prep = (async () => {
+      try { slackSt = await o.invoke('slack_status'); } catch (e) { /* 옛 앱: 슬랙 줄은 '연결하기' 로 보인다 */ }
       await MeowOnboard.refresh(); // 설치·로그인·연동 단계(설정 화면과 같은 상태)
       try { presets = (await o.invoke('skill_presets')) || []; } catch (e) { bad('presets', e); }
       try { cfg = await o.invoke('get_config'); } catch (e) { /* 무시 */ }
@@ -971,6 +979,9 @@ const OfficeChat = (() => {
     const st = { svc: (rows.find((r) => r.installed && r.logged_in) || rows[0]).id, cwd: recent[0] || '', mode: 'ask', busy: false, breed: '', more: false }; // breed '' = 아무나(열쇠로 정해짐)
     // 상시근로자: kind 'full' 이면 이름·포지션·스킬(프리셋 id | 'custom' | 'none')·폴더(비면 문서/Meowffice/이름)
     Object.assign(st, { kind: 'part', name: '', pos: 'office', skill: RES_SKILL.office, skillSet: false, custom: '', cwdR: '' });
+    // 슬랙 연동: 'off' | 'dm'(나와의 DM) | 'ch'(채널 — chans 는 봇이 들어가 있는 채널 목록, null = 아직 안 읽음)
+    Object.assign(st, { slack: 'off', slackCh: '', chans: null });
+    const slackOk = !!(slackSt && slackSt.tokens && !slackSt.hold && slackSt.state !== 'auth_failed');
     modal = el('div', 'chat-modal');
     const mine = modal; // 이 창 (닫기가 다른 창을 건드리지 않게 제 것만 기억)
     const card = el('div', 'chat-modal-c');
@@ -1148,6 +1159,34 @@ const OfficeChat = (() => {
       // 꼭 알아야 하는 경고만 늘 보인다: 처음 쓰는 폴더의 신뢰 안내, 자동 수락 경고(상시근로자에겐 자동 수락이 적용되지 않음)
       if (st.svc === 'claude') trustNote(card, cwdNow, st, paint);
       if (!full && ((st.svc === 'claude' && cfg && cfg.auto_allow) || (st.svc === 'codex' && codexAuto) || (st.svc === 'antigravity' && cfg && cfg.agy_auto_allow)) && !warned) card.appendChild(el('div', 'chat-ban warn', tr('chat.new.auto_warn')));
+      // 슬랙 연동: 켜고 만들면 슬랙 스레드를 열어 이 고양이와 거기서도 대화한다. 슬랙이 연결돼 있지 않으면 설정으로 가는 링크만
+      card.appendChild(el('div', 'chat-lb', tr('chat.new.slack')));
+      if (!slackOk) {
+        const g = el('button', 'chat-link', tr('chat.new.slack_need')); g.type = 'button';
+        g.addEventListener('click', () => { close(); if (o.openSettings) o.openSettings('slack'); });
+        const need = el('div', 'chat-need'); need.append(el('span', '', tr('chat.new.slack_need_note')), g);
+        card.appendChild(need);
+      } else {
+        const sl = el('div', 'chat-modes chat-slack');
+        for (const k of ['off', 'dm', 'ch']) {
+          const b = el('button', 'chat-mode' + (st.slack === k ? ' on' : ''), tr('chat.new.slack_' + k)); b.type = 'button';
+          b.addEventListener('click', () => {
+            st.slack = k; paint();
+            if (k === 'ch' && !st.chans) o.invoke('slack_channels').then((v) => { st.chans = v || []; }, (e) => { bad('channels', e); st.chans = []; }).then(() => { st.slackCh = st.chans[0] ? st.chans[0].id : ''; if (modal === mine && !st.busy) paint(); });
+          });
+          sl.appendChild(b);
+        }
+        card.appendChild(sl);
+        if (st.slack === 'dm') card.appendChild(el('div', slackSt.owner ? 'chat-svc-n' : 'chat-ban warn', tr(slackSt.owner ? 'chat.new.slack_note' : 'chat.new.slack_noowner')));
+        if (st.slack === 'ch' && st.chans && st.chans.length) {
+          const sel = el('select', 'chat-ta chat-in');
+          for (const c of st.chans) { const op = el('option', '', '#' + c.name); op.value = c.id; sel.appendChild(op); }
+          sel.value = st.slackCh;
+          sel.addEventListener('change', () => { st.slackCh = sel.value; });
+          card.appendChild(sel);
+          card.appendChild(el('div', 'chat-ban warn', tr('chat.new.slack_public')));
+        } else if (st.slack === 'ch') card.appendChild(el('div', 'chat-svc-n', tr(st.chans ? 'chat.new.slack_nochan' : 'chat.new.slack_loading')));
+      }
       // 옵션 더보기: 승인 방식 · 최근 폴더 · Codex 안내 (평소엔 접어 둔다)
       const moreB = el('button', 'chat-link chat-more', tr(st.more ? 'chat.new.less' : 'chat.new.more')); moreB.type = 'button';
       moreB.addEventListener('click', () => { st.more = !st.more; paint(); });
@@ -1184,6 +1223,10 @@ const OfficeChat = (() => {
         const fail = (k) => { err.textContent = tr(k); err.hidden = false; err.scrollIntoView({ block: 'center' }); }; // 단추 줄이 바닥에 붙어 있어 오류 글이 스크롤 밖일 수 있다
         if (full && !st.name.trim()) return fail('resident.name_needed');
         if (full && st.skill === 'custom' && new TextEncoder().encode(st.custom.trim()).length > CUSTOM_MAX) return fail('resident.err.skill_long');
+        // 슬랙 스레드를 열 곳: '' = 주인과의 DM, 채널 id, undefined = 연동 안 함
+        if (slackOk && st.slack === 'dm' && !slackSt.owner) return fail('chat.new.slack_noowner');
+        if (slackOk && st.slack === 'ch' && !st.slackCh) return fail('chat.new.slack_nochan');
+        const slackTo = !slackOk || st.slack === 'off' ? undefined : st.slack === 'dm' ? '' : st.slackCh;
         st.busy = true; go.disabled = true;
         try {
           const args = { service: st.svc, cwd: full ? st.cwdR : st.cwd, mode: st.mode, trustAck: true, trustDir: st.trustIt === (full ? st.cwdR : st.cwd) };
@@ -1193,6 +1236,10 @@ const OfficeChat = (() => {
           if ((st.svc === 'claude' && cfg && cfg.auto_allow) || (st.svc === 'codex' && codexAuto)) { try { localStorage.setItem('office.chatAutoWarned', '1'); } catch (e) { /* 무시 */ } }
           close();
           if (r && r.key) o.onCreated(r.key, st.svc, st.breed);
+          // 세션을 만든 뒤 스레드를 연다(서비스와 무관하게 같은 길). 실패해도 대화는 데스크톱에서 그대로 쓴다
+          if (r && r.key && slackTo !== undefined) o.invoke('chat_slack_link', { key: r.key, channel: slackTo, name: full ? st.name.trim() : (o.nameOf ? o.nameOf(r.key) : '') }).then(
+            () => { o.toast(tr('chat.slack.linked')); if (o.onChanged) o.onChanged(r.key); const s = S.get(r.key); if (s && s.loaded) recheck(s); },
+            (e) => { bad('slack', e); o.toast(tr('chat.slack.link_fail')); });
         } catch (e) {
           bad('new', e); st.busy = false; go.disabled = false;
           const k = kindOf(e);
@@ -1279,6 +1326,12 @@ const OfficeChat = (() => {
     const open = el('button', null, tr('chat.menu.open')); open.type = 'button'; open.dataset.open = '1';
     open.addEventListener('click', () => { menuEl.hidden = true; if (cur && o.openTarget) o.openTarget(cur); });
     menuEl.appendChild(open);
+    // 슬랙 스레드와 이어진 대화: 슬랙에서 열기 · 연동 끊기(확인 뒤)
+    for (const [lab, fn] of [['chat.menu.slack_open', (s) => o.invoke('slack_open', { what: s.key })], ['chat.menu.slack_unlink', async (s) => { if (await ask(tr('chat.slack.unlink_confirm'), tr('chat.menu.slack_unlink'))) { await o.invoke('chat_slack_unlink', { key: s.key }); if (o.onChanged) o.onChanged(s.key); recheck(s); } }]]) {
+      const b = el('button', null, tr(lab)); b.type = 'button'; b.dataset.slack = '1';
+      b.addEventListener('click', () => { menuEl.hidden = true; const s = cur && S.get(cur); if (s) Promise.resolve(fn(s)).catch((e) => bad('slack', e)); });
+      menuEl.appendChild(b);
+    }
     paneEl.append(bannerEl, olderBtn, wrap, costEl, formEl);
     dock.append(headEl, tabsEl, infoEl, paneEl, jobsEl, menuEl);
     o.widgets.appendChild(dock);

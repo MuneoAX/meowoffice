@@ -25,7 +25,7 @@ const server = http.createServer((q, r) => {
 await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
 const BASE = `http://127.0.0.1:${server.address().port}`;
 
-/** 브라우저 안: 가짜 Tauri (화면을 채울 만큼의 시험 값). opt.plain = 가짜 Tauri 없이 시연 화면, opt.svc 'mixed' = 로그인 안 됨·설치 안 됨, 'stages' = 서비스마다 다른 온보딩 단계(설치는 실패·로그인 창은 열림으로 답한다), opt.tour = 처음 안내를 띄움, opt.notes = 업데이트 내역 창을 띄움, opt.team = 끝난 팀 방 하나(회의록 포함) */
+/** 브라우저 안: 가짜 Tauri (화면을 채울 만큼의 시험 값). opt.plain = 가짜 Tauri 없이 시연 화면, opt.svc 'mixed' = 로그인 안 됨·설치 안 됨, 'stages' = 서비스마다 다른 온보딩 단계(설치는 실패·로그인 창은 열림으로 답한다), opt.tour = 처음 안내를 띄움, opt.notes = 업데이트 내역 창을 띄움, opt.team = 끝난 팀 방 하나(회의록 포함), opt.slack = 슬랙 연결 단계('pair' 주인 확인 코드 · 'done' 연결됨 · 'retry' 재연결 중 · 'hold' 개발 빌드) */
 function fake(opt) {
   try { localStorage.setItem('meow.lang', opt.lang || 'ko'); if (!opt.tour) localStorage.setItem('office.tour', 'done'); } catch (e) { /* 무시 */ }
   if (opt.plain) return; // 가짜 Tauri 없이: 화면에 든 시연 값으로 (알림 창·설정·사용량 상세)
@@ -59,6 +59,8 @@ function fake(opt) {
       { key: 'a2', id: 'codex:1', title: '입력 대기', message: '배포 전에 검수를 돌릴까요?', state: 'need_input', env: 'local', project: 'shop-api', provider: 'chatgpt', updated_at: at(4), read: false, resolved: false },
       { key: 'a4', id: 'u', title: '새 버전 9.9.9', message: '업데이트할 수 있습니다.', state: 'update', env: 'update', provider: 'app', updated_at: at(30), read: true, resolved: false }],
     take_update_notes: opt.notes ? notes : null, current_notes: notes,
+    slack_status: !opt.slack ? null : { state: opt.slack === 'retry' ? 'waiting' : opt.slack === 'hold' ? 'off' : 'online', tokens: true, hold: opt.slack === 'hold', team: 'Flexbox', owner: opt.slack === 'pair' ? '' : 'U1', owner_name: '집사', multi: opt.slack === 'done', pair: opt.slack === 'pair' ? '482913' : null, late: false },
+    slack_channels: [{ id: 'C1', name: 'dev-cats' }, { id: 'C2', name: 'general' }],
   };
   window.__TAURI__ = {
     core: { invoke: async (cmd, a) => {
@@ -147,6 +149,16 @@ const SCENES = [
     await p.locator('.chat-modal select.chat-in').first().selectOption('custom'); await p.waitForTimeout(300); await check('resident-custom');
   }],
   ['new-chat-mixed', OFFICE, { svc: 'mixed' }, async (p, check) => { await p.evaluate(() => OfficeChat.openNew()); await p.waitForTimeout(1200); await check('login-install'); }],
+  ['new-chat-slack', OFFICE, { slack: 'done' }, async (p, check) => { // 새 대화 창의 슬랙 연동 줄: 안 함 → 나와의 DM → 채널(채널 고르기 + 공개 경고)
+    await p.evaluate(() => OfficeChat.openNew()); await p.waitForTimeout(1200); await check('off');
+    await click(p, '.chat-slack .chat-mode >> nth=1'); await p.waitForTimeout(300); await check('dm');
+    await click(p, '.chat-slack .chat-mode >> nth=2'); await p.waitForTimeout(500); await check('channel');
+  }],
+  ...['pair', 'done', 'retry', 'hold'].map((k) => ['slack-' + k, OFFICE, { slack: k }, async (p, check) => { // 설정 › 연동 › Slack 의 단계들(토큰 넣기 전 단계는 아래 settings 장면이 본다)
+    await click(p, '.sb-rep'); await p.waitForTimeout(800);
+    await click(p, '.set-nav button[data-pane="slack"]'); await p.waitForTimeout(400); await check('page');
+    if (k === 'done') { await click(p, '[data-slack="edit"]'); await p.waitForTimeout(300); await check('edit'); } // [토큰 바꾸기]: 앱 만들기 + 토큰 칸
+  }]),
   ['onboard', OFFICE, { svc: 'stages' }, async (p, check) => { // 설정 › AI 서비스 맨 위 카드: 로그인 필요 · 설치 필요 · 직접 끔, 그리고 설치 실패 · 로그인 기다림
     await click(p, '.sb-rep'); await p.waitForTimeout(800);
     for (const pane of ['claude', 'chatgpt', 'antigravity']) { await click(p, `.set-nav button[data-pane="${pane}"]`); await p.waitForTimeout(400); await check(pane); }

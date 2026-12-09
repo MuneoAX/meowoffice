@@ -82,7 +82,7 @@ const OfficeStatusBar = (() => {
   function init(o) {
     const bar = document.createElement('footer');
     bar.id = 'statusbar';
-    bar.innerHTML = `<div class="sb-sys">${meter('cpu', 'CPU', '', SPARK, part('status.bar.cpuTip', 12, CHIP))}${meter('mem', t('status.bar.mem'), 'status.bar.mem', SPARK, part('status.bar.mem', 16, RAM))}${meter('bat', t('status.bar.bat'), 'status.bar.bat', BAT)}<span class="sb-it" data-k="fps" data-i18n-title="status.bar.fpsTip" title="${t('status.bar.fpsTip')}"><span class="sb-v">–</span></span></div><div class="sb-zoom"></div>`;
+    bar.innerHTML = `<div class="sb-sys">${meter('cpu', 'CPU', '', SPARK, part('status.bar.cpuTip', 12, CHIP))}${meter('mem', t('status.bar.mem'), 'status.bar.mem', SPARK, part('status.bar.mem', 16, RAM))}${meter('bat', t('status.bar.bat'), 'status.bar.bat', BAT)}<span class="sb-it" data-k="fps" data-i18n-title="status.bar.fpsTip" title="${t('status.bar.fpsTip')}"><span class="sb-v">–</span></span><span class="sb-it" data-k="slack" hidden><span class="sb-v"></span></span></div><div class="sb-zoom"></div>`;
     document.body.appendChild(bar);
     document.body.classList.add('has-sb');
     /**
@@ -143,6 +143,10 @@ const OfficeStatusBar = (() => {
     };
     poll();
     setInterval(poll, POLL_MS);
+    // 슬랙: 평소엔 아무것도 없고, 2분 넘게 끊겨 있을 때만(Rust 가 late 로 알린다) "슬랙 재연결 중"
+    const slack = (st) => put(bar, 'slack', st && st.late ? t('status.bar.slack') : null);
+    inv('slack_status').then(slack, () => {});
+    if (window.__TAURI__.event) window.__TAURI__.event.listen('slack', (e) => slack(e.payload));
     return { zoomSlot: bar.querySelector('.sb-zoom') };
   }
 

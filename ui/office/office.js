@@ -909,13 +909,16 @@
   function placeResTags(tm, vp, scale) {
     const seen = new Set();
     for (const cat of all) {
-      const r = chatSeen.get(cat.id) && chatSeen.get(cat.id).resident;
-      if (!r) continue;
+      const c = chatSeen.get(cat.id);
+      if (!c || !(c.resident || c.slack)) continue; // 이름표: 상시근로자와 슬랙 스레드와 이어진 고양이
       seen.add(cat.id);
       let el = resTags.get(cat.id);
       if (!el) { el = document.createElement('div'); el.className = 'nametag res-tag'; bubbleLayer.appendChild(el); resTags.set(cat.id, el); }
-      const txt = (r.jobs_on ? '⏰ ' : '') + r.name + ' · ' + t('resident.pos.' + r.position);
-      if (el.textContent !== txt) el.textContent = txt;
+      const txt = tagText(c), sig = (c.slack ? 'S' : '') + txt;
+      if (el.dataset.sig !== sig) { // 슬랙 스레드와 이어진 고양이는 이름 앞에 작은 슬랙 로고
+        el.dataset.sig = sig; el.textContent = txt;
+        if (c.slack) { const i = document.createElement('img'); i.src = 'models/logos/slack.svg'; i.alt = 'Slack'; i.className = 'tag-slack'; el.prepend(i); }
+      }
       const at = cat.prop === 'laptop' ? cat.root.position.add(new BABYLON.Vector3(0, -0.16, 0)) : cat.root.position; // 접은 노트북을 들고 걸을 땐 이름표를 발밑으로 더 내려 노트북을 가리지 않게
       const p = BABYLON.Vector3.Project(at, BABYLON.Matrix.Identity(), tm, vp);
       el.style.left = (p.x * scale).toFixed(1) + 'px';
@@ -1937,6 +1940,15 @@
     };
   }
   /**
+   * 고양이 발밑 이름표에 쓸 글: 상시근로자는 "이름 · 포지션"(켜진 예약이 있으면 시계), 슬랙 스레드와 이어진 파트타임은 고양이 이름.
+   * @param {Object} c chat_sessions 항목
+   * @returns {string}
+   */
+  function tagText(c) {
+    const r = c.resident;
+    return r ? (r.jobs_on ? '⏰ ' : '') + r.name + ' · ' + t('resident.pos.' + r.position) : catName(c.key);
+  }
+  /**
    * chat_sessions 를 읽어 chatSeen 에 두고, 새 세션은 바로 출근시키고 있던 세션은 일 상태를 맞춘다.
    * 목록에서 빠진 세션의 퇴근은 다음 5초 조회(syncSessions)가 처리한다. 명령이 없거나 실패하면 지난 상태를 둔다.
    * @returns {Promise<void>}
@@ -2063,6 +2075,7 @@
       nameOf: catName,
       recentFolders,
       onCreated: (key, svc, breed) => { if (breed) setCatPick(key, breed); chatCreated(key).catch(() => {}); },
+      openSettings: (pane) => settings && settings.open(pane),
       catPreview,
       catChoices: () => BREEDS.map((b) => ({ id: b, name: CatModel.breedName(b), level: demo.levelOf(b).level })),
       onRekey: (from, to) => { rekeyCat(from, to); // 열쇠가 바뀌어도 같은 고양이 그대로
