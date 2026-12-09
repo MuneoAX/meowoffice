@@ -145,7 +145,7 @@ const OfficeApp = (() => {
      */
     upd.onclick = async () => {
       if (!invoke || installing || checking) return;
-      if (pending) { showPending(pending); return; }
+      // 이미 아는 새 버전이 있어도 다시 묻는다 — 백그라운드 확인 뒤 더 새 버전이 나왔으면(0.6.26 을 알던 중 0.6.27 출시) 옛 버전 창을 보이지 않게
       upd.disabled = true; checking = true; // 확인·내역 조회가 끝날 때까지 다시 누르지 못하게
       let failed = '', ld = null, cur = null, found = null;
       try {
@@ -158,7 +158,7 @@ const OfficeApp = (() => {
       } finally { // 무슨 일이 있어도 덮개를 걷고 단추를 되돌린다 (안 그러면 단추가 영영 꺼진 채 남는다)
         try { if (ld) ld.done(); } catch (e) { /* 무시 */ }
         checking = false;
-        showUpdate(found || pending); // 단추 모양·켜짐 복구 (내역을 구하는 사이 새 버전 소식이 왔으면 그것을 유지)
+        showUpdate(failed ? pending : found); // 단추 모양·켜짐 복구 (확인에 실패했을 때만 알던 소식을 유지)
       }
       if (pending) { showPending(pending); return; }
       showCurrent(cur || { version: '', notes: '' }, failed);
