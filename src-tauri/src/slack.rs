@@ -59,6 +59,8 @@ pub struct Live {
     pub missed: Vec<(String, String)>,
     /// 스레드·채널에 닿지 않음.
     pub lost: bool,
+    /// 밀린 글을 마지막으로 확인한 시각(대화 창이 상태를 5초마다 다시 읽어도 슬랙은 드물게 부른다).
+    checked: Option<Instant>,
     wait_said: bool,
 }
 
@@ -776,7 +778,7 @@ fn manifest() -> Value {
             "app_home": { "messages_tab_enabled": true, "messages_tab_read_only_enabled": false },
             "bot_user": { "display_name": "Meowffice", "always_online": false }
         },
-        "oauth_config": { "scopes": { "bot": ["chat:write", "chat:write.customize", "im:history", "channels:history", "groups:history", "channels:read", "groups:read", "users:read"] } },
+        "oauth_config": { "scopes": { "bot": ["chat:write", "chat:write.customize", "im:history", "im:write", "channels:history", "groups:history", "channels:read", "groups:read", "users:read"] } },
         "settings": {
             "event_subscriptions": { "bot_events": ["message.im", "message.channels", "message.groups"] },
             "interactivity": { "is_enabled": true },
@@ -839,12 +841,20 @@ pub fn link_url(rt: &Arc<Runner>, what: &str) -> Option<String> {
 /// 세션에 슬랙 스레드를 열어 잇는다. `channel` 이 비면 주인과의 DM. 실패 코드: `slack_off`·`slack_no_owner`·`not_found`·슬랙 오류 코드.
 pub fn link(rt: &Arc<Runner>, key: &str, channel: &str, name: &str) -> Result<(), String> {
     let tok = bot().ok_or("slack_off")?;
-    let owner = status().owner;
-    // DM: 채널 자리에 사용자 id 를 주면 봇과의 DM 에 올라가고, 응답이 그 DM 채널 id 를 돌려준다
-    let target = if channel.is_empty() { owner.as_str() } else { channel };
-    if target.is_empty() {
-        return Err("slack_no_owner".into());
-    }
+    let code = |e: ApiErr| match e {
+        ApiErr::Other(c) => c,
+        e => format!("{e:?}").to_lowercase(),
+    };
+    // DM: 주인과의 DM 채널을 연다(이미 있으면 그 채널). 사용자 id 로 바로 올리면 돌아온 채널 id 로는 스레드를 읽고 쓸 수 없었다(실측)
+    let target = if channel.is_empty() {
+        let owner = status().owner;
+        if owner.is_empty() {
+            return Err("slack_no_owner".into());
+        }
+        api(&tok, "conversations.open", &[("users", &owner)]).map_err(code)?["channel"]["id"].as_str().unwrap_or("").to_string()
+    } else {
+        channel.to_string()
+    };
     let (svc, folder) = {
         let g = rt.sessions.lock().unwrap();
         let s = g.get(key).ok_or("not_found")?;
@@ -852,10 +862,7 @@ pub fn link(rt: &Arc<Runner>, key: &str, channel: &str, name: &str) -> Result<()
     };
     let name: String = name.trim().chars().take(40).collect();
     let text = i18n::tf("slack.post.hello", &[("name", &name), ("svc", svc), ("folder", &folder)]);
-    let (channel, ts) = post(&tok, target, "", &name, &text, false).map_err(|e| match e {
-        ApiErr::Other(c) => c,
-        e => format!("{e:?}").to_lowercase(),
-    })?;
+    let (channel, ts) = post(&tok, &target, "", &name, &text, false).map_err(code)?;
     log::debug!("슬랙 스레드 열림: DM {}", channel.starts_with('D'));
     if let Some(s) = rt.sessions.lock().unwrap().get_mut(key) {
         s.slack = Some(Link { channel, thread_ts: ts.clone(), last_ts: ts, name });
@@ -920,6 +927,9 @@ fn inbound(rt: &Arc<Runner>, ev: &Value) {
             say(&l, i18n::t("slack.post.full").into());
             return;
         }
+        // 밀린 글을 아직 안 고른 채 새 글이 왔으면 함께 이어서 처리한다(지금 스레드에 사람이 있다 — 새 글만 넣으면 last_ts 가 밀린 글을 지나쳐 말없이 사라진다)
+        let missed = std::mem::take(&mut v.missed);
+        v.queue.extend(missed);
         v.queue.push(msg);
         if ses.state.is_active() && !v.wait_said {
             v.wait_said = true;
@@ -965,8 +975,11 @@ pub fn drain(rt: &Arc<Runner>, key: &str) {
         }
         None => {}
     }
+    // 밀린 글을 나중에 이어서 처리해도 last_ts 는 앞으로만 간다(되돌아가면 이미 넣은 글을 다시 읽는다)
     if let (Some(link), Some(last)) = (s.slack.as_mut(), batch.last()) {
-        link.last_ts = last.0.clone();
+        if newer(&last.0, &link.last_ts) {
+            link.last_ts = last.0.clone();
+        }
     }
     drop(g);
     rt.persist(key);
@@ -976,7 +989,16 @@ pub fn drain(rt: &Arc<Runner>, key: &str) {
 /// `missed` 에 두어 화면이 [이어서 처리]를 묻게 한다(`resume`). 앱이 꺼져 있던 동안의 글과 다른 PC 로 간 글이 같은 길로 온다.
 pub fn catch_up(rt: &Arc<Runner>, key: &str) {
     let Some(tok) = bot() else { return };
-    let Some(l) = rt.sessions.lock().unwrap().get(key).and_then(|s| s.slack.clone()) else { return };
+    let l = {
+        let mut g = rt.sessions.lock().unwrap();
+        let Some(s) = g.get_mut(key) else { return };
+        let Some(l) = s.slack.clone() else { return };
+        if s.slack_live.checked.is_some_and(|t| t.elapsed() < Duration::from_secs(20)) {
+            return;
+        }
+        s.slack_live.checked = Some(Instant::now());
+        l
+    };
     let oldest = if l.last_ts.is_empty() { &l.thread_ts } else { &l.last_ts };
     let r = api(&tok, "conversations.replies", &[("channel", &l.channel), ("ts", &l.thread_ts), ("oldest", oldest), ("limit", "100")]);
     let owner = status().owner;
@@ -1012,7 +1034,9 @@ pub fn resume(rt: &Arc<Runner>, key: &str, go: bool) {
         if go {
             s.slack_live.queue.splice(0..0, missed);
         } else if let (Some(l), Some(last)) = (s.slack.as_mut(), missed.last()) {
-            l.last_ts = last.0.clone();
+            if newer(&last.0, &l.last_ts) {
+                l.last_ts = last.0.clone();
+            }
         }
     }
     rt.persist(key);
