@@ -1,6 +1,6 @@
 {
   "name": "muneo-claude-usage-tray",
-  "version": "0.6.26",
+  "version": "0.6.27",
   "private": true,
   "scripts": {
     "dev": "tauri dev --config src-tauri/tauri.dev.conf.json",
