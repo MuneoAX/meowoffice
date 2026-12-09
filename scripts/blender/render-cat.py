@@ -1,5 +1,5 @@
 # 고양이 glb 를 참고 그림 같은 조명(위·앞의 큰 면광원 + 약한 채움 + 뒤 테두리 빛, 바닥 그림자, 무광)으로 찍는다 — 모양 확인용. 모델은 만들지 않는다.
-#   blender -b --python scripts/blender/render-cat.py -- <모델.glb> <출력 접두사> [옷.glb …] [--pose <동작>]   → <접두사>_front.png, <접두사>_side.png
+#   blender -b --python scripts/blender/render-cat.py -- <모델.glb> <출력 접두사> [옷.glb …] [--pose <동작>]   → <접두사>_front.png, <접두사>_side.png, <접두사>_back.png
 #   옷(build-cat-wear.mjs 결과)을 주면 고양이 뼈대에 걸어 같이 찍는다. --pose 가 없으면 쉬는 자세, 있으면 그 동작의 가운데 프레임
 import sys, math, bpy
 from mathutils import Vector
@@ -53,8 +53,8 @@ def area(name, loc, size, watts):
 
 cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam")); scene.collection.objects.link(cam); scene.camera = cam
 cam.data.lens = 85; cam.data.sensor_fit = "VERTICAL"
-# glTF 정면(+Z)은 Blender 의 -Y. 앞: 카메라가 -Y 쪽, 옆(얼굴이 그림 오른쪽): 카메라가 -X 쪽
-for name, yaw in (("front", 0.0), ("side", -math.pi / 2)):
+# glTF 정면(+Z)은 Blender 의 -Y. 앞: 카메라가 -Y 쪽, 옆(얼굴이 그림 오른쪽): 카메라가 -X 쪽, 뒤: +Y 쪽
+for name, yaw in (("front", 0.0), ("side", -math.pi / 2), ("back", math.pi)):
     for o in [x for x in bpy.data.objects if x.type == "LIGHT"]:
         bpy.data.objects.remove(o)
     rot = lambda v: (v[0] * math.cos(yaw) - v[1] * math.sin(yaw), v[0] * math.sin(yaw) + v[1] * math.cos(yaw), v[2])
