@@ -78,6 +78,7 @@ I18N.add('ko', {
   "status.doing.rest": "휴식",
   "status.doing.skate": "스케이트",
   "status.doing.walk": "산책",
+  "status.doing.dress": "탈의실 들르는 중",
   "status.doing.work": "일하는 중",
   "status.idle": "대기",
   "status.landing": "출근 중",

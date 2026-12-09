@@ -52,13 +52,13 @@ const OfficeWeatherFx = (() => {
 
   /**
    * (x, z) 가 지붕 있는 건물 바닥 안인지.
-   * 건물 바닥 (openoffice.js BUILDING 과 같음): 본관 x[0,32] z[18,28], 날개 x[0,10]·x[22,32] z[0,18]. 중정은 바깥.
+   * 건물 바닥 (openoffice.js BUILDING 과 같음): 본관·별관 x[0,44] z[18,28], 날개 x[0,10]·x[22,32] z[0,18]. 중정은 바깥.
    * @param {number} x 장면 x
    * @param {number} z 장면 z
    * @returns {boolean} 건물 안이면 true
    * @see spawnFall
    */
-  const inBuilding = (x, z) => (z >= 18 && z <= 28 && x >= 0 && x <= 32) || (z >= 0 && z < 18 && ((x >= 0 && x <= 10) || (x >= 22 && x <= 32)));
+  const inBuilding = (x, z) => (z >= 18 && z <= 28 && x >= 0 && x <= 44) || (z >= 0 && z < 18 && ((x >= 0 && x <= 10) || (x >= 22 && x <= 32)));
 
   /**
    * 날씨 효과·계절 표현을 장면에 붙인다.

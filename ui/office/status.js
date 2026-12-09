@@ -20,7 +20,7 @@ const OfficeStatus = (() => {
    */
   const DOING = {
     work: ['status.doing.work', 'busy'], fish: ['status.doing.fish', 'idle'], read: ['status.doing.read', 'idle'], board: ['status.doing.board', 'idle'], meeting: ['status.doing.meeting', 'busy'],
-    coffee: ['status.doing.coffee', 'idle'], rest: ['status.doing.rest', 'idle'], walk: ['status.doing.walk', 'idle'], skate: ['status.doing.skate', 'idle'],
+    coffee: ['status.doing.coffee', 'idle'], rest: ['status.doing.rest', 'idle'], walk: ['status.doing.walk', 'idle'], skate: ['status.doing.skate', 'idle'], dress: ['status.doing.dress', 'idle'],
   };
   /**
    * 요청 종류 → [문구 키, 분류].

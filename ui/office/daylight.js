@@ -208,6 +208,8 @@ const OfficeDay = (() => {
       [3.15, 23.5, 4.5], [9.05, 23.5, 4.5], [16, 24.5, 5.5], [25.6, 25.4, 5], [30.4, 22, 3.5], [25.6, 21.6, 3.2],
       // 서재 · 카페
       [28, 3, 4.5], [24.6, 3, 3], [26.5, 12.5, 4.5], [28.8, 16.1, 3], [24.5, 14, 3.2],
+      // 별관: 복도 · 탈의실 · 세탁실 · 수면실
+      [34, 19.1, 2.4], [40, 19.1, 2.4], [33.95, 24, 3.8], [38, 24, 3.8], [41.95, 24, 3.8],
     ];
     const pools = POOLS.map(([x, z, s]) => {
       const p = BABYLON.MeshBuilder.CreateGround('lightPool', { width: s * 1.45, height: s * 1.45 }, scene); // 넓고 은은하게 겹치도록
@@ -354,7 +356,7 @@ const OfficeDay = (() => {
     // 벽 위 띠 조명 (높은 벽 안쪽 위 끝)
     const coveMat = new BABYLON.StandardMaterial('coveMat', scene);
     coveMat.disableLighting = true; coveMat.emissiveColor = hex('#ffcf8f');
-    const COVES = [[16, 2.62, 27.72, 31.6, 0.05], [31.72, 2.62, 14, 0.05, 27.6]];
+    const COVES = [[22, 2.62, 27.72, 43.6, 0.05], [31.72, 2.62, 9.1, 0.05, 17.8], [43.72, 2.62, 23, 0.05, 9.6]]; // 북쪽 벽(별관 끝까지) · 동쪽 벽(z 0~18) · 별관 동쪽 벽
     const coves = COVES.map(([x, y, z, w, d]) => {
       const m = BABYLON.MeshBuilder.CreateBox('cove', { width: w, height: 0.05, depth: d }, scene);
       m.position.set(x, y, z); m.material = coveMat; m.isPickable = false;

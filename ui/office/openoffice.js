@@ -10,6 +10,8 @@
  */
 // 개방형 사무실 (ㄷ자 건물 + 중정 + 공원).
 //   왼쪽 날개: 업무 책상 24자리(북쪽 8자리는 유리 가벽으로 나눈 상주 라인) / 본관(가장 안쪽): 토의실 · 로비와 대표실 · 라운지 / 오른쪽 날개: 서재 · 카페
+//   별관(본관을 동쪽으로 늘인 곳 x 32~44): 카페·라운지 사이 복도를 그대로 이은 복도 + 북쪽 방 셋(탈의실 · 세탁실 · 수면실)
+//   탈의실은 옷장 화면의 입구 자리: 사물함 메시에 metadata.wardrobe = true, 고양이가 서는 자리는 종류 'dress' (byKind('dress') — dress-0·dress-1 사물함 앞, dress-mirror 거울 앞)
 //   중정: 사각 연못(대표실 앞, 배산임수) + 둘레 나무 데크 산책로 + 한가운데 분수대
 //   바깥: 곡선 산책로 공원(연못, 조각상, 꽃밭, 조경석), 건물 뒤 나무 언덕
 // 이 모듈은 공간과 자리(spot), 길(통로 선), 결재판 내려놓는 줄 자리(DROP)만 정의한다. 누가 어디로 갈지는 정하지 않는다.
@@ -28,7 +30,7 @@
 //   (d) 결재판 내려놓는 줄 자리(DROP, 대표 책상 앞 로비)와 문 자리(DOORS)는 비운다.
 //   (e) outdoor 는 건물 바닥과 겹치지 않고, 바깥 길 띠(중심선에서 0.8m) 밖에 둔다.
 //   (g) 스케이트 길(언 중정 연못 위 고리 + 물가 자리에서 고리 문까지)은 고양이 반지름 만큼 비어 있다.
-// 벽에 붙이는 가구는 벽 안쪽 면에서 0.05~0.1m 띄운다. 벽 안쪽 면: 북 z=27.8 · 동 x=31.8 · 서 x=0.2 · 남 z=0.2
+// 벽에 붙이는 가구는 벽 안쪽 면에서 0.05~0.1m 띄운다. 벽 안쪽 면: 북 z=27.8 · 동 x=31.8(z 18 까지)·별관 동 x=43.8 · 서 x=0.2 · 남 z=0.2 · 별관 남 z=18.2
 //   유리벽 안쪽 면: 왼쪽 날개 x=9.8 · 오른쪽 날개 x=22.2 · 본관 z=18.2
 /**
  * @typedef {'floor'|'furniture'|'onTop'|'wallMounted'|'outdoor'} LayerName
@@ -47,7 +49,7 @@
  * @typedef {Object} Spot
  * 고양이가 서거나 앉는 자리.
  * @property {string} id 자리 이름 (예 'desk-0-s1', 'boss')
- * @property {string} kind 종류 ('desk'|'meeting'|'board'|'present'|'shelf'|'sofa'|'cafe'|'coffee'|'fish'|'skate'|'bench'|'park'|'boss'|'deliver' 등)
+ * @property {string} kind 종류 ('desk'|'meeting'|'board'|'present'|'shelf'|'sofa'|'cafe'|'coffee'|'fish'|'skate'|'bench'|'park'|'boss'|'deliver'|'dress'|'laundry' 등)
  * @property {BABYLON.Vector3} pos 자리 위치 (y 는 발판 높이)
  * @property {number} rotY 바라보는 방향 (FACE 값 규칙)
  * @property {string} pose 자세 ('stand'|'sit'|'loaf' 등, OfficeCat.setPose 가 읽음)
@@ -188,8 +190,8 @@ const OpenOffice = (() => {
   const FACE = { south: 0, north: PI, east: -PI / 2, west: PI / 2 };
   const STEP_TOP = 0.34; // 화이트보드 앞 고양이 발판 윗단 높이
 
-  // 건물: 왼쪽 날개 x[0,10] · 오른쪽 날개 x[22,32] (z[0,18]) · 본관 x[0,32] z[18,28] · 중정 x[10,22] z[0,18]
-  const B = { x1: 32, zb: 18, z1: 28, lw: 10, rw: 22, wallH: 2.8, wallT: 0.2, lowH: 0.55 };
+  // 건물: 왼쪽 날개 x[0,10] · 오른쪽 날개 x[22,32] (z[0,18]) · 본관 x[0,32] z[18,28] · 별관 x[32,44] z[18,28] (ax = 별관 동쪽 끝) · 중정 x[10,22] z[0,18]
+  const B = { x1: 32, ax: 44, zb: 18, z1: 28, lw: 10, rw: 22, wallH: 2.8, wallT: 0.2, lowH: 0.55 };
 
   // ── 자리 정의 ───────────────────────────────────────────────
   const spots = []; // { id, kind, pos, rotY, pose, seatY, act, taken, via?, chair? }
@@ -256,8 +258,10 @@ const OpenOffice = (() => {
 
   // 벽·유리벽(두께 0.2)·문 자리·건물 바닥 (평면 사각형). tall: 창문 있는 높은 벽 (벽걸이가 붙을 수 있는 벽)
   const WALLS = [
-    { name: '북쪽 벽', x0: 0, x1: 32, z0: 27.8, z1: 28, tall: true },
-    { name: '동쪽 벽', x0: 31.8, x1: 32, z0: 0, z1: 28, tall: true },
+    { name: '북쪽 벽', x0: 0, x1: 44, z0: 27.8, z1: 28, tall: true },
+    { name: '동쪽 벽', x0: 31.8, x1: 32, z0: 0, z1: 18, tall: true },
+    { name: 'annex east wall', x0: 43.8, x1: 44, z0: 18, z1: 28, tall: true },
+    { name: 'annex south wall', x0: 32, x1: 44, z0: 18, z1: 18.2 },
     { name: '서쪽 벽', x0: 0, x1: 0.2, z0: 0, z1: 28 },
     { name: '왼쪽 날개 남쪽 벽', x0: 0, x1: 10, z0: 0, z1: 0.2 },
     { name: '오른쪽 날개 남쪽 벽', x0: 22, x1: 32, z0: 0, z1: 0.2 },
@@ -287,6 +291,11 @@ const OpenOffice = (() => {
     { name: '카페 유리벽', axis: 'z', at: 18.0, from: 23.6, to: 31.8, gaps: [[24.9, 26.3]] },
     { name: '서재 유리벽', axis: 'z', at: 8.3, from: 23.6, to: 31.8, gaps: [[24.9, 26.3]] },
     { name: '서재·카페 복도 유리벽', axis: 'x', at: 23.6, from: 0.2, to: 18.1, gaps: [[6.3, 7.7]] },
+    // 별관: 예전 동쪽 벽의 본관 구간(z 18~28)은 유리 가벽으로 바꿔 복도 끝에 문을 냈다. 방 셋은 복도 쪽 문 하나씩
+    { name: 'annex glass wall', axis: 'x', at: 31.9, from: 18.1, to: 27.8, gaps: [[18.5, 19.9]] },
+    { name: 'annex room glass wall', axis: 'z', at: 20.2, from: 32.0, to: 43.8, gaps: [[33.25, 34.65], [37.3, 38.7], [41.25, 42.65]] },
+    { name: 'annex room divider', axis: 'x', at: 36.0, from: 20.3, to: 27.8, gaps: [] },
+    { name: 'annex room divider', axis: 'x', at: 40.0, from: 20.3, to: 27.8, gaps: [] },
   ];
   /**
    * 벽 구간을 문틈으로 잘라 [시작, 끝] 조각들.
@@ -319,7 +328,7 @@ const OpenOffice = (() => {
     for (const [a, b] of pieces(w.from, w.to, w.gaps)) WALLS.push({ name: w.name, ...rectAlong(w.axis, w.at, a, b, 0.1), glass: true });
     for (const [g0, g1] of w.gaps) DOORS.push({ name: w.name + ' 문', ...rectAlong(w.axis, w.at, g0, g1, 0.7), axis: w.axis, at: w.at, from: w.from, to: w.to, g0, g1 });
   }
-  const BUILDING = [{ x0: 0, x1: 10, z0: 0, z1: 18 }, { x0: 22, x1: 32, z0: 0, z1: 18 }, { x0: 0, x1: 32, z0: 18, z1: 28 }];
+  const BUILDING = [{ x0: 0, x1: 10, z0: 0, z1: 18 }, { x0: 22, x1: 32, z0: 0, z1: 18 }, { x0: 0, x1: 44, z0: 18, z1: 28 }];
   // 검사용 사각형 꼴로 맞춤: 중심(ox, oz) · 반폭(hx, hz) · 회전(cs, sn)
   for (const list of [WALLS, DOORS, BUILDING]) for (const w of list) {
     Object.assign(w, { ox: (w.x0 + w.x1) / 2, oz: (w.z0 + w.z1) / 2, hx: (w.x1 - w.x0) / 2, hz: (w.z1 - w.z0) / 2, cs: 1, sn: 0 });
@@ -498,7 +507,6 @@ const OpenOffice = (() => {
   put('plantSmall2', 31.3, 22.1, 0, 0.46);
   put('loungeChair', 31.3, 23.0, FACE.west);
   via(spot('nook-1', 'sofa', 31.25, 23.0, FACE.west, 'sit', SOFA_SEAT, 'idle'), [30.0, 23.0]);
-  put('pottedPlant', 31.45, 19.7);
   // 복도 쪽 작은 자리: 마주 보는 안락의자 둘 + 사이 탁자
   put('rugRound', 25.6, 21.6, 0, 0, RUG, 1.2);
   put('tableCoffeeGlassSquare', 25.6, 21.6);
@@ -584,6 +592,44 @@ const OpenOffice = (() => {
   put('chairRounded', 29.65, 16.1, FACE.west);
   withChair(spot('ct-d-e', 'cafe', 29.65, 16.1, FACE.west, 'sit', 0.46, 'talk'), [0, 1]);
   put('trashcan', 31.5, 9.4);
+
+  // ═══ 별관 (본관 동쪽 끝): 카페·라운지 사이 복도를 동쪽으로 이은 복도(z 18.2~20.1) + 북쪽 방 셋 ═══
+  // 방 안쪽: 탈의실 x 32.0~35.9 · 세탁실 x 36.1~39.9 · 수면실 x 40.1~43.8 (모두 z 20.3~27.8). 방마다 문에서 곧게 들어오는 통로 선 하나(LINES)
+  for (const x of [36, 40, 43.45]) put('pottedPlant', x, 18.6); // 복도 남쪽 낮은 벽 앞
+  // 탈의실: 북쪽 벽 사물함 줄 — 옷장 화면의 입구(create 가 isPickable·metadata.wardrobe 를 붙인다). 동쪽 화장대와 거울, 서쪽 긴 의자 둘
+  const LOCKERS = [32.7, 33.55, 34.4, 35.25].map((x) => put('bookcaseClosedDoors', x, 27.5, FACE.south, 0, { wood: ['rugDark'] }));
+  [33.55, 34.4].forEach((x, i) => spot(`dress-${i}`, 'dress', x, 26.7, FACE.north)); // 사물함 앞 (옷 갈아입는 자리)
+  put('sideTable', 35.63, 23.6, FACE.west);
+  put('bathroomMirror', 35.7, 23.6, FACE.west, 0.77);
+  spot('dress-mirror', 'dress', 34.95, 23.6, FACE.east);
+  [22.4, 24.8].forEach((z, i) => {
+    put('benchCushionLow', 32.3, z, FACE.east);
+    via(spot(`dress-bench-${i}`, 'sofa', 32.3, z, FACE.east, 'sit', 0.45, 'idle'), [33.95, z], [32.85, z]);
+  });
+  put('coatRackStanding', 35.55, 25.2);
+  put('coatRackStanding', 35.55, 21.6);
+  put('pottedPlant', 32.4, 20.75);
+  // 세탁실: 북쪽 벽 세탁기·건조기·세면대, 동쪽에 빨래 상자 · 기다리는 긴 의자 · 건조대
+  put('washer', 36.6, 27.36, FACE.south);
+  put('dryer', 37.45, 27.37, FACE.south);
+  put('washerDryerStacked', 38.3, 27.36, FACE.south);
+  put('bathroomSinkSquare', 39.3, 27.45, FACE.south);
+  spot('laundry-0', 'laundry', 37.45, 26.45, FACE.north);
+  put('benchCushionLow', 39.6, 23.9, FACE.west);
+  via(spot('laundry-bench', 'sofa', 39.6, 23.9, FACE.west, 'sit', 0.45, 'idle'), [38.0, 23.9], [39.05, 23.9]);
+  put('cardboardBoxClosed', 39.6, 21.9);
+  put('cardboardBoxOpen', 39.4, 22.6, 0.1);
+  put('coatRackStanding', 39.55, 25.4);
+  // 수면실: 북쪽 벽에 머리를 둔 침대 둘 + 사이 협탁, 동쪽 벽 침대 하나 더 (2층 침대 bedBunk 는 인스턴스 메시라 로더가 못 합친다). 이불 위에 웅크려 잔다 (자리 높이 = 이불 윗면)
+  put('bedSingle', 40.75, 26.6, FACE.south);
+  via(spot('nap-0', 'sofa', 40.75, 26.2, FACE.south, 'loaf', 0, 'sleep', 0.5), [41.95, 26.2], [41.6, 26.2]);
+  put('bedSingle', 43.15, 26.6, FACE.south);
+  via(spot('nap-1', 'sofa', 43.15, 26.2, FACE.south, 'loaf', 0, 'sleep', 0.5), [41.95, 26.2], [42.3, 26.2]);
+  put('cabinetBed', 41.95, 27.53, FACE.south);
+  put('lampRoundTable', 41.95, 27.53, 0, 0.47);
+  put('bedSingle', 43.15, 22.55, FACE.south);
+  via(spot('nap-2', 'sofa', 43.15, 22.15, FACE.south, 'loaf', 0, 'sleep', 0.5), [41.95, 22.15], [42.3, 22.15]);
+  put('pottedPlant', 40.5, 20.75);
 
   // ═══ 중정: 낚시터 호수 (복도에서 문을 한 번 더 나가야 나온다) ═══
   // 연못: 중정 마당을 거의 다 채우는 큰 사각 (북쪽은 본관 벽 아래, 남쪽은 중정 끝, 양옆은 날개 유리벽 앞까지) (반폭 rx·rz). 둘레는 나무 데크(DECK, 폭 1.4m)가 두르고, 데크 폭 한가운데 선(CLOOP)이 고양이 산책로다. 연못 한가운데는 분수대.
@@ -816,7 +862,7 @@ const OpenOffice = (() => {
      */
     const ok = (x, z) => {
       const inCourt = x > COURT_IN.x0 + r && x < COURT_IN.x1 - r && z > COURT_IN.z0 + r && z < COURT_IN.z1 - r;
-      if (!inCourt && x > -0.4 - r && x < 32.4 + r && z > -0.4 - r && z < 28.4 + r) return false; // 건물·벽
+      if (!inCourt && x > -0.4 - r && x < (z > 17.6 - r ? B.ax : B.x1) + 0.4 + r && z > -0.4 - r && z < 28.4 + r) return false; // 건물·벽 (별관 포함)
       if (distSegs(segs, x, z) < PATH_HALF + r + 0.05) return false; // 길 띠 밖 (규칙 e)
       if (opts.pond && ((x - opts.pond.x) / (opts.pond.rx + r + 0.1)) ** 2 + ((z - opts.pond.z) / (opts.pond.rz + r + 0.1)) ** 2 < 1) return false;
       if (inDeck(x, z, r + 0.1)) return false; // 데크·물 위
@@ -911,7 +957,7 @@ const OpenOffice = (() => {
     [4.45, 1.0, 4.45, 19.2], [8.1, 1.0, 8.1, 16.0],
     [9.2, 1.0, 9.2, 19.2], // 왼쪽 복도
     // 본관 복도 + 토의실
-    [0.8, 19.2, 31.2, 19.2],
+    [0.8, 19.2, 43.2, 19.2], // 별관 복도 끝까지
     [0.8, 21.6, 5.5, 21.6], [0.8, 25.6, 5.5, 25.6], [0.8, 19.2, 0.8, 25.6], // 회의실 A
     [6.7, 21.6, 11.6, 21.6], [6.7, 25.6, 11.6, 25.6], [11.6, 19.2, 11.6, 25.6], // 회의실 B
     // 로비·대표실
@@ -924,6 +970,8 @@ const OpenOffice = (() => {
     // 오른쪽 날개
     [25.6, 1.0, 25.6, 19.2], [24.95, 1.0, 30.8, 1.0], [24.95, 4.7, 30.8, 4.7], [24.0, 9.0, 31.0, 9.0], [25.6, 17.6, 30.4, 17.6],
     [22.85, 7.0, 22.85, 19.2], // 오른쪽 복도
+    // 별관 방 셋: 문에서 곧게 들어오는 선 (탈의실은 사물함 앞 가로 선 하나 더)
+    [33.95, 19.2, 33.95, 26.0], [33.55, 26.0, 34.4, 26.0], [38.0, 19.2, 38.0, 26.0], [41.95, 19.2, 41.95, 26.2],
   ].map(([ax, az, bx, bz]) => ({ a: new V3(ax, 0, az), b: new V3(bx, 0, bz) }));
   LOOP.forEach((p, i) => LINES.push({ a: p, b: LOOP[(i + 1) % LOOP.length] }));
   CLOOP.forEach((p, i) => LINES.push({ a: p, b: CLOOP[(i + 1) % CLOOP.length] }));
@@ -1798,7 +1846,7 @@ const OpenOffice = (() => {
      * @returns {BABYLON.Mesh} 같은 메시 m
      */
     const add = (m, cast = true) => { m.parent = root; m.receiveShadows = true; m.freezeWorldMatrix(); if (cast) casters.push(m); return m; };
-    const { x1, zb, z1, lw, rw, wallH, wallT, lowH } = B;
+    const { x1, ax, zb, z1, lw, rw, wallH, wallT, lowH } = B;
     const T = wallT;
     // 지면
     const g = BABYLON.MeshBuilder.CreateGround('ground', { width: 220, height: 220 }, scene);
@@ -1808,7 +1856,7 @@ const OpenOffice = (() => {
     // 건물 바닥판 (ㄷ자 세 덩어리)
     add(boxAt(scene, 'slabL', lw, 0.25, zb, lw / 2, -0.25, zb / 2, 'corridor'), false);
     add(boxAt(scene, 'slabR', x1 - rw, 0.25, zb, (rw + x1) / 2, -0.25, zb / 2, 'corridor'), false);
-    add(boxAt(scene, 'slabB', x1, 0.25, z1 - zb, x1 / 2, -0.25, (zb + z1) / 2, 'corridor'), false);
+    add(boxAt(scene, 'slabB', ax, 0.25, z1 - zb, ax / 2, -0.25, (zb + z1) / 2, 'corridor'), false); // 본관 + 별관
     // 구역 바닥
     /**
      * 구역 바닥(얇은 상자)을 xa,za ~ xb,zb2 범위로 깐다.
@@ -1827,7 +1875,7 @@ const OpenOffice = (() => {
     zone('fLounge', 20.7, 20.1, 31.8, 27.8, 'floorLounge');
     // 본관 복도: 데코타일 (회의실·로비·라운지 앞을 잇는 띠)
     {
-      const xa = 0.2, xb = 31.8, za = 18.1, zb2 = 20.1;
+      const xa = 0.2, xb = ax - T, za = 18.1, zb2 = 20.1; // 별관 복도까지 한 띠
       const m = boxAt(scene, 'fHall', xb - xa, 0.014, zb2 - za, (xa + xb) / 2, 0, (za + zb2) / 2, 'tile');
       m.material = P.tiles(scene, 'hall', xb - xa, zb2 - za, { tile: 0.6 });
       add(m, false);
@@ -1840,10 +1888,13 @@ const OpenOffice = (() => {
     }
     zone('fCafe', 23.7, 8.4, 31.8, 17.9, 'tile');
     zone('fLib', 23.7, 0.2, 31.8, 8.2, 'floor');
+    zone('fDress', 31.9, 20.1, 36, 27.8, 'floorRest');
+    zone('fLaundry', 36, 20.1, 40, 27.8, 'tile');
+    zone('fNap', 40, 20.1, ax - T, 27.8, 'floorLounge');
     // 중정 바닥: 잔디 위 디딤 마당
     zone('fCourt', 10.1, 13.6, 21.9, 17.9, 'courtPave');
 
-    // 높은 외벽(창문 줄): 북쪽 z=28, 동쪽 x=32
+    // 높은 외벽(창문 줄): 북쪽 z=28 (별관 끝까지), 동쪽 x=32 (오른쪽 날개 z 0~18) · 별관 동쪽 x=44 (z 18~28)
     /**
      * 높은 외벽의 창문 줄을 만든다: 아래 띠 · 윗띠 · 창 사이 기둥 · 유리.
      * along(종류, 길이, 높이, 바닥 높이, 가운데) 콜백이 벽 방향에 맞는 상자를 실제로 만든다.
@@ -1864,14 +1915,17 @@ const OpenOffice = (() => {
       for (let i = 0; i < n; i++) along('glass', ww, head - sill, sill, i * 4 + 2);
     };
     const glassOpt = { alpha: 0.35 };
-    win(x1, (k, l, h, y, c) => add(boxAt(scene, 'wn' + k, l, h, k === 'glass' ? 0.04 : T, c, y, z1 - T / 2, k === 'glass' ? 'glass' : 'wall', k === 'glass' ? glassOpt : undefined), k !== 'glass'));
-    win(z1, (k, l, h, y, c) => add(boxAt(scene, 'we' + k, k === 'glass' ? 0.04 : T, h, l, x1 - T / 2, y, c, k === 'glass' ? 'glass' : 'wall', k === 'glass' ? glassOpt : undefined), k !== 'glass'));
-    add(boxAt(scene, 'capN', x1, 0.03, T + 0.02, x1 / 2, wallH, z1 - T / 2, 'wallTop'), false);
-    add(boxAt(scene, 'capE', T + 0.02, 0.03, z1, x1 - T / 2, wallH, z1 / 2, 'wallTop'), false);
+    win(ax, (k, l, h, y, c) => add(boxAt(scene, 'wn' + k, l, h, k === 'glass' ? 0.04 : T, c, y, z1 - T / 2, k === 'glass' ? 'glass' : 'wall', k === 'glass' ? glassOpt : undefined), k !== 'glass'));
+    add(boxAt(scene, 'capN', ax, 0.03, T + 0.02, ax / 2, wallH, z1 - T / 2, 'wallTop'), false);
+    for (const [x, za, zb2] of [[x1, 0, zb], [ax, zb, z1]]) { // 동쪽 벽 두 토막: [벽 바깥 면 x, z 시작, z 끝]
+      win(zb2 - za, (k, l, h, y, c) => add(boxAt(scene, 'we' + k, k === 'glass' ? 0.04 : T, h, l, x - T / 2, y, za + c, k === 'glass' ? 'glass' : 'wall', k === 'glass' ? glassOpt : undefined), k !== 'glass'));
+      add(boxAt(scene, 'capE', T + 0.02, 0.03, zb2 - za, x - T / 2, wallH, (za + zb2) / 2, 'wallTop'), false);
+    }
     // 낮은 외벽: 서쪽 x=0, 날개 남쪽 끝
     add(boxAt(scene, 'lowW', T, lowH, z1, T / 2, 0, z1 / 2, 'wallBase'));
     add(boxAt(scene, 'lowSL', lw, lowH, T, lw / 2, 0, T / 2, 'wallBase'));
     add(boxAt(scene, 'lowSR', x1 - rw, lowH, T, (rw + x1) / 2, 0, T / 2, 'wallBase'));
+    add(boxAt(scene, 'lowSA', ax - x1, lowH, T, (x1 + ax) / 2, 0, zb + T / 2, 'wallBase')); // 별관 복도 남쪽
     // 중정 쪽 유리벽 (낮은 턱 + 유리 + 세로틀), 문 자리는 비움
     /**
      * 중정 쪽 유리벽(낮은 턱 + 유리 + 윗틀 + 세로틀)을 만든다. 문 자리(gaps)는 비운다.
@@ -2897,7 +2951,7 @@ const OpenOffice = (() => {
      * @returns {boolean} 심어도 되면 true
      */
     const okSpot = (x, z, gap) => {
-      if (x > -2 && x < 34 && z > -2 && z < 30) return false; // 건물·중정
+      if (x > -2 && x < (z > 13 ? B.ax + 2 : 34) && z > -2 && z < 30) return false; // 건물·중정 (별관은 남쪽 5m 까지 비운다 — 나무가 별관 복도를 가리지 않게)
       if (((x - POND.x) / (POND.rx + 1.6)) ** 2 + ((z - POND.z) / (POND.rz + 1.6)) ** 2 < 1) return false;
       if (Math.hypot(x - STATUE.x, z - STATUE.z) < 3.4) return false;
       if (z > 29 && x > -10 && x < 42) return false; // 뒷산 자리
@@ -2928,6 +2982,7 @@ const OpenOffice = (() => {
     for (let x = 0.8; x < 10; x += 3.0) plant('@bush', x, -0.75, 1);
     for (let x = 23; x < 32; x += 3.0) plant('@bush', x, -0.75, 1);
     for (let z = 2; z < 28; z += 3.1) plant('@bush', -0.8, z, 1);
+    for (let x = 33.5; x < B.ax; x += 3.0) plant('@bush', x, 17.2, 1); // 별관 복도 남쪽 벽 밖
     const pathPts = LOOP.slice();
     for (let i = 0; i < 46; i++) {
       const p = pathPts[(i * 7) % pathPts.length];
@@ -3079,6 +3134,7 @@ const OpenOffice = (() => {
       if (!/^rug|^@pond|^@mound/.test(m)) casters.push(inst);
       inst.isPickable = n === bossDeskItem || m === '@bossProps';
       if (inst.isPickable) inst.metadata = { bossDesk: true };
+      if (LOCKERS.includes(n)) { inst.isPickable = true; inst.metadata = { wardrobe: true }; } // 탈의실 사물함 = 옷장 입구 (누르면 여는 일은 옷장 쪽이 붙인다)
       instances[n] = inst;
     });
     for (const s of spots) {
@@ -3205,7 +3261,7 @@ const OpenOffice = (() => {
       setFrozen(v) { pondFrozen = !!v; }, frozen: () => pondFrozen, skating: (cat) => (SKATERS.get(cat) || {}).s || null,
       lights: LIGHTS, streetLamps: LIGHTS.street, ground: GROUND, checkPaths, checkLayout, checkWalls, smoke, walkPoints: WALK, bounds: B,
       // 유리벽 윗선 (라인 조명 자리): { x0, x1, z0, z1 }
-      glassTops: WALLS.filter((w) => /유리벽/.test(w.name)).map((w) => ({ x0: w.x0, x1: w.x1, z0: w.z0, z1: w.z1 })), wallH: B.wallH,
+      glassTops: WALLS.filter((w) => w.glass || /유리벽/.test(w.name)).map((w) => ({ x0: w.x0, x1: w.x1, z0: w.z0, z1: w.z1 })), wallH: B.wallH,
       doors: DOORS.map((d) => ({ name: d.name, axis: d.axis, at: d.at, cx: d.axis === 'x' ? d.at : (d.g0 + d.g1) / 2, cz: d.axis === 'x' ? (d.g0 + d.g1) / 2 : d.at })),
       drop: DROP, boss: bossSpot, deliver: deliverSpot, pileAdd, pileClear, boxTemplate: boxTpl, boardAdd, boardRemove, boardCount: () => boards.length, boardClear,
       /**

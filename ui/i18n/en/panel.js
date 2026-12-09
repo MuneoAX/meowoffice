@@ -78,6 +78,7 @@ I18N.add('en', {
   "status.doing.rest": "Resting",
   "status.doing.skate": "Skating",
   "status.doing.walk": "Out for a walk",
+  "status.doing.dress": "At the dressing room",
   "status.doing.work": "Working",
   "status.idle": "Idle",
   "status.landing": "Arriving",

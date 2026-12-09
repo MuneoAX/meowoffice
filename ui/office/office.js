@@ -283,7 +283,7 @@
   camera.minZ = 0.1;
   camera.maxZ = 500;
   camera.lowerRadiusLimit = 6;
-  camera.upperRadiusLimit = 50; // 처음 화각(반지름 50) = 1배. 그보다 멀리는 빼지 않는다
+  camera.upperRadiusLimit = 60; // 처음 화각(반지름 60, 별관까지 한 화면) = 1배. 그보다 멀리는 빼지 않는다
   camera.wheelDeltaPercentage = 0.02; // 휠 한 칸 확대·축소 비율 (0.01 은 느리다는 의견으로 2배)
   camera.inputs.removeByType('ArcRotateCameraPointersInput');
   camera.inputs.removeByType('ArcRotateCameraKeyboardMoveInput');
@@ -520,8 +520,8 @@
       if (w0) wxFx.apply(w0);
     }
   }
-  camera.target.set(15, 0, 12);
-  camera.radius = 50;
+  camera.target.set(19, 0, 13); // 별관(x 32~44)까지 들어오게 건물 가운데보다 조금 동북쪽
+  camera.radius = 60;
   const params = new URLSearchParams(location.search);
   // 개발용: ?cam=x,z,반지름
   const camQ = params.get('cam');
@@ -1090,7 +1090,7 @@
     for (const cat of all) {
       // 건물 밖(중정·공원)에서는 네 발로 걷는다
       const q = cat.root.position;
-      cat.quad = !((q.z > 0 && q.z < 18 && ((q.x > 0 && q.x < 10) || (q.x > 22 && q.x < 32))) || (q.z >= 18 && q.z < 28 && q.x > 0 && q.x < 32));
+      cat.quad = !((q.z > 0 && q.z < 18 && ((q.x > 0 && q.x < 10) || (q.x > 22 && q.x < 32))) || (q.z >= 18 && q.z < 28 && q.x > 0 && q.x < 44));
       OfficeCat.update(cat, dt);
     }
     for (let i = landings.length - 1; i >= 0; i--) {
@@ -2201,7 +2201,7 @@
       // 실내·실외: 보는 곳(카메라 중심)이 건물 안이면 1, 건물 밖 2m 넘게 벗어나면 0 (사이는 부드럽게)
       const t = camera.target, zoom = Math.max(0, Math.min(1, (60 - camera.radius) / 45));
       let out = Infinity;
-      for (const b of [{ x0: 0, x1: 10, z0: 0, z1: 18 }, { x0: 22, x1: 32, z0: 0, z1: 18 }, { x0: 0, x1: 32, z0: 18, z1: 28 }]) {
+      for (const b of [{ x0: 0, x1: 10, z0: 0, z1: 18 }, { x0: 22, x1: 32, z0: 0, z1: 18 }, { x0: 0, x1: 44, z0: 18, z1: 28 }]) {
         out = Math.min(out, Math.max(b.x0 - t.x, t.x - b.x1, b.z0 - t.z, t.z - b.z1));
       }
       const inside = Math.max(0, Math.min(1, 1 - out / 2));

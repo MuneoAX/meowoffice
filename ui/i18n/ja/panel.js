@@ -78,6 +78,7 @@ I18N.add('ja', {
   "status.doing.rest": "休憩",
   "status.doing.skate": "スケート",
   "status.doing.walk": "散歩",
+  "status.doing.dress": "更衣室に寄り道",
   "status.doing.work": "作業中",
   "status.idle": "待機",
   "status.landing": "出勤中",
