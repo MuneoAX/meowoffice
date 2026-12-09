@@ -526,7 +526,7 @@ pub fn on_server_request(rt: &Arc<Runner>, srv: &Arc<AppServer>, id: &Value, met
             };
             let question = permit.kind == "question";
             // 자동 수락(질문형 제외, 홈·드라이브 루트 제외)
-            if !question && permit::Host::chat_auto_allow(&host, "chatgpt") && crate::runner::auto_allow_cwd_ok(&cwd) && permit::Host::chat_resident(&host, &permit.session).is_none() {
+            if !question && permit::Host::chat_auto_allow(&host, "chatgpt") && crate::runner::auto_allow_cwd_ok(&cwd) && permit::Host::chat_resident(&host, &permit.session) != Some(true) {
                 log::info!("채팅 권한 요청 자동 수락: {}", permit.tool);
                 permit::Host::auto_allowed(&host, &permit);
                 srv.respond(id, approval_result(Some(&permit::Decision::Allow(None))));

@@ -180,7 +180,7 @@ pub trait Host: Send + Sync + 'static {
     /// 그 턴에 결재 거절을 알린다(`kill` 이면 바로 끝냄 — 시간 초과).
     fn agy_gate_denied(&self, gate: &str, kill: bool);
     /// 이 서비스 세션 id 가 상시근로자 고양이의 대화(본 대화·예약 실행 대화)면 `Some(지금 턴이 무인 예약 실행인지)`.
-    /// 상시근로자에겐 전역 자동 수락을 적용하지 않고, 무인 턴은 카드 없이 바로 거절한다.
+    /// 상시근로자 대화에도 전역 자동 수락을 적용하되, 무인 예약 실행 턴은 자동 수락하지 않고 카드 없이 바로 거절한다.
     fn chat_resident(&self, _session: &str) -> Option<bool> {
         None
     }
@@ -511,7 +511,7 @@ fn handle_chat<H: Host>(stream: &mut TcpStream, host: &H, input: &Value) -> std:
     if !CHOICE_TOOLS.contains(&permit.tool.as_str()) && host.chat_auto_allow("claude")
         && crate::runner::auto_allow_cwd_ok(cwd)
         && !host.chat_readonly(&permit.session)
-        && host.chat_resident(&permit.session).is_none()
+        && host.chat_resident(&permit.session) != Some(true) // 상시 세션 고양이 대화도 자동 수락(사용자 결정 2026-12-09), 무인 예약 실행만 제외
     {
         log::info!("채팅 권한 요청 자동 수락: {}", permit.tool);
         host.auto_allowed(&permit);
@@ -616,7 +616,7 @@ fn handle_agy_chat<H: Host>(stream: &mut TcpStream, host: &H, e: Event, token: O
     };
     let tool = input.pointer("/toolCall/name").and_then(Value::as_str).unwrap_or("").to_string();
     let args = input.pointer("/toolCall/args").cloned().unwrap_or(Value::Null);
-    let auto = host.chat_auto_allow("antigravity") && crate::runner::auto_allow_cwd_ok(&cwd.to_string_lossy()) && host.chat_resident(&session).is_none();
+    let auto = host.chat_auto_allow("antigravity") && crate::runner::auto_allow_cwd_ok(&cwd.to_string_lossy()) && host.chat_resident(&session) != Some(true);
     let verdict = agy_verdict(&tool, &args, &cwd, mode, auto, &crate::runner::agy_guard_dirs());
     log::info!("agy 채팅 결재 판정: {tool} → {verdict:?}");
     let mut permit = to_provider_permit(Provider::Agy, &input);

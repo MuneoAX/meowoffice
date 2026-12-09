@@ -311,7 +311,6 @@ I18N.add('ja', {
   'resident.skill.custom_ph': 'この猫がいつも従う指示を書いてください(最大 8KB)。',
   'resident.skill.note': 'スキルはこの猫に送る言葉にだけ付き、会話画面には表示されません。返事はアプリの言語で届きます。',
   'resident.folder.default_note': '空のままなら 書類/Meowffice/{name} フォルダーを作って使います。',
-  'resident.noauto.note': '常駐セッション猫には自動承認は適用されません。',
   'resident.hire': '呼び出す',
   'resident.err.limit': '常駐セッション猫は 10 匹まで呼び出せます。',
   'resident.err.skill_long': '入力したスキルが長すぎます(最大 8KB)。',

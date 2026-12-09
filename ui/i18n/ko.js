@@ -311,7 +311,6 @@ I18N.add('ko', {
   'resident.skill.custom_ph': '이 고양이가 늘 따를 지시를 적어 주세요(최대 8KB).',
   'resident.skill.note': '스킬은 이 고양이에게 보내는 말에만 붙고 대화 화면에는 보이지 않아요. 답은 앱 언어로 와요.',
   'resident.folder.default_note': '비워 두면 문서/Meowffice/{name} 폴더를 만들어 씁니다.',
-  'resident.noauto.note': '상시 세션 고양이에는 자동 수락이 적용되지 않아요.',
   'resident.hire': '불러오기',
   'resident.err.limit': '상시 세션 고양이는 10마리까지 불러올 수 있어요.',
   'resident.err.skill_long': '직접 입력한 스킬이 너무 길어요(최대 8KB).',

@@ -309,7 +309,6 @@ I18N.add('en', {
   'resident.skill.custom_ph': 'Write the instructions this cat should always follow (up to 8 KB).',
   'resident.skill.note': 'The skill is added only to what is sent to this cat and is not shown in the chat. Replies come in the app language.',
   'resident.folder.default_note': 'If left empty, a Documents/Meowffice/{name} folder is created and used.',
-  'resident.noauto.note': 'Auto-approve does not apply to always-on session cats.',
   'resident.hire': 'Bring in',
   'resident.err.limit': 'You can bring in up to 10 always-on session cats.',
   'resident.err.skill_long': 'Your skill text is too long (up to 8 KB).',

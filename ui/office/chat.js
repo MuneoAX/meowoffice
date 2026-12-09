@@ -1172,7 +1172,6 @@ const OfficeChat = (() => {
           card.appendChild(rf);
         }
         if (st.svc === 'codex') card.appendChild(el('div', 'chat-ban note', tr('chat.codex.note')));
-        if (full) card.appendChild(el('div', 'chat-ban note', tr('resident.noauto.note')));
       }
       const err = el('div', 'chat-ban err'); err.hidden = true; card.appendChild(err);
       const acts = el('div', 'chat-modal-a');
