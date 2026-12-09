@@ -1,8 +1,9 @@
 // 고양이 glb(scripts/build-cat-v2.mjs 결과)를 동작마다 스키닝해 자세 문제를 센다. check-cat-glb.mjs 가 쉬는 자세의 메시를 본다면 이건 움직인 뒤를 본다.
 //   node scripts/check-cat-poses.mjs [glb…]   (기본: ui/office/models/cats/ai/*.glb)   동작 파일의 15개 동작 × 아홉 프레임. 문제가 있으면 종료 코드 1
-//   node scripts/check-cat-poses.mjs --app [--breeds a,b] [--shots <폴더>] [--json <파일>]
+//   node scripts/check-cat-poses.mjs --app [--breeds a,b] [--shots <폴더>] [--json <파일>] [--dress]
 //       앱(사무실 화면)을 띄워 품종마다 장면(동작 + 소품)을 강제로 재생하고, 그때의 뼈 행렬을 받아 팔이 몸통에 묻히는지 잰다.
 //       상자·결재판·노트북·서서 먹기는 앱이 팔을 따로 움직이므로(catmodel.js hookArmIK) 동작 파일만으로는 볼 수 없다.
+//       --dress: 옷 세 가지를 입히고, 장면마다 앞·옆·뒤 세 방향에서 크게 찍는다(옷 밖으로 털이 나오는 곳을 눈으로 볼 때. --shots 와 함께)
 //       준비: npm i --no-save playwright-core && npx playwright-core install chromium
 //   node scripts/check-cat-poses.mjs --wear [폴더]   (기본: ui/office/models/cats/ai/wear)
 //       옷(scripts/build-cat-wear.mjs 결과)을 입혀 동작마다 몸이 옷을 뚫고 나오는지 잰다: 몸 정점에서 살 속으로 2.5cm 안에 옷이 있고 바깥쪽에는 없으면 그 정점은 옷 밖으로 나온 것이다
@@ -25,7 +26,7 @@ import { NodeIO } from "@gltf-transform/core";
 import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
 
 const here = path.dirname(fileURLToPath(import.meta.url)), UI = path.join(here, "..", "ui"), DIR = path.join(UI, "office", "models", "cats", "ai");
-const argv = process.argv.slice(2), opt = (n) => { const i = argv.indexOf(n); return i < 0 ? "" : argv.splice(i, 2)[1]; }, APP = argv.includes("--app");
+const argv = process.argv.slice(2), opt = (n) => { const i = argv.indexOf(n); return i < 0 ? "" : argv.splice(i, 2)[1]; }, APP = argv.includes("--app"), DRESS = argv.includes("--dress");
 const breedsArg = opt("--breeds"), shots = opt("--shots"), jsonOut = opt("--json"), wearAt = argv.indexOf("--wear"), WEAR = wearAt < 0 ? "" : argv.splice(wearAt, 2)[1] || path.join(DIR, "wear");
 // 넘으면 문제로 치는 값(cm, %, 배율). wear = 옷 밖으로 나온 몸 정점 비율(%). 손이 입·얼굴에 닿는 동작은 팔→머리를 보지 않는다
 // 누운 동작(잠·뒹굴기·네 발 걷기)은 팔이 몸에 눌려 붙는 것이 자연스러워 한계를 따로 둔다. 늘어남 최대는 앉을 때 다리 윗동 밑면(안 보이는 곳)에서 나온다
@@ -204,24 +205,25 @@ async function checkApp() {
     await page.goto(`http://127.0.0.1:${server.address().port}/office/index.html?nointro&lite&time=13:00&breed=${breed === "boss" ? "korean_cheese" : breed}`);
     await page.waitForFunction((b) => { const o = window.__office, c = o && (b === "boss" ? o.boss : o.cats.find((x) => x.model)); return c && c.model && c.model.cfg.ai; }, breed, { timeout: 300000 });
     await page.addStyleTag({ content: "#stage > *:not(canvas), body > *:not(#stage) { opacity: 0 !important; }" });
-    const got = await page.evaluate((b) => {
+    const got = await page.evaluate(([b, dress]) => {
       const o = window.__office, c = b === "boss" ? o.boss : o.cats.find((x) => x.model), me = c.model.meshes.find((x) => x.skeleton);
-      window.__c = c; window.__force = null; window.__rec = null;
+      window.__c = c; window.__force = null; window.__rec = null; window.__ang = 0.6;
+      if (dress) CatModel.dress(c, { tshirt: "#6aa9e0", shorts: "#3d4f7a", sneaker: "#e4574c" });
       const orig = CatModel.animate; CatModel.animate = (cat, dt) => { if (cat === c && window.__force) Object.assign(cat, window.__force); return orig(cat, dt); };
       for (const m of o.scene.meshes) if (!m.name.startsWith(c.id + ":") && !(m.metadata && m.metadata.catId === c.id)) m.isVisible = false;
       o.camera.lowerRadiusLimit = 0.3;
-      o.scene.onBeforeRenderObservable.add(() => { const f = c.root.getDirection(new BABYLON.Vector3(0, 0, -1)), pos = c.root.getAbsolutePosition(); o.camera.target.set(pos.x, pos.y + 0.45 + c.model.top.position.y, pos.z); o.camera.alpha = Math.atan2(f.z, f.x) + 0.6; o.camera.beta = 1.3; o.camera.radius = 2.2; });
+      o.scene.onBeforeRenderObservable.add(() => { const f = c.root.getDirection(new BABYLON.Vector3(0, 0, -1)), pos = c.root.getAbsolutePosition(); o.camera.target.set(pos.x, pos.y + (dress ? 0.24 : 0.45) + c.model.top.position.y, pos.z); o.camera.alpha = Math.atan2(f.z, f.x) + window.__ang; o.camera.beta = 1.3; o.camera.radius = dress ? 1.5 : 2.2; }); // 옷 보기: 몸·발이 화면에 차게 가까이, 낮게
       let last = 0; // 그린 직후의 뼈 행렬(스키닝에 쓰인 그대로)을 0.1초마다 모은다
       o.scene.onAfterRenderObservable.add(() => { const t = performance.now(); if (window.__rec && t - last > 100) { last = t; window.__rec.push(Array.from(me.skeleton.getTransformMatrices(me))); } });
       return c.model.breed;
-    }, breed);
+    }, [breed, DRESS]);
     if (got !== breed) throw new Error(`품종이 다르다: ${breed} 를 열었는데 ${got}`);
     for (const [name, force] of SCENES) {
       await page.evaluate((f) => { window.__force = f; }, { ...OFF, ...force });
       await page.waitForTimeout(700); // 동작이 바뀌어 섞이는 동안은 재지 않는다
       await page.evaluate(() => { window.__rec = []; });
       await page.waitForTimeout(1100);
-      if (shots) await page.screenshot({ path: path.join(shots, `${breed}_${name.replace(/[^\w가-힣]+/g, "_")}.png`) }).catch(() => {}); // 캡처는 참고용: 느린 기계에서 시간 초과가 나도 재는 일은 계속한다
+      if (shots) for (const [tag, ang] of DRESS ? [["_앞", 0.6], ["_옆", 2.2], ["_뒤", 3.8]] : [["", 0.6]]) { await page.evaluate((a) => { window.__ang = a; }, ang); if (DRESS) await page.waitForTimeout(150); await page.screenshot({ path: path.join(shots, `${breed}_${name.replace(/[^\w가-힣]+/g, "_")}${tag}.png`) }).catch(() => {}); } // 캡처는 참고용: 느린 기계에서 시간 초과가 나도 재는 일은 계속한다
       await page.waitForTimeout(1100);
       const { frames, anim } = await page.evaluate(() => { const frames = window.__rec; window.__rec = null; return { frames, anim: window.__c.model.anim }; });
       const m = { breed, body: v, scene: name, anim, frames: frames.length, hideN: 0, hideP: 0, hideD: 0 };
@@ -230,7 +232,7 @@ async function checkApp() {
     }
   };
   // 세 쪽씩 나란히. 화면이 제때 안 뜨면(느린 기계) 그 품종만 두 번까지 다시 한다
-  const queue = [...breeds], retry = async (b) => { for (let t = 0; ; t++) { const page = await browser.newPage({ viewport: { width: 420, height: 420 } }); try { return await one(b, page); } catch (e) { if (t === 2) throw e; for (let i = rows.length - 1; i >= 0; i--) if (rows[i].breed === b) rows.splice(i, 1); } finally { await page.close(); } } };
+  const queue = [...breeds], retry = async (b) => { for (let t = 0; ; t++) { const page = await browser.newPage({ viewport: DRESS ? { width: 640, height: 640 } : { width: 420, height: 420 } }); try { return await one(b, page); } catch (e) { if (t === 2) throw e; for (let i = rows.length - 1; i >= 0; i--) if (rows[i].breed === b) rows.splice(i, 1); } finally { await page.close(); } } };
   await Promise.all(Array.from({ length: 3 }, async () => { while (queue.length) await retry(queue.shift()); }));
   await browser.close(); server.close();
   if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify(rows, null, 1));

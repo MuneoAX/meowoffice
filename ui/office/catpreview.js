@@ -3,7 +3,7 @@
  * 사무실 장면 안, 땅 밑 먼 곳에 미리보기용 고양이와 방석을 두고 전용 카메라로 렌더 타깃(RenderTargetTexture)에 그린 뒤,
  * 그 픽셀을 읽어 2D 캔버스에 옮긴다 (엔진이 하나라 다른 캔버스에 직접 그릴 수 없어서). 창을 닫으면 모두 치운다.
  * 조명은 미리보기 전용 반구 조명 + 카메라 쪽 주 조명만 받는다(낮밤과 상관없이 같은 밝기) — 장면의 다른 조명에서는 뺀다.
- * 공개 API: OfficeCatPreview.create(scene) → { show(canvas, breed), set(breed), hide(), turn(dx, dy) }.
+ * 공개 API: OfficeCatPreview.create(scene) → { show(canvas, breed, stand?), set(breed), hide(), turn(dx, dy), cat() }.
  * 전역 의존: BABYLON, OfficeCat, CatModel.
  */
 'use strict';
@@ -19,7 +19,7 @@ const OfficeCatPreview = (() => {
    * @returns {{show: function(HTMLCanvasElement, string): void, set: function(string): void, hide: function(): void, turn: function(number, number): void}}
    */
   function create(scene) {
-    let wanted = '', cat = null, canvas = null, ctx = null, rtt = null, cam = null, light = null, key = null, stool = null, obs = null, busy = false, last = 0, angle = 0, img = null, pitch = 0.16, hold = 0; // pitch: 카메라 올려다보는 각(rad), hold: 손으로 돌린 뒤 저절로 돌기를 쉬는 남은 시간(초)
+    let wanted = '', cat = null, canvas = null, ctx = null, rtt = null, cam = null, light = null, key = null, stool = null, obs = null, busy = false, last = 0, angle = 0, img = null, pitch = 0.16, hold = 0, any = false, stand = false, skinned = ''; // any: 회색 실루엣인가, stand: 방석 위에 세우는가(옷장 — 반바지·신발이 보이게), skinned: 미리보기 재질을 입혀 둔 메시들(옷은 늦게 붙거나 갈아입는다), pitch: 카메라 올려다보는 각(rad), hold: 손으로 돌린 뒤 저절로 돌기를 쉬는 남은 시간(초)
     const excluded = []; // [조명, 메시] — 닫을 때 되돌린다
     const swapped = []; // [메시, 원래 재질, 미리보기용 사본] — 고양이를 치울 때 되돌린다
     /**
@@ -39,11 +39,16 @@ const OfficeCatPreview = (() => {
      * 지금 미리보기 고양이를 치운다 (조명 제외 목록도 되돌림).
      * @returns {void}
      */
-    const dropCat = () => {
+    const unskin = () => {
       for (const [l, m] of excluded.splice(0)) { const i = l.excludedMeshes.indexOf(m); if (i >= 0) l.excludedMeshes.splice(i, 1); }
       for (const [m, orig, copy] of swapped.splice(0)) { m.material = orig; copy.dispose(false, false); } // 사본만 지운다 (털 무늬 텍스처는 품종 공용이라 남긴다)
+    };
+    const dropCat = () => {
+      unskin();
       if (cat) { OfficeCat.remove(cat); cat = null; }
     };
+    /** 지금 고양이에 달린 메시들의 표시 (옷이 붙거나 벗겨지면 달라진다) */
+    const meshSig = () => (cat ? cat.root.getChildMeshes(false).map((m) => m.uniqueId).join() : '');
     /**
      * 고양이를 바꾼다. 품종이 빈 문자열이면('아무나') 어느 고양이인지 모르는 회색 실루엣을 보인다.
      * @param {string} breed 품종 키 (또는 '')
@@ -52,15 +57,26 @@ const OfficeCatPreview = (() => {
     function set(breed) {
       if (!rtt) return;
       dropCat();
-      const any = !breed; // '아무나': 어느 고양이인지 모르는 회색 실루엣(물음표 밑에 깔린다)
+      any = !breed; // '아무나': 어느 고양이인지 모르는 회색 실루엣(물음표 밑에 깔린다)
       // 품종 모델이 아직 덜 불러와졌으면 일반형(옛 모양)으로 대신 나온다 — 다 불러오면 다시 그리게 기억해 둔다
       wanted = breed && typeof CatModel !== 'undefined' && !CatModel.breeds().includes(breed) ? breed : '';
       if (typeof CatModel !== 'undefined' && CatModel.ready()) {
         cat = OfficeCat.create(scene, { id: '__preview', breed: breed || 'korean_cheese' });
         cat.root.position.copyFrom(SPOT);
-        OfficeCat.setPose(cat, 'sit', 0.5);
+        if (stand) cat.root.position.y += 0.5; // 방석 윗면에 선다
+        else OfficeCat.setPose(cat, 'sit', 0.5);
         OfficeCat.setAct(cat, 'idle');
         cat.heading = angle; cat.root.rotation.y = angle;
+      }
+      skin();
+    }
+    /**
+     * 미리보기 고양이의 메시(몸·옷)에 미리보기용 재질을 입히고 전용 조명·렌더 목록에 넣는다. 옷이 늦게 붙거나 갈아입으면 다시 부른다.
+     * @returns {void}
+     */
+    function skin() {
+      unskin();
+      if (cat) {
         // 품종 재질은 얼려 둔 공용 재질이라(사무실 조명 구성에 맞춰 굳어 있음) 미리보기 조명을 받지 못해 까맣게 나온다 → 얼리지 않은 사본으로 바꿔 입힌다
         for (const m of cat.root.getChildMeshes(false)) {
           m.isPickable = false;
@@ -86,15 +102,18 @@ const OfficeCatPreview = (() => {
       const meshes = (cat ? cat.root.getChildMeshes(false) : []).concat([stool]);
       rtt.renderList = meshes;
       isolate(meshes);
+      skinned = meshSig();
     }
     /**
      * 미리보기를 켠다: 무대·카메라·조명·렌더 타깃을 만들고 매 프레임 고양이를 돌리며 캔버스에 옮긴다.
      * @param {HTMLCanvasElement} cv 그릴 2D 캔버스
      * @param {string} breed 처음 보일 품종 ('' 면 회색 실루엣)
+     * @param {boolean} [standing=false] 앉히지 않고 방석 위에 세운다 (옷장)
      * @returns {void}
      */
-    function show(cv, breed) {
+    function show(cv, breed, standing = false) {
       hide();
+      stand = standing;
       canvas = cv; canvas.width = canvas.height = SIZE; ctx = canvas.getContext('2d');
       img = ctx.createImageData(SIZE, SIZE);
       stool = BABYLON.MeshBuilder.CreateCylinder('previewStool', { diameterTop: 0.62, diameterBottom: 0.54, height: 0.5, tessellation: 24 }, scene);
@@ -121,6 +140,7 @@ const OfficeCatPreview = (() => {
         if (hold > 0) hold -= dt; else angle += dt * 0.9; // 약 7초에 한 바퀴 (손으로 돌린 직후에는 잠깐 멈춘다)
         if (cat) { cat.heading = angle; cat.root.rotation.y = angle; cat.root.position.x = SPOT.x; cat.root.position.z = SPOT.z; OfficeCat.update(cat, dt); cat.root.rotation.y = angle; }
         if (wanted && CatModel.breeds().includes(wanted)) { set(wanted); return; }
+        if (meshSig() !== skinned) skin(); // 옷이 붙었거나 벗겨졌다
         // 품종 무늬는 고양이를 만든 뒤에 늦게 끼워질 수 있다 — 사본이 옛(빈) 텍스처를 쥐고 실루엣으로 남지 않게 원본을 따라간다
         for (const [, orig, copy] of swapped) {
           const tex = orig.diffuseTexture || orig.albedoTexture || null;
@@ -188,7 +208,7 @@ const OfficeCatPreview = (() => {
       stool.dispose(); stool = null;
       canvas = null; ctx = null; img = null; busy = false;
     }
-    return { show, set, hide, turn };
+    return { show, set, hide, turn, cat: () => cat };
   }
   return { create };
 })();

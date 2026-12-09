@@ -4,7 +4,7 @@
  * - 모델: models/cats/cat_<체형>.glb (뼈 24, 동작 13, 텍스처 UV 하나). 체형마다 뼈 이름·동작 이름이 같다.
  * - 품종: models/cats/skins/<품종>.webp (체형 UV 에 맞춘 털 무늬. 원본 PNG 는 assets/src3d, npm run optimize-assets 가 WebP 로 변환). 품종마다 체형이 정해져 있다.
  * - 동작 선택은 고양이 상태(pose/act/prop/signal)로 정하고, 꼬리·귀·뛰기·털 세우기는 코드로 덧붙인다.
- * 공개 API: preload, ready, bodies, breeds, breedName, attach(고양이에 모델 붙이기), animate(매 프레임), anchor(말풍선 기준점), keyStrikes(타자 타격 수).
+ * 공개 API: preload, ready, bodies, breeds, breedName, attach(고양이에 모델 붙이기), animate(매 프레임), anchor(말풍선 기준점), keyStrikes(타자 타격 수), WEAR·setOutfits·dress(옷 입히기).
  * 좌표계: 고양이 root 원점 = 발바닥 중앙, 정면 -Z, 위 +Y, 길이 단위 m. 관절 회전은 glTF 관절 자기 축 기준 사원수/라디안(도 표기는 각 표에 명시).
  *
  * @typedef {Object} GaitCfg 걷기 동작별 [한 주기(초), 그 주기에 나아가는 거리(m)]
@@ -762,6 +762,95 @@ positionUpdated += normalUpdated * ${OUTLINE_W.toFixed(4)};
     return ring.subtract(V3.TransformCoordinates(nodes.tail_01.getAbsolutePosition(), inv));
   }
 
+  // ── 옷(티셔츠·반바지·운동화) ──
+  /**
+   * 옷 종류. 파일은 models/cats/ai/wear/<옷>_<체형 파일 이름>.glb (scripts/build-cat-wear.mjs: 그 체형 고양이와 같은 뼈 순서·역바인드라 고양이 뼈대에 그대로 건다).
+   * @type {string[]}
+   */
+  const WEAR = ['tshirt', 'shorts', 'sneaker'];
+  /** 운동화 그림에서 밑창이 차지하는 아래쪽 비율·밑창 색 (scripts/build-cat-wear.mjs 의 sneaker.sole 과 같은 값) */
+  const SOLE_V = 0.26, SOLE_C = '#f4f1ea';
+  /** '<옷>_<체형>' → 옷 원본(메시·밑창 두께 m). 처음 입힐 때 한 번만 불러온다. 못 불러오면 null */
+  const wearSrc = {};
+  /** '<옷>:<색>' → 재질 (같은 옷·같은 색을 입은 고양이끼리 공유) */
+  // shortcut: 고른 색마다 재질이 하나씩 남는다(지우지 않음), 색을 수백 가지 넘게 바꿔 메모리가 문제 되면 안 쓰는 재질을 지운다
+  const wearMats = new Map();
+  /** 품종 → 차림 { 옷: '#rrggbb' } (입지 않은 옷은 없음). setOutfits 가 채운다 */
+  let outfits = {};
+  /**
+   * 품종별 차림을 정한다(진행 기록에서 읽은 값). 이미 나와 있는 고양이는 dress(cat) 를 다시 불러야 갈아입는다.
+   * @param {Object<string, Object<string, string>>} o 품종 → { 옷: 색 }
+   * @returns {void}
+   */
+  const setOutfits = (o) => { outfits = o || {}; };
+  /**
+   * 옷 재질: 티셔츠·반바지는 한 가지 색, 운동화는 몸통 색 + 밑창(그림 아래 SOLE_V).
+   * @param {BABYLON.Scene} scene 장면
+   * @param {string} kind 옷 종류
+   * @param {string} color '#rrggbb'
+   * @param {BABYLON.PBRMaterial} base 옷 파일의 재질(양면)
+   * @returns {BABYLON.PBRMaterial}
+   */
+  function wearMat(scene, kind, color, base) {
+    const key = kind + ':' + color;
+    let m = wearMats.get(key);
+    if (m) return m;
+    m = base.clone('wear:' + key);
+    if (m.albedoTexture) { // 운동화
+      const old = m.albedoTexture, tex = new BABYLON.DynamicTexture('wear:' + key, 64, scene, false), g = tex.getContext();
+      g.fillStyle = color; g.fillRect(0, 0, 64, 64);
+      g.fillStyle = SOLE_C; g.fillRect(0, 64 * (1 - SOLE_V), 64, 64 * SOLE_V);
+      tex.update(false); // glTF UV 는 뒤집지 않음
+      tex.coordinatesIndex = old.coordinatesIndex;
+      m.albedoTexture = tex; old.dispose();
+    } else m.albedoColor = BABYLON.Color3.FromHexString(color).toLinearSpace();
+    m.metadata = { shared: true }; // 고양이 하나 지울 때 같이 지우면 안 됨 (cat.js remove)
+    m.uniqueId = -(wearMats.size + 1); // 불투명 메시는 재질 uniqueId 순으로 그려진다(RenderingGroup.PainterSortCompare) → 음수로 두어 옷이 몸보다 먼저 (dress 의 선택 표시 설명)
+    wearMats.set(key, m);
+    return m;
+  }
+  /**
+   * 고양이에게 차림대로 옷을 입힌다(바뀐 옷만 갈아입힘). 옷 파일은 처음 필요할 때 불러오므로 조금 늦게 입혀질 수 있다 — 그 사이 차림이 또 바뀌었으면 늦게 온 것은 버린다.
+   * 옷 메시는 몸 메시와 같은 부모·같은 뼈대에 걸려 모든 동작을 따라간다. 그림자는 몸이 이미 드리우므로 받기만 한다(고양이가 많을 때 그리기 수 절약).
+   * @param {Cat} cat 고양이
+   * @param {Object<string, string>} [outfit] 차림 { 옷: 색 } (없으면 그 품종의 차림. 옷장의 '입어 보기'는 직접 넘긴다)
+   * @param {CatModelInfo} [m] 모델 정보 (attach 안에서는 아직 cat.model 이 없어 직접 넘긴다)
+   * @returns {void}
+   */
+  function dress(cat, outfit, m = cat.model) {
+    if (!m || !BODIES[m.body].ai) return;
+    const body = m.meshes.find((x) => x.skeleton), scene = m.top.getScene(), shape = BREEDS[m.breed].file.replace(/^.*\/|\.glb$/g, '');
+    if (!body) return;
+    m.outfit = outfit || outfits[m.breed] || {};
+    m.wear = m.wear || {};
+    for (const kind of WEAR) {
+      const color = /^#[0-9a-f]{6}$/i.test(m.outfit[kind]) ? m.outfit[kind] : null, cur = m.wear[kind];
+      if (cur && cur.color === color) continue;
+      if (cur) { m.meshes.splice(m.meshes.indexOf(cur.mesh), 1); cur.mesh.dispose(); delete m.wear[kind]; }
+      if (!color) continue;
+      const file = kind + '_' + shape;
+      wearSrc[file] = wearSrc[file] || BABYLON.LoadAssetContainerAsync(DIR + 'ai/wear/' + file + '.glb', scene).then((c) => {
+        const mesh = c.meshes.find((x) => x.skeleton), ex = mesh && mesh.metadata && mesh.metadata.gltf && mesh.metadata.gltf.extras;
+        if (!mesh) throw new Error('no skinned mesh');
+        return { mesh, sole: (ex && ex.meowWear && ex.meowWear.sole) || 0 };
+      }).catch((e) => { console.warn(`wear ${file} failed to load`, e && e.message); return null; });
+      wearSrc[file].then((src) => {
+        if (!src || m.top.isDisposed() || m.outfit[kind] !== color || m.wear[kind]) return;
+        if (src.mesh.skeleton.bones.length !== body.skeleton.bones.length) { console.warn(`wear ${file}: skeleton differs from the cat`); return; } // 뼈 순서가 같다는 약속이 깨진 옷은 입히지 않는다(몸이 찢어져 보인다)
+        const w = src.mesh.clone(`${cat.id}:${kind}`, body.parent, true);
+        w.skeleton = body.skeleton;
+        w.material = wearMat(scene, kind, color, src.mesh.material);
+        w.isPickable = false; w.alwaysSelectAsActiveMesh = false; w.receiveShadows = body.receiveShadows;
+        w.metadata = { catId: cat.id };
+        // 고른 고양이의 선택 표시(renderOutline)는 메시를 그린 뒤 '부풀린 껍질'의 깊이를 남긴다. 몸의 껍질(1.2cm)이 옷(몸에서 0.6~0.9cm)보다 앞이라
+        // 몸을 먼저 그리면 옷이 가려진다 → 옷을 몸보다 먼저 그린다(wearMat 의 uniqueId). 옷도 같은 선택 표시를 받아 제 껍질 깊이를 남기면 몸의 선이 옷 위로 올라오지 않는다
+        w.renderOutline = body.renderOutline; w.outlineWidth = body.outlineWidth; w.outlineColor = body.outlineColor;
+        m.meshes.push(w); // cat.meshes 와 같은 배열: 선택 표시를 켜고 끌 때 옷도 함께
+        m.wear[kind] = { mesh: w, color, sole: src.sole };
+      });
+    }
+  }
+
   /**
    * cat(OfficeCat 객체)에 모델을 붙인다. 반환: 모델 정보
    * 품종·체형이 모르는 값이면 korean_cheese / standard 로 대신한다. 모델을 인스턴스로 복제해 cat.root 아래에 놓고 (크기 z=-1),
@@ -896,6 +985,7 @@ positionUpdated += normalUpdated * ${OUTLINE_W.toFixed(4)};
     if (breed === 'boss') makeTie(scene, cat, model);
     model.ckey = key;
     makeMouth(scene, cat, model, body);
+    dress(cat, null, model);
     if (ai && TOON) {
       for (const m of meshes) if (m.skeleton) toonOutline(scene, m, cat);
     }
@@ -1263,6 +1353,7 @@ positionUpdated += normalUpdated * ${OUTLINE_W.toFixed(4)};
     const skating = (cat.skateK || 0) > 0.3 && !cat.held;
     m.book.setEnabled(reading);
     for (const s of m.skates) s.setEnabled(skating);
+    if (m.wear && m.wear.sneaker) m.wear.sneaker.mesh.setEnabled(!skating); // 얼음 위에서는 운동화를 벗고 스케이트로 갈아 신는다(겹쳐 보이지 않게)
     if (!reading && !skating && !eating && !sipping) return;
     const inv = BABYLON.Matrix.Invert(cat.root.computeWorldMatrix(true));
     /**
@@ -1722,6 +1813,7 @@ positionUpdated += normalUpdated * ${OUTLINE_W.toFixed(4)};
     if (cat.hopT > 0) { cat.hopT -= dt; y += Math.abs(Math.sin(cat.hopT * 9)) * 0.18; }
     if (cat.pose === 'stand' || cat.pose === 'walk') y -= m.legDrop; // 짧게 줄인 다리
     y += SKATE_LIFT * (cat.skateK || 0); // 스케이트를 신으면 날이 얼음에 닿게
+    if (m.wear && m.wear.sneaker && m.wear.sneaker.mesh.isEnabled(false)) y += m.wear.sneaker.sole; // 운동화 밑창만큼 (밑창이 발바닥 아래로 내려가 있다. 스케이트로 갈아 신은 동안은 빼고)
     m.top.position.y = y;
 
     // 소품: 두 발이면 몸 앞(손), 네 발 자세(밖에서 걷기·엎드려 기다리기)면 입에 문다
@@ -1952,5 +2044,5 @@ positionUpdated += normalUpdated * ${OUTLINE_W.toFixed(4)};
   /**
    * 공개 API: preload, ready, bodies, breeds, breedName, attach, animate, anchor, keyStrikes.
    */
-  return { preload, ready, bodies, breeds, breedName, attach, animate, anchor, keyStrikes, tongue };
+  return { preload, ready, bodies, breeds, breedName, attach, animate, anchor, keyStrikes, tongue, WEAR, setOutfits, dress };
 })();

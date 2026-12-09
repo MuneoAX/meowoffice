@@ -287,7 +287,48 @@ select.chat-in { padding: 6px 8px; }
 .chat-modal-c.chat-ask-c { box-sizing: border-box; width: min(360px, calc(100% - 40px)); }
 
 /* ── 다크 모드 (office.css 의 다크 블록과 같은 색). 색만 바꾼다 ── */
+/* ── 옷장 (wardrobe.js): 왼쪽 미리보기·남은 간식, 오른쪽 옷 줄 셋. 줄 사이는 선 하나로만 나눈다(카드 없음). 잠긴 옷은 종이 가격표 ── */
+.feed-btn.wear-btn { background: var(--panel); color: var(--panel-fg); box-shadow: 0 4px 12px rgba(40, 50, 80, 0.22); }
+.wd-c { --wd-bg: #fff; width: min(680px, calc(100% - 40px)); }
+.wd-body { display: flex; align-items: flex-start; gap: 24px; margin-top: var(--gap-m); }
+.wd-side { flex: 0 0 220px; min-width: 0; }
+.wd-pv { height: 220px; margin: 0; }
+.wd-cat { margin-top: var(--gap-s); }
+.wd-purse { display: flex; align-items: center; gap: 6px; margin-top: var(--gap-m); font: 700 13px/1.3 var(--font); color: var(--ink); font-variant-numeric: tabular-nums; }
+.wd-purse svg { flex: none; width: 16px; height: 16px; color: var(--pri); }
+.wd-note { margin: var(--gap-xs) 0 0; font: 500 12px/1.45 var(--font); color: var(--sub); }
+:lang(ko) .wd-note { word-break: keep-all; } /* 한국어는 낱말 가운데서 끊지 않는다(일본어는 띄어쓰기가 없어 그대로 둔다) */
+.wd-list { flex: 1 1 auto; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.wd-row { display: flex; align-items: flex-start; gap: 14px; padding: 18px 0; border-top: 1px solid var(--line); }
+.wd-row:first-child { border-top: 0; padding-top: 0; }
+.wd-row:last-child { padding-bottom: 0; }
+.wd-ic { flex: none; width: 40px; height: 40px; fill: var(--c); stroke: rgba(31, 36, 48, 0.4); stroke-width: 1; stroke-linejoin: round; }
+.wd-main { flex: 1 1 0; min-width: 0; }
+.wd-top { display: flex; align-items: center; gap: 12px; min-height: 28px; }
+.wd-name { font: 700 14px/1.2 var(--font); color: var(--ink); white-space: nowrap; }
+/* 가격표: 끈 구멍이 뚫린 종이 꼬리표. 어두운 화면에서도 종이는 종이색 */
+.wd-tag { position: relative; display: inline-flex; align-items: center; gap: 4px; padding: 5px 9px 5px 19px; background: #f0e2c2; color: #5c4018; font: 700 12px/1 var(--font); font-variant-numeric: tabular-nums; clip-path: polygon(9px 0, 100% 0, 100% 100%, 9px 100%, 0 50%); transform: rotate(-3deg); }
+.wd-tag::before { content: ""; position: absolute; left: 9px; top: 50%; width: 5px; height: 5px; margin-top: -2.5px; border-radius: 50%; background: var(--wd-bg); }
+.wd-tag svg { width: 14px; height: 14px; }
+.wd-dots { display: flex; flex-wrap: wrap; gap: 8px; margin-top: var(--gap-s); }
+.wd-dot { box-sizing: border-box; width: 24px; height: 24px; padding: 0; border: 1px solid rgba(31, 36, 48, 0.2); border-radius: 50%; background: var(--c); cursor: pointer; }
+.wd-dot.on { box-shadow: 0 0 0 2px var(--wd-bg), 0 0 0 4px var(--pri); }
+.wd-dot:focus-visible, .wd-any:focus-within { outline: 2px solid var(--pri); outline-offset: 3px; }
+.wd-any { display: inline-block; overflow: hidden; background: conic-gradient(#e4574c, #f2c14e, #5fb878, #6aa9e0, #8b6dff, #ff8fb1, #e4574c); }
+.wd-any input { width: 100%; height: 100%; padding: 0; border: 0; opacity: 0; cursor: pointer; }
+.wd-act { flex: none; display: flex; }
+.wd-ask { display: flex; gap: 6px; }
+.wd .chat-btn:focus-visible, .wd .chat-modal-x:focus-visible { outline: 2px solid var(--pri); outline-offset: 2px; }
+@media (max-width: 620px) {
+  .wd-body { flex-direction: column; align-items: stretch; gap: var(--gap-l); }
+  .wd-side { flex: none; width: 100%; }
+  .wd-row { flex-wrap: wrap; }
+  .wd-act { width: 100%; padding-left: 54px; }
+}
 @media (prefers-color-scheme: dark) {
+  .wd-c { --wd-bg: var(--panel); }
+  .wd-ic { stroke: rgba(255, 255, 255, 0.45); }
+  .wd-dot { border-color: rgba(255, 255, 255, 0.4); }
   .chat-dock, .chat-modal-c { color-scheme: dark; } /* 입력 칸·고르기 상자 같은 기본 컨트롤도 어둡게 */
   .chat-ib:hover, .chat-btn.pri, .chat-btn.on, .chat-latest, .chat-msg.user .chat-bub, .chat-car-i.on, .chat-fold.on, .chat-mode.on, .team-row.on .team-ck { --pri: #8b6dff; } /* 흰 글자를 얹는 바탕은 원래 보라 */
   .chat-dock { border-color: rgba(255, 255, 255, 0.08); }

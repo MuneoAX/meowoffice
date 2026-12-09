@@ -45,6 +45,7 @@ function fake(opt) {
     svc_install: { ok: false, tail: 'curl: (6) Could not resolve host: example.invalid' }, onboard_login: 'cli', onboard_link: true,
     skill_presets: ['status-report', 'copywriting', 'write-spec', 'svg-diagram', 'draft-response', 'variance-analysis', 'onboarding', 'review-contract', 'summarize-meeting'].map((id) => ({ id, body: '…' })),
     get_config: {}, get_cloud: [], get_permits: [], get_web_services: [],
+    get_progress: { points: 25, spent: 0, unlocked: true, cats: {}, wear: { owned: ['tshirt'], on: {} } }, // 옷장: 티셔츠는 샀고, 반바지(20)는 살 수 있고, 운동화(30)는 간식이 모자란다
     team_store_load: !opt.team ? null : JSON.stringify({ savedAt: Date.now(), rooms: [{ id: 't1', ended: true, createdAt: Date.now(), lastAt: Date.now(), parts: [{ key: 'L:res1', service: 'claude', name: '나비' }, { key: 'L:m1', service: 'codex', name: '모네' }],
       log: [{ who: 0, text: '배포 일정을 정해요. 금요일이 어때요?', at: Date.now() }, { who: 1, text: '검수가 남아 월요일이 안전해요.', at: Date.now() }],
       minutes: [{ at: Date.now(), by: '나비', svc: 'claude', file: 'C:/x/회의록-1.md', pos: 2, text: '## 요약\n배포 일정을 정했다.\n\n## 결정\n- 월요일에 배포한다\n- 검수는 금요일까지\n\n## 할 일\n- 나비: 검수 목록\n\n## 남은 쟁점\n없음' }] }] }),
@@ -130,6 +131,13 @@ const SCENES = [
     await p.keyboard.press('Escape');
     await click(p, '.cat-row'); await p.waitForTimeout(600); await check('cat-card');
     await click(p, '.al-reply'); await check('alert-reply'); // 최근 알림 행의 답장 입력칸
+  }],
+  ['wardrobe', OFFICE, {}, async (p, check) => { // 고양이를 고르고 머리 위 [옷장] 단추 → 산 옷·살 수 있는 옷·간식이 모자란 옷, 입어 보기, 사기 확인
+    await click(p, '.cat-row'); await p.waitForTimeout(600);
+    await click(p, '.wear-btn'); await p.waitForTimeout(1500); await check('open');
+    await click(p, '.wd-row[data-kind="tshirt"] [data-act="wear"]'); await p.waitForTimeout(300); await check('worn');
+    await click(p, '.wd-row[data-kind="shorts"] .wd-dot >> nth=2'); await p.waitForTimeout(300); await check('try');
+    await click(p, '.wd-row[data-kind="shorts"] [data-act="ask"]'); await p.waitForTimeout(300); await check('confirm');
   }],
   ['new-chat', OFFICE, {}, async (p, check) => {
     await p.evaluate(() => OfficeChat.openNew()); await p.waitForTimeout(1200); await check('temp');

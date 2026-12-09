@@ -137,6 +137,9 @@
  * @property {function(number): void} giveTreats 오피스 밖에서 모인 몫만큼 간식 지급 (앱의 take_treats 결과)
  * @property {function(Cat): boolean} grab 고양이 집어 들기
  * @property {function(Cat): void} drop 고양이 내려놓기
+ * @property {Object<string, number>} wearPrice 옷 값(간식 수): 옷 종류 → 값
+ * @property {function(string): boolean} buyWear 옷 사기(간식 차감, 되돌릴 수 없음). 이미 샀거나 간식이 모자라면 false
+ * @property {function(string, string, ?string): boolean} putOn 그 품종 고양이에게 산 옷을 입히기(색 '#rrggbb')·벗기기(null)
  */
 'use strict';
 
@@ -243,7 +246,7 @@ const OfficeDemo = (() => {
      * @type {{points: number, unlocked: boolean}}
      */
     const state = (() => {
-      const s0 = { points: 0, unlocked: false, cats: {}, spent: 0 };
+      const s0 = { points: 0, unlocked: false, cats: {}, spent: 0, wear: { owned: [], on: {} } };
       if (!opts.live) return s0;
       // 앱 데이터 폴더 파일(opts.savedProgress, 업데이트에도 남음)과 예전 localStorage 값 중 큰 쪽 — 옮겨 오는 동안 잃지 않게
       let ls = null;
@@ -256,7 +259,15 @@ const OfficeDemo = (() => {
       const cats = {};
       for (const src of [fp && fp.cats, ls && ls.cats]) if (src && typeof src === 'object') for (const [k, v] of Object.entries(src)) if (Number.isFinite(v) && v > (cats[k] || 0)) cats[k] = Math.floor(v);
       const spent = Math.floor(Math.max(ok(fp) && Number.isFinite(fp.spent) ? fp.spent : 0, ok(ls) && Number.isFinite(ls.spent) ? ls.spent : 0));
-      return { points: pts, unlocked, cats, spent };
+      // 옷: 산 옷은 두 곳의 합(한 번 사면 남는다), 품종별 차림은 파일 값(없으면 localStorage). 모르는 옷·색은 버린다
+      const wears = [fp, ls].map((v) => v && v.wear).filter((w) => w && typeof w === 'object');
+      const owned = CatModel.WEAR.filter((k) => wears.some((w) => Array.isArray(w.owned) && w.owned.includes(k)));
+      const on = {};
+      for (const [br, o] of Object.entries((wears[0] && wears[0].on) || {})) {
+        const fit = Object.fromEntries(Object.entries(o || {}).filter(([k, c]) => owned.includes(k) && /^#[0-9a-f]{6}$/i.test(c)));
+        if (Object.keys(fit).length) on[br] = fit;
+      }
+      return { points: pts, unlocked, cats, spent, wear: { owned, on } };
     })();
     /**
      * 남은 간식(받은 누계 - 고양이에게 준 누계).
@@ -269,7 +280,7 @@ const OfficeDemo = (() => {
      */
     const saveTreats = () => {
       try { localStorage.setItem(TREATS_KEY, JSON.stringify(state)); } catch (_) { /* 무시 */ }
-      try { if (window.__TAURI__) window.__TAURI__.core.invoke('set_progress', { progress: { points: state.points, unlocked: state.unlocked, cats: state.cats, spent: state.spent || 0 } }).catch(() => {}); } catch (_) { /* 무시 */ }
+      try { if (window.__TAURI__) window.__TAURI__.core.invoke('set_progress', { progress: { points: state.points, unlocked: state.unlocked, cats: state.cats, spent: state.spent || 0, wear: state.wear } }).catch(() => {}); } catch (_) { /* 무시 */ }
     };
     if (opts.live && (!opts.savedProgress || opts.savedProgress.points !== state.points)) saveTreats(); // 처음 한 번: localStorage 값을 파일로 옮긴다
     /**
@@ -1626,6 +1637,51 @@ const OfficeDemo = (() => {
       return true;
     }
     /**
+     * 옷 값(간식 수). 하루에 간식이 10개쯤 모이는 사용자가 며칠 모으면 한 벌 — 한 번 사면 모든 고양이가 입을 수 있다.
+     * @type {Object<string, number>}
+     */
+    const wearPrice = { tshirt: 15, shorts: 20, sneaker: 30 };
+    /**
+     * 지금 차림(state.wear.on)을 고양이들에게 입힌다.
+     * @param {string} [breed] 이 품종만 (없으면 모두)
+     * @returns {void}
+     */
+    const dressAll = (breed) => {
+      CatModel.setOutfits(state.wear.on);
+      for (const c of OfficeCat.all) if (c.model && (!breed || c.breed === breed)) CatModel.dress(c);
+    };
+    dressAll(); // 저장해 둔 차림: 이미 나와 있는 고양이(대표·시연)에게도
+    /**
+     * 옷을 산다: 값만큼 간식을 쓰고(되돌릴 수 없음) 산 옷 목록에 넣는다.
+     * @param {string} kind 옷 종류 (CatModel.WEAR)
+     * @returns {boolean} 샀으면 true (모르는 옷·이미 산 옷·간식 부족이면 false)
+     */
+    function buyWear(kind) {
+      const price = wearPrice[kind], ok = !!price && !state.wear.owned.includes(kind) && balance() >= price;
+      try { if (window.__TAURI__) window.__TAURI__.core.invoke('log_ui', { level: 'info', message: `옷 사기 ${kind}: 값 ${price}, 남은 간식 ${balance()}, 이미 삼 ${state.wear.owned.includes(kind)} → ${ok ? '삼' : '안 삼'}` }).catch(() => {}); } catch (_) { /* 무시 */ }
+      if (!ok) return false;
+      state.spent = (state.spent || 0) + price;
+      state.wear.owned.push(kind);
+      saveTreats();
+      return true;
+    }
+    /**
+     * 그 품종 고양이에게 산 옷을 입히거나 벗긴다(같은 품종 고양이는 모두 같은 차림 — 경험치처럼 품종이 곧 그 고양이).
+     * @param {string} breed 품종 키
+     * @param {string} kind 옷 종류
+     * @param {?string} color 색 '#rrggbb' (null 이면 벗김)
+     * @returns {boolean} 바꿨으면 true (사지 않은 옷이면 false)
+     */
+    function putOn(breed, kind, color) {
+      if (!state.wear.owned.includes(kind) || (color && !/^#[0-9a-f]{6}$/i.test(color))) return false;
+      const o = { ...(state.wear.on[breed] || {}) };
+      if (color) o[kind] = color; else delete o[kind];
+      if (Object.keys(o).length) state.wear.on[breed] = o; else delete state.wear.on[breed];
+      saveTreats();
+      dressAll(breed);
+      return true;
+    }
+    /**
      * 개발·확인용: 고양이 하나에게 일과(ACTS 이름: read·coffee·fish·skate…)를 바로 시작시킨다.
      * @param {string} id 고양이 id
      * @param {string} name 일과 이름
@@ -1654,7 +1710,7 @@ const OfficeDemo = (() => {
       a.cat.id = to;
       return true;
     }
-    return { tick, click, clickDesk, state, queue, agents, add, setBusy, remove, syncPermits, autoPermit, giveTreats, markDone, turnDone, grab, drop, levelOf, feed, balance, startAct, setTeam, rekey };
+    return { tick, click, clickDesk, state, queue, agents, add, setBusy, remove, syncPermits, autoPermit, giveTreats, markDone, turnDone, grab, drop, levelOf, feed, balance, startAct, setTeam, rekey, wearPrice, buyWear, putOn };
   }
 
   return { start };

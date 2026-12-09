@@ -1985,6 +1985,36 @@ struct Progress {
     spent: u64,
     /// 고양이별 경험치(받아 온 간식 수). 열쇠 = 품종 이름(같은 세션은 늘 같은 품종이라 그 고양이로 계속 자란다)
     cats: std::collections::BTreeMap<String, u64>,
+    /// 고양이 옷(옷장). 옛 화면이 보낸 기록에는 없다 → 그때는 저장된 값을 그대로 둔다
+    wear: Option<Wear>,
+}
+
+/// 옷장: 간식으로 산 옷과 품종별 차림.
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
+#[serde(default)]
+struct Wear {
+    /// 산 옷 종류(tshirt·shorts·sneaker). 한 번 사면 남는다
+    owned: std::collections::BTreeSet<String>,
+    /// 품종 → 입은 옷 → 색(#rrggbb). 경험치처럼 품종이 곧 그 고양이라 품종마다 기억한다
+    on: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+}
+
+impl Progress {
+    /// 새 기록을 합친다. 누계·경험치·산 옷은 줄지 않게(큰 쪽·합), 해제는 한 번 풀리면 유지, 차림은 새 값으로 바꾼다(벗길 수 있어야 한다).
+    fn merge(&mut self, new: Progress) {
+        self.points = self.points.max(new.points);
+        self.unlocked |= new.unlocked;
+        self.spent = self.spent.max(new.spent);
+        for (k, xp) in new.cats {
+            let e = self.cats.entry(k).or_insert(0);
+            *e = (*e).max(xp);
+        }
+        if let Some(w) = new.wear {
+            let mine = self.wear.get_or_insert_with(Wear::default);
+            mine.owned.extend(w.owned);
+            mine.on = w.on;
+        }
+    }
 }
 
 /// 진행 기록 파일 경로: 로그 폴더의 형제 파일 `progress.json` (debug 빌드는 `progress.dev.json`).
@@ -2009,13 +2039,10 @@ fn get_progress() -> Option<Progress> {
 #[tauri::command]
 fn set_progress(progress: Progress) -> Result<(), String> {
     let mut v = get_progress().unwrap_or_default();
-    v.points = v.points.max(progress.points);
-    v.unlocked |= progress.unlocked;
-    v.spent = v.spent.max(progress.spent);
-    for (k, xp) in progress.cats {
-        let e = v.cats.entry(k).or_insert(0);
-        *e = (*e).max(xp);
+    if let Some(w) = &progress.wear {
+        log::debug!("진행 기록 저장: 간식 {}·쓴 간식 {}, 산 옷 {:?}, 옷 입은 품종 {}", progress.points, progress.spent, w.owned, w.on.len());
     }
+    v.merge(progress);
     let p = progress_path();
     if let Some(d) = p.parent() {
         let _ = std::fs::create_dir_all(d);
@@ -4554,6 +4581,26 @@ fn plain_notes(md: &str) -> String {
         .filter(|l| !l.is_empty())
         .collect::<Vec<_>>()
         .join(" · ")
+}
+
+#[cfg(test)]
+mod progress_tests {
+    use super::*;
+
+    /// 산 옷은 합쳐지고(옛 값이 늦게 와도 남는다) 차림은 새 값으로 바뀌며(벗기기), 옷 없는 옛 기록은 옷장을 건드리지 않는지 확인한다.
+    #[test]
+    fn merge_keeps_owned_and_replaces_outfit() {
+        let wear = |owned: &[&str], on: &[(&str, &str, &str)]| Wear {
+            owned: owned.iter().map(|s| s.to_string()).collect(),
+            on: on.iter().map(|(b, k, c)| (b.to_string(), [(k.to_string(), c.to_string())].into())).collect(),
+        };
+        let mut v = Progress { points: 40, spent: 15, wear: Some(wear(&["tshirt"], &[("persian", "tshirt", "#6aa9e0")])), ..Default::default() };
+        v.merge(Progress { points: 30, spent: 35, wear: Some(wear(&["shorts"], &[])), ..Default::default() });
+        assert_eq!((v.points, v.spent), (40, 35));
+        assert_eq!(v.wear, Some(wear(&["shorts", "tshirt"], &[])));
+        v.merge(Progress { points: 41, ..Default::default() });
+        assert_eq!(v.wear, Some(wear(&["shorts", "tshirt"], &[])));
+    }
 }
 
 #[cfg(test)]

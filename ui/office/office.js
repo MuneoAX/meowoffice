@@ -841,7 +841,7 @@
     if (sel.cat === cat) sel.follow = true;
   };
   /**
-   * 화면 클릭 처리: 고양이 · 대표 책상 · 빈 곳.
+   * 화면 클릭 처리: 고양이 · 대표 책상 · 탈의실 사물함(metadata.wardrobe — 그런 메시가 없으면 아무 일도 없다) · 빈 곳.
    * 빈 곳이면 선택 해제. 고양이면 확대해 따라가고(focusCat) 요청이 있으면 카드도 연다(demo.click). 대표 책상이면 demo.clickDesk.
    * @param {number} x 캔버스 안 x(px)
    * @param {number} y 캔버스 안 y(px)
@@ -849,11 +849,12 @@
    * @see focusCat, clearSelection
    */
   onPick = (x, y) => {
-    const hit = scene.pick(x, y, (m) => m.isPickable && m.isEnabled() && m.metadata && (m.metadata.catId || m.metadata.bossDesk));
+    const hit = scene.pick(x, y, (m) => m.isPickable && m.isEnabled() && m.metadata && (m.metadata.catId || m.metadata.bossDesk || m.metadata.wardrobe));
     const md = hit && hit.pickedMesh && hit.pickedMesh.metadata;
     if (!md) { clearSelection(); return; } // 빈 곳 = 선택 해제
     if (md.catId) { focusCat(md.catId); demo.click(md.catId); } // 고양이로 확대해 다가가고, 요청이 있으면 카드도 연다
     else if (md.bossDesk) demo.clickDesk();
+    else if (md.wardrobe && wardrobe) { const c = sel.cat && sel.cat !== boss ? sel.cat : cats[0]; wardrobe.open(c ? c.breed : BREEDS[0]); } // 사물함: 고른 고양이(없으면 첫 고양이)의 옷장 — 창 안에서 품종을 바꿀 수 있다
   };
   scene.meshes.forEach((m) => { m.receiveShadows = true; });
 
@@ -973,6 +974,17 @@
     const c = sel.cat;
     if (c && demo.feed(c.id)) refreshPanel();
   });
+  // ── 옷장: 간식 주기 단추 바로 아래 [옷장] 단추 → 그 고양이(품종)의 옷장 창 ──
+  const catPreview = typeof OfficeCatPreview !== 'undefined' ? OfficeCatPreview.create(scene) : null; // 새 대화 창과 옷장이 같이 쓴다(둘이 한꺼번에 열리지 않는다)
+  const wardrobe = catPreview && OfficeWardrobe.init({ demo, preview: catPreview, toast: (m) => ui.toast(m) });
+  const wearBtn = document.createElement('button');
+  wearBtn.className = 'feed-btn wear-btn';
+  wearBtn.hidden = true;
+  bubbleLayer.appendChild(wearBtn);
+  wearBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (sel.cat && wardrobe) wardrobe.open(sel.cat.breed);
+  });
   /**
    * 간식 주기 단추를 고른 고양이의 동전 왼쪽에 놓는다(대표·일꾼이 아닌 고양이·동전 없음이면 숨김).
    * 남은 간식 수를 함께 보이고, 없으면 흐리게 막는다.
@@ -984,6 +996,7 @@
   function placeFeed(tm, vp, scale) {
     const c = sel.cat;
     const top = c && coinTop.get(c.id);
+    wearBtn.hidden = true;
     if (!c || c === boss || top == null || !demo.agents.some((a) => a.cat === c)) { feedBtn.hidden = true; return; }
     const at = OfficeCat.bubbleAnchor(c);
     at.y = top - 0.12; // 동전 가운데 높이쯤
@@ -998,6 +1011,11 @@
     feedBtn.hidden = false;
     feedBtn.style.left = (p.x * scale).toFixed(1) + 'px';
     feedBtn.style.top = (p.y * scale).toFixed(1) + 'px';
+    if (!wardrobe) return;
+    if (wearBtn.textContent !== t('wardrobe.open')) { wearBtn.textContent = t('wardrobe.open'); wearBtn.title = t('wardrobe.open.tip'); }
+    wearBtn.hidden = false;
+    wearBtn.style.left = feedBtn.style.left;
+    wearBtn.style.top = (p.y * scale + 34).toFixed(1) + 'px'; // 간식 단추(높이 26) 아래 8px
   }
 
   // 한 걸음 진행 (그리기 제외)
@@ -2044,7 +2062,7 @@
       nameOf: catName,
       recentFolders,
       onCreated: (key, svc, breed) => { if (breed) setCatPick(key, breed); chatCreated(key).catch(() => {}); },
-      catPreview: typeof OfficeCatPreview !== 'undefined' ? OfficeCatPreview.create(scene) : null,
+      catPreview,
       catChoices: () => BREEDS.map((b) => ({ id: b, name: CatModel.breedName(b), level: demo.levelOf(b).level })),
       onRekey: (from, to) => { rekeyCat(from, to); // 열쇠가 바뀌어도 같은 고양이 그대로
         chatRefreshSoon(); setTimeout(() => { if (all.some((c) => c.id === to)) focusCat(to); }, 1500); },
