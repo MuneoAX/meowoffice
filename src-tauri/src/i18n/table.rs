@@ -154,6 +154,7 @@ pub const TABLE: &[(&str, &str, &str, &str)] = &[
     ("api.err.expired", "로그인 토큰 만료 — Claude Code 를 한 번 실행하면 자동 갱신됩니다", "Sign-in token expired — run Claude Code once and it will refresh automatically", "サインイントークンの期限切れ — Claude Code を一度実行すると自動で更新されます"),
     ("api.err.auth", "인증 실패 — Claude Code 에서 다시 로그인하십시오", "Authentication failed — sign in again in Claude Code", "認証に失敗しました — Claude Code でもう一度サインインしてください"),
     ("api.err.http", "HTTP 오류 {code}", "HTTP error {code}", "HTTP エラー {code}"),
+    ("api.err.renew", "로그인 자동 갱신을 마치지 못했습니다(곧 다시 시도합니다)", "couldn't finish refreshing the sign-in automatically (will retry shortly)", "サインインの自動更新を完了できませんでした(まもなく再試行します)"),
     ("api.err.network", "네트워크 오류: {e}", "Network error: {e}", "ネットワークエラー: {e}"),
     ("api.err.parse", "응답 파싱 오류: {e}", "Response parsing error: {e}", "レスポンスの解析エラー: {e}"),
     ("admin.err.auth", "인증 실패 — Admin API 키(sk-ant-admin…)가 아니거나 권한이 없습니다", "Authentication failed — not an Admin API key (sk-ant-admin…) or no permission", "認証に失敗しました — Admin API キー（sk-ant-admin…）ではないか、権限がありません"),

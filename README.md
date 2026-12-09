@@ -109,7 +109,7 @@ Antigravity limits are read from internal calls (`GetUserStatus`, `RetrieveUserQ
 
 - They may change without notice and break the usage display.
 - There is no guarantee they are allowed under each service's terms. Any risk of account restrictions is yours.
-- This app does not refresh tokens and never writes tokens into the CLIs' config folders. It sends no requests other than usage and session lookups.
+- This app does not refresh tokens itself and never writes tokens into the CLIs' config folders. When the Claude sign-in token has expired it runs `claude auth status` once so the CLI refreshes it, and asks you to sign in only if you are still signed out. It sends no requests other than usage and session lookups.
 - Codex and Antigravity can be turned off in Settings.
 
 ## Optional features that may be risky

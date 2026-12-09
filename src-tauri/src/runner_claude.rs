@@ -351,7 +351,7 @@ pub fn run_turn(rt: Arc<Runner>, mut p: Plan) {
 /// claude 실행 명령(인자 전). npm 설치본(claude.cmd)은 shim 을 풀어 node + cli.js(또는 실행 파일)를 바로 띄운다 —
 /// cmd.exe 를 거치면 작업 폴더의 node.exe·node.cmd 가 먼저 잡힐 수 있어서. 풀 수 없는 shim 만 cmd.exe 로 돌리되,
 /// 그때는 NoDefaultCurrentDirectoryInExePath=1 로 막는다(자손 프로세스까지 물려받는 부작용은 이 경우에만).
-fn launcher(exe: &Path) -> Command {
+pub(crate) fn launcher(exe: &Path) -> Command {
     #[cfg(windows)]
     if exe.extension().is_some_and(|e| e.eq_ignore_ascii_case("cmd")) {
         let shim = unwrap_npm_shim(exe, &std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect::<Vec<_>>()).unwrap_or_default());

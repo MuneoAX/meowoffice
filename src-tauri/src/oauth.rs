@@ -1,6 +1,7 @@
 //! claude.ai 계정 데이터(OAuth).
 //! 인증: Claude Code 로그인 자격증명(<claude_dir>/.credentials.json → claudeAiOauth.accessToken)을
-//! 읽기 전용으로 사용. 토큰 갱신(refresh)은 하지 않음 — Claude Code 가 사용 중 자동 갱신.
+//! 읽기 전용으로 사용. 앱이 직접 토큰을 갱신(refresh)하거나 쓰지는 않는다 — 만료·없음이면 CLI(`claude auth status`)를 창 없이 한 번 돌려
+//! CLI 가 스스로 갱신하게 한 뒤 다시 읽는다(`cred`). 그래도 안 될 때만 로그인 안내로 이어진다.
 //!
 //! - 플랜 한도: GET /api/oauth/usage   (5시간 세션·주간·모델별 한도, 서피스별 비중, 추가 사용량)
 //! - 프로필:   GET /api/oauth/profile (계정 이름·이메일 표시, 조직 uuid — 클라우드 세션 조회 헤더용)
@@ -126,7 +127,7 @@ struct Cred {
     tier: String,
 }
 
-/// Claude Code 로그인 정보를 읽기 전용으로 읽는다 (토큰 갱신은 하지 않음).
+/// Claude Code 로그인 정보를 읽기 전용으로 읽는다 (갱신은 `cred` 가 CLI 에 맡긴다).
 ///
 /// `<claude_dir>/.credentials.json` 을 읽고, 없으면 `keychain_cred()`(macOS 키체인)로 대신한다. `claudeAiOauth` 가 없거나 accessToken 이 비면 `NoCredentials`.
 /// expiresAt(ms) 이 현재보다 과거이면 호출하지 않도록 `Expired`(401 낭비 방지).
@@ -138,7 +139,7 @@ struct Cred {
 /// `Cred`. 실패하면 `NoCredentials`·`Parse`·`Expired`.
 ///
 /// # 참조
-/// `keychain_cred`. `fetch_plan`·`fetch_cloud_sessions` 가 호출. 읽는 곳: `<claude_dir>/.credentials.json`
+/// `keychain_cred`. `renewed` 가 호출. 읽는 곳: `<claude_dir>/.credentials.json`
 fn read_cred(claude_dir: &Path) -> Result<Cred, ApiError> {
     let text = std::fs::read_to_string(claude_dir.join(".credentials.json")).ok().or_else(keychain_cred).ok_or(ApiError::NoCredentials)?;
     let file: CredFile = serde_json::from_str(&text).map_err(|e| ApiError::Parse(e.to_string()))?;
@@ -151,6 +152,103 @@ fn read_cred(claude_dir: &Path) -> Result<Cred, ApiError> {
         return Err(ApiError::Expired);
     }
     Ok(Cred { token: o.access_token, plan: o.subscription_type.unwrap_or_default(), tier: o.rate_limit_tier.unwrap_or_default() })
+}
+
+// ── 바깥 CLI 로 로그인 갱신 ─────────────────────────────────────────────────
+//
+// 상태 흐름(`renewed`): 읽기 → 정상이면 끝. 만료·없음이면 → (간격이 찼을 때만, 한 번에 하나) `claude auth status` → 다시 읽기.
+//   다시 읽은 결과: 정상 = 조용히 계속 / 토큰 비워짐(CLI 가 갱신을 거절당함)·없음 = 로그아웃 → 로그인 안내 /
+//   여전히 만료인데 CLI 는 "로그인됨" = 갱신 서버에 못 닿음 → 연결 문제(로그인 안내 아님) / 여전히 만료이고 CLI 실패·없음 = 만료 안내.
+
+/// 갱신이 안 된 뒤(로그아웃·CLI 없음) 다시 시도하기까지의 간격 — CLI 를 계속 띄우지 않게.
+const RENEW_GAP: Duration = Duration::from_secs(600);
+/// CLI 는 로그인돼 있다는데 갱신이 안 됐을 때(연결 문제)의 재시도 간격.
+const RENEW_RETRY: Duration = Duration::from_secs(60);
+/// CLI 대기 한도. 넘으면 끝낸다.
+const RENEW_TIMEOUT: Duration = Duration::from_secs(30);
+/// 마지막 갱신 시도 (시각, CLI 가 "로그인됨"으로 끝났는지). 잠금을 쥔 채 CLI 를 돌리므로 한 번에 하나만 돈다.
+static RENEW: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+
+/// 로그인 정보를 읽되, 만료·없음이면 CLI 에 갱신을 맡겨 본 뒤 다시 읽는다.
+///
+/// # 참조
+/// `renewed`, `cli_auth_status`. `fetch_plan`·`fetch_cloud_sessions` 가 호출.
+fn cred(claude_dir: &Path) -> Result<Cred, ApiError> {
+    renewed(claude_dir, &RENEW, cli_auth_status)
+}
+
+/// `cred` 의 본체 — 시도 기록(`slot`)과 CLI 실행(`run`)을 받아 시험할 수 있게 나눴다.
+///
+/// # 인자
+/// - `claude_dir`: Claude 설정 폴더
+/// - `slot`: 마지막 시도 기록 (시각, CLI 가 "로그인됨"으로 끝났는지)
+/// - `run`: CLI 를 돌려 "로그인됨"으로 끝났는지 돌려주는 함수(CLI 없음·실패는 false)
+///
+/// # 반환
+/// `Cred`. 갱신해도 못 읽으면 다시 읽은 오류(여전히 만료인데 CLI 가 로그인됨이라면 `Network`).
+fn renewed(claude_dir: &Path, slot: &Mutex<Option<(Instant, bool)>>, run: impl FnOnce() -> bool) -> Result<Cred, ApiError> {
+    let first = read_cred(claude_dir);
+    let Err(why @ (ApiError::Expired | ApiError::NoCredentials)) = &first else {
+        return first;
+    };
+    // 겹친 호출(플랜·알림 스레드)은 여기서 기다렸다가 아래 간격 검사에 걸려 다시 읽기만 한다.
+    let mut last = slot.lock().unwrap();
+    let due = last.map_or(true, |(at, ok)| at.elapsed() >= if ok { RENEW_RETRY } else { RENEW_GAP });
+    if due {
+        *last = Some((Instant::now(), run()));
+    }
+    let cli_ok = last.is_some_and(|(_, ok)| ok);
+    let res = match read_cred(claude_dir) {
+        Err(ApiError::Expired) if cli_ok => Err(ApiError::Network(i18n::t("api.err.renew").into())),
+        r => r,
+    };
+    log::debug!("로그인 갱신: 사유 {} · 이번에 CLI 실행 {due} · CLI 로그인됨 {cli_ok} → {}", why.kind(), res.as_ref().err().map_or("정상", |e| e.kind()));
+    res
+}
+
+/// `claude auth status` 를 창 없이 돌린다 — 만료된 토큰이면 CLI 가 스스로 갱신해 자격증명에 쓴다(출력에는 계정 정보가 있어 읽지 않는다).
+///
+/// # 반환
+/// CLI 가 "로그인됨"(종료 코드 0)으로 끝났으면 true. CLI 없음·실행 실패·`RENEW_TIMEOUT` 초과(끝냄)·로그아웃(종료 코드 1)은 false.
+///
+/// # 참조
+/// `runner_claude::claude_exe`·`launcher`, `runner::kill_pid`. `cred` 가 호출.
+fn cli_auth_status() -> bool {
+    use std::process::Stdio;
+    let Some(exe) = crate::runner_claude::claude_exe() else {
+        log::debug!("로그인 갱신: CLI 없음 → 건너뜀");
+        return false;
+    };
+    let mut cmd = crate::runner_claude::launcher(&exe);
+    cmd.args(["auth", "status"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    // 채팅 실행과 같은 규칙: 설정에 폴더를 적었을 때만 넘긴다(기본 폴더에 이 값을 주면 macOS 키체인 항목 이름이 달라진다)
+    let cfg = crate::config::load().config;
+    if !cfg.claude_dir.trim().is_empty() {
+        cmd.env("CLAUDE_CONFIG_DIR", cfg.claude_dir.trim());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let t0 = Instant::now();
+    let Ok(mut child) = cmd.spawn() else {
+        log::debug!("로그인 갱신: CLI 실행 실패");
+        return false;
+    };
+    let code = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st.code(),
+            Ok(None) if t0.elapsed() < RENEW_TIMEOUT => std::thread::sleep(Duration::from_millis(100)),
+            _ => {
+                crate::runner::kill_pid(child.id());
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    log::debug!("로그인 갱신: CLI 종료 코드 {code:?} ({}ms)", t0.elapsed().as_millis());
+    code == Some(0)
 }
 
 /// macOS 키체인에서 Claude Code 자격증명 JSON 을 읽는다.
@@ -423,9 +521,9 @@ impl Plan {
 /// `Plan`. 로그인 정보나 사용량 조회가 실패하면 `ApiError`.
 ///
 /// # 참조
-/// `read_cred`, `get_json`, `profile`, `credits_cached`, `parse_limits`, `parse_breakdown`, `parse_extra`, `parse_promos`.
+/// `cred`, `get_json`, `profile`, `credits_cached`, `parse_limits`, `parse_breakdown`, `parse_extra`, `parse_promos`.
 pub fn fetch_plan(claude_dir: &Path) -> Result<Plan, ApiError> {
-    let cred = read_cred(claude_dir)?;
+    let cred = cred(claude_dir)?;
     let v = get_json(&cred, "/api/oauth/usage", OAUTH_BETA, None)?;
     let prof = profile(&cred).ok();
     // 크레딧 조회는 부가 정보 — 실패해도 한도 표시는 계속.
@@ -864,9 +962,9 @@ fn org_uuid(cred: &Cred) -> Result<String, ApiError> {
 /// `CloudSession` 목록(최신순). 로그인·조직 조회나 페이지 호출이 실패하면 `ApiError`.
 ///
 /// # 참조
-/// `read_cred`, `org_uuid`, `get_json`, `to_cloud`, `env_projects`.
+/// `cred`, `org_uuid`, `get_json`, `to_cloud`, `env_projects`.
 pub fn fetch_cloud_sessions(claude_dir: &Path, since: DateTime<Utc>) -> Result<Vec<CloudSession>, ApiError> {
-    let cred = read_cred(claude_dir)?;
+    let cred = cred(claude_dir)?;
     let org = org_uuid(&cred)?;
     let mut out = Vec::new();
     let mut after: Option<String> = None;
@@ -1028,6 +1126,59 @@ fn to_cloud(s: &Value) -> Option<CloudSession> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 시험용 자격증명 폴더: 토큰 `token`, 만료까지 `mins` 분(음수면 이미 만료).
+    fn cred_dir(name: &str, token: &str, mins: i64) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("meow-renew-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let at = Utc::now().timestamp_millis() + mins * 60_000;
+        std::fs::write(dir.join(".credentials.json"), format!(r#"{{"claudeAiOauth":{{"accessToken":"{token}","expiresAt":{at}}}}}"#)).unwrap();
+        dir
+    }
+
+    /// 이 PC 의 실제 CLI 호출(수동 — 토큰이 만료돼 있으면 CLI 가 갱신한다): `cargo test live_auth_status -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn live_auth_status() {
+        println!("CLI 로그인됨: {}", cli_auth_status());
+    }
+
+    #[test]
+    fn renew_flow() {
+        let kind = |r: Result<Cred, ApiError>| r.err().map_or("ok", |e| e.kind());
+        let runs = std::cell::Cell::new(0);
+        // 정상: CLI 를 돌리지 않는다
+        let ok = cred_dir("ok", "t", 60);
+        assert_eq!(kind(renewed(&ok, &Mutex::new(None), || panic!("정상인데 CLI 실행"))), "ok");
+        // 만료 → CLI 가 갱신해 씀 → 조용히 계속
+        let d = cred_dir("fresh", "t", -60);
+        assert_eq!(kind(renewed(&d, &Mutex::new(None), || cred_dir("fresh", "t2", 60).is_dir())), "ok");
+        // 만료 → CLI 가 갱신을 거절당해 토큰을 비움(로그아웃, 종료 코드는 그래도 0 일 수 있음) → 로그인 안내
+        let d = cred_dir("out", "t", -60);
+        assert_eq!(kind(renewed(&d, &Mutex::new(None), || cred_dir("out", "", 0).is_dir())), "no_credentials");
+        // 만료 → CLI 없음·실패 → 만료 그대로, 간격 안에는 다시 돌리지 않는다
+        let d = cred_dir("nocli", "t", -60);
+        let slot = Mutex::new(None);
+        let run = || {
+            runs.set(runs.get() + 1);
+            false
+        };
+        assert_eq!(kind(renewed(&d, &slot, run)), "expired");
+        assert_eq!(kind(renewed(&d, &slot, run)), "expired");
+        assert_eq!(runs.get(), 1);
+        // 간격이 지나면 다시 시도
+        *slot.lock().unwrap() = Instant::now().checked_sub(RENEW_GAP).map(|t| (t, false));
+        assert_eq!(kind(renewed(&d, &slot, run)), "expired");
+        assert_eq!(runs.get(), 2);
+        // 만료인데 CLI 는 로그인됨(갱신 서버에 못 닿음) → 로그인 안내가 아니라 연결 문제, 간격 안에도 같은 결론
+        let d = cred_dir("net", "t", -60);
+        let slot = Mutex::new(None);
+        assert_eq!(kind(renewed(&d, &slot, || true)), "network");
+        assert_eq!(kind(renewed(&d, &slot, || panic!("간격 안인데 CLI 실행"))), "network");
+        for n in ["ok", "fresh", "out", "nocli", "net"] {
+            let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("meow-renew-{}-{n}", std::process::id())));
+        }
+    }
 
     #[test]
     fn keychain_mdat_parses() {
