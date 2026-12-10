@@ -911,11 +911,11 @@ fn manifest() -> Value {
         "display_information": { "name": "Meowffice" },
         "features": {
             "app_home": { "messages_tab_enabled": true, "messages_tab_read_only_enabled": false },
-            "bot_user": { "display_name": "Meowffice", "always_online": false }
+            "bot_user": { "display_name": "Meowffice", "always_online": true } // 소켓 모드 봇은 이걸 켜야 슬랙에 온라인으로 보인다
         },
-        "oauth_config": { "scopes": { "bot": ["chat:write", "chat:write.customize", "im:history", "im:write", "channels:history", "groups:history", "channels:read", "groups:read", "users:read"] } },
+        "oauth_config": { "scopes": { "bot": ["chat:write", "chat:write.customize", "im:history", "im:write", "app_mentions:read", "channels:history", "groups:history", "channels:read", "groups:read", "users:read"] } },
         "settings": {
-            "event_subscriptions": { "bot_events": ["message.im", "message.channels", "message.groups"] },
+            "event_subscriptions": { "bot_events": ["app_mention", "message.im", "message.channels", "message.groups"] },
             "interactivity": { "is_enabled": true },
             "org_deploy_enabled": false,
             "socket_mode_enabled": true,
