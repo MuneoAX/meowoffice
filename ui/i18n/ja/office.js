@@ -48,6 +48,8 @@ I18N.add('ja', {
   "app.upd.none": "アップデート (直近の履歴を見る · 新バージョンがあればインストール)",
   "app.upd.pendingTitle": "v{v} のアップデート待機中",
   "app.update": "アップデート",
+  "arcade.hint": "ゲームの中では Esc は一時停止です。閉じるには × か窓の外を押してください。",
+  "arcade.title": "カンジニャン スペースディフェンス",
   "office.bubble.complete": "完了のお届け",
   "office.bubble.error": "エラー",
   "office.bubble.permission": "承認待ち",

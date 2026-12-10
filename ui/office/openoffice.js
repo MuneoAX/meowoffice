@@ -13,6 +13,7 @@
 //   색: 방 바닥·벽은 오프화이트, 복도만 오크 널 마루. 가구는 나무 몸체 + 흰 상판(kenney.js WHITE_TOP), 천은 웜베이지·웜그레이, 초록은 화분만 (palette.js)
 //   별관(본관을 동쪽으로 늘인 곳 x 32~44): 카페·라운지 사이 복도를 그대로 이은 복도 + 북쪽 방 셋(탈의실 · 세탁실 · 수면실)
 //   탈의실은 옷장 화면의 입구 자리: 사물함 메시에 metadata.wardrobe = true, 고양이가 서는 자리는 종류 'dress' (byKind('dress') — dress-0·dress-1 사물함 앞, dress-mirror 거울 앞)
+//   라운지 오락기도 같은 방식: '@arcade' 메시에 metadata.arcade = true (누르면 게임 창 — arcade.js), 고양이가 앉는 자리는 종류 'arcade' (arcade-0 = 1P, arcade-1 = 2P)
 //   중정: 사각 연못(대표실 앞, 배산임수) + 둘레 나무 데크 산책로 + 한가운데 분수대
 //   바깥: 곡선 산책로 공원(연못, 조각상, 꽃밭, 조경석), 건물 뒤 나무 언덕
 // 이 모듈은 공간과 자리(spot), 길(통로 선), 결재판 내려놓는 줄 자리(DROP)만 정의한다. 누가 어디로 갈지는 정하지 않는다.
@@ -50,7 +51,7 @@
  * @typedef {Object} Spot
  * 고양이가 서거나 앉는 자리.
  * @property {string} id 자리 이름 (예 'desk-0-s1', 'boss')
- * @property {string} kind 종류 ('desk'|'meeting'|'board'|'present'|'shelf'|'sofa'|'cafe'|'coffee'|'fish'|'skate'|'bench'|'park'|'boss'|'deliver'|'dress'|'laundry' 등)
+ * @property {string} kind 종류 ('desk'|'meeting'|'board'|'present'|'shelf'|'sofa'|'cafe'|'coffee'|'fish'|'skate'|'bench'|'park'|'boss'|'deliver'|'dress'|'laundry'|'arcade' 등)
  * @property {BABYLON.Vector3} pos 자리 위치 (y 는 발판 높이)
  * @property {number} rotY 바라보는 방향 (FACE 값 규칙)
  * @property {string} pose 자세 ('stand'|'sit'|'loaf' 등, OfficeCat.setPose 가 읽음)
@@ -237,7 +238,7 @@ const OpenOffice = (() => {
    */
   const layerOf = (m, y) => { for (const [re, l] of LAYER_OF) if (re.test(m)) return l; return y > 0 ? 'onTop' : 'furniture'; };
   // 둥근 물체의 발자국 반지름 (배율 1 기준). 여기 없으면 모델 경계 상자를 돌린 사각형이 발자국이다.
-  const RADIUS = { '@streetLamp': 0.2, '@gardenLight': 0.1, '@upLight': 0.1, '@tree': 1.0, '@pine': 0.95, '@bush': 0.6, '@rock1': 0.5, '@rock2': 0.45, '@flowers': 0.45, '@statue': 0.75, '@bigTree': 0.85, '@fountain': 1.15 };
+  const RADIUS = { '@streetLamp': 0.2, '@gardenLight': 0.1, '@upLight': 0.1, '@tree': 1.0, '@pine': 0.95, '@bush': 0.6, '@rock1': 0.5, '@rock2': 0.45, '@flowers': 0.45, '@statue': 0.75, '@bigTree': 0.85, '@fountain': 1.15, '@arcadeStool': 0.17 };
   /**
    * 가구 한 개를 items 에 넣고 층을 layers 에 기록한다.
    * @param {string} m 모델 이름 (Kenney 모델 또는 '@'로 시작하는 CUSTOM 소품)
@@ -518,6 +519,12 @@ const OpenOffice = (() => {
   put('loungeChair', 26.9, 21.6, FACE.west);
   via(spot('pair-e', 'sofa', 26.85, 21.6, FACE.west, 'sit', SOFA_SEAT, 'read'), [26.25, 19.2], [26.25, 21.6]);
   put('@bigTree', 30.7, 26.8);
+  // 오락기: 북쪽 벽 서쪽(구석 화분과 대화 자리 사이 빈 벽) — 통로 선에서 곧게 올라오는 막다른 자리라 동선을 막지 않는다. 둥근 의자 둘이 1P·2P 자리 (앉아서 타자 동작 = 조이스틱 두드리기)
+  const ARCADE = put('@arcade', 22.5, 27.4, FACE.south); // create 가 isPickable·metadata.arcade 를 붙인다
+  [22.18, 22.82].forEach((x, i) => {
+    put('@arcadeStool', x, 26.7);
+    via(spot(`arcade-${i}`, 'arcade', x, 26.7, FACE.north, 'sit', 0.46, 'type'), [x, 24.2]);
+  });
   const towerItem = put('@catTower', 31.1, 24.7); // 간식 점수로 해금 (처음엔 숨김)
 
   // ═══ 오른쪽 날개: 서재(앞) + 카페(뒤) ═══
@@ -1700,6 +1707,45 @@ const OpenOffice = (() => {
         parts.push(...tp);
       }
       return merge('tpl:mound', parts);
+    },
+    /**
+     * 2인용 레트로 오락기 (앉아서 하는 낮은 캐비닛). 정면 -Z. Kenney 가구 묶음에 오락기가 없어 기본 도형으로 만든다.
+     * 먹색 몸통 + 나무 옆판(사무실 나무 톤과 잇는다) + 은은히 빛나는 화면·간판 + 조작판(조이스틱 둘, 단추 셋씩). 포인트 색은 팔레트의 꽃 색(빨강·노랑)·화면 파랑만 쓴다.
+     * @param {BABYLON.Scene} scene 씬
+     * @returns {Promise<BABYLON.Mesh>} 오락기 견본
+     */
+    async '@arcade'(scene) {
+      const parts = [
+        boxAt(scene, 'base', 1.1, 0.62, 0.55, 0, 0, 0.02, 'nameplate'),
+        boxAt(scene, 'panel', 1.1, 0.08, 0.36, 0, 0.62, -0.19, 'dark'),
+        boxAt(scene, 'back', 1.1, 0.78, 0.4, 0, 0.62, 0.1, 'nameplate'),
+        boxAt(scene, 'screen', 0.8, 0.5, 0.02, 0, 0.8, -0.11, 'screen', { emissive: 0.75 }),
+        boxAt(scene, 'hood', 1.1, 0.2, 0.48, 0, 1.4, 0.06, 'nameplate'),
+        boxAt(scene, 'marquee', 0.96, 0.12, 0.02, 0, 1.44, -0.19, 'flowerYellow', { emissive: 0.55 }),
+      ];
+      for (const sx of [-1, 1]) {
+        parts.push(boxAt(scene, 'side', 0.04, 1.6, 0.74, sx * 0.57, 0, -0.03, 'wood'));
+        // 조작판 한 벌: 왼쪽 1P(빨강 손잡이) · 오른쪽 2P(파랑 손잡이)
+        const cx = sx * 0.3;
+        const stick = BABYLON.MeshBuilder.CreateCylinder('stick', { diameter: 0.025, height: 0.09, tessellation: 8 }, scene);
+        stick.position.set(cx - 0.11, 0.745, -0.2); stick.material = P.mat(scene, 'metal'); parts.push(stick);
+        const knob = BABYLON.MeshBuilder.CreateSphere('knob', { diameter: 0.07, segments: 8 }, scene);
+        knob.position.set(cx - 0.11, 0.8, -0.2); knob.material = P.mat(scene, sx < 0 ? 'flowerRed' : 'screen'); parts.push(knob);
+        ['flowerYellow', 'flowerRed', 'white'].forEach((c, i) => {
+          const b = BABYLON.MeshBuilder.CreateCylinder('btn', { diameter: 0.055, height: 0.02, tessellation: 12 }, scene);
+          b.position.set(cx + 0.01 + i * 0.075, 0.71, -0.2 + (i === 1 ? 0.035 : 0)); b.material = P.mat(scene, c); parts.push(b);
+        });
+      }
+      return merge('tpl:arcade', parts);
+    },
+    /**
+     * 오락기 앞 둥근 의자 (받침 + 기둥 + 웜베이지 방석, 좌석 면 0.42 m).
+     * @param {BABYLON.Scene} scene 씬
+     * @returns {Promise<BABYLON.Mesh>} 의자 견본
+     */
+    async '@arcadeStool'(scene) {
+      const cyl = (d, h, y, mat) => { const c = BABYLON.MeshBuilder.CreateCylinder('st', { diameter: d, height: h, tessellation: 16 }, scene); c.position.y = y + h / 2; c.material = P.mat(scene, mat); return c; };
+      return merge('tpl:arcadeStool', [cyl(0.26, 0.03, 0, 'metal'), cyl(0.05, 0.33, 0.03, 'metal'), cyl(0.34, 0.06, 0.36, 'fabric')]);
     },
     /**
      * 캣타워 (기둥 셋 + 판 넷 + 침대). 간식 점수로 해금되기 전엔 숨긴다.
@@ -3138,6 +3184,7 @@ const OpenOffice = (() => {
       inst.isPickable = n === bossDeskItem || m === '@bossProps';
       if (inst.isPickable) inst.metadata = { bossDesk: true };
       if (LOCKERS.includes(n)) { inst.isPickable = true; inst.metadata = { wardrobe: true }; } // 탈의실 사물함 = 옷장 입구 (누르면 여는 일은 옷장 쪽이 붙인다)
+      if (n === ARCADE) { inst.isPickable = true; inst.metadata = { arcade: true }; } // 라운지 오락기 = 게임 창 입구 (office.js onPick)
       instances[n] = inst;
     });
     for (const s of spots) {

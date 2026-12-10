@@ -48,6 +48,8 @@ I18N.add('en', {
   "app.upd.none": "Updates (see the last update notes · install a new version if available)",
   "app.upd.pendingTitle": "v{v} is ready to install",
   "app.update": "Update",
+  "arcade.hint": "Esc pauses inside the game. To close, press × or click outside the window.",
+  "arcade.title": "Ganjinyang Space Defense",
   "office.bubble.complete": "Delivered",
   "office.bubble.error": "Error",
   "office.bubble.permission": "Awaiting approval",

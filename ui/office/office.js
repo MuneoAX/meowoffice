@@ -370,8 +370,8 @@
     // 고양이 위면 커서를 고양이 발로 (고르기는 프레임당 한 번만)
     let hoverAt = null;
     /**
-     * 고양이 위인지 보고 커서 모양 바꾸기 (프레임당 한 번만 고르기).
-     * 좌표를 기억해 두고 다음 프레임에 한 번만 scene.pick 으로 고양이 메시를 찾아 on-cat 클래스를 켜고 끈다.
+     * 고양이·누르는 가구 위인지 보고 커서 모양 바꾸기 (프레임당 한 번만 고르기).
+     * 좌표를 기억해 두고 다음 프레임에 한 번만 scene.pick 으로 찾아 on-cat(고양이) · on-prop(사물함·오락기) 클래스를 켜고 끈다.
      * @param {number} x 캔버스 안 x(px)
      * @param {number} y 캔버스 안 y(px)
      * @returns {void}
@@ -381,11 +381,13 @@
       hoverAt = [x, y];
       requestAnimationFrame(() => {
         const [hx, hy] = hoverAt; hoverAt = null;
-        const h = scene.pick(hx, hy, (m) => m.isPickable && m.isEnabled() && m.metadata && m.metadata.catId);
-        canvas.classList.toggle('on-cat', !!(h && h.hit));
+        const h = scene.pick(hx, hy, (m) => m.isPickable && m.isEnabled() && m.metadata && (m.metadata.catId || m.metadata.wardrobe || m.metadata.arcade));
+        const md = h && h.pickedMesh && h.pickedMesh.metadata;
+        canvas.classList.toggle('on-cat', !!(md && md.catId));
+        canvas.classList.toggle('on-prop', !!(md && !md.catId)); // 누르면 창이 뜨는 가구(사물함·오락기): 손가락 커서
       });
     };
-    canvas.addEventListener('pointerleave', () => canvas.classList.remove('on-cat'));
+    canvas.addEventListener('pointerleave', () => canvas.classList.remove('on-cat', 'on-prop'));
     /**
      * 포인터 뗌: 끌기 끝내기 또는 클릭 처리.
      * 고양이를 들고 옮겼다면 dropCat 으로 내려놓는다. 돌리던 중이면 끝낸다. 거의 움직이지 않았으면(6px 미만) 클릭으로 보고 onPick 을 부른다.
@@ -842,7 +844,7 @@
     if (sel.cat === cat) sel.follow = true;
   };
   /**
-   * 화면 클릭 처리: 고양이 · 대표 책상 · 탈의실 사물함(metadata.wardrobe — 그런 메시가 없으면 아무 일도 없다) · 빈 곳.
+   * 화면 클릭 처리: 고양이 · 대표 책상 · 탈의실 사물함(metadata.wardrobe — 그런 메시가 없으면 아무 일도 없다) · 라운지 오락기(metadata.arcade) · 빈 곳.
    * 빈 곳이면 선택 해제. 고양이면 확대해 따라가고(focusCat) 요청이 있으면 카드도 연다(demo.click). 대표 책상이면 demo.clickDesk.
    * @param {number} x 캔버스 안 x(px)
    * @param {number} y 캔버스 안 y(px)
@@ -850,12 +852,13 @@
    * @see focusCat, clearSelection
    */
   onPick = (x, y) => {
-    const hit = scene.pick(x, y, (m) => m.isPickable && m.isEnabled() && m.metadata && (m.metadata.catId || m.metadata.bossDesk || m.metadata.wardrobe));
+    const hit = scene.pick(x, y, (m) => m.isPickable && m.isEnabled() && m.metadata && (m.metadata.catId || m.metadata.bossDesk || m.metadata.wardrobe || m.metadata.arcade));
     const md = hit && hit.pickedMesh && hit.pickedMesh.metadata;
     if (!md) { clearSelection(); return; } // 빈 곳 = 선택 해제
     if (md.catId) { focusCat(md.catId); demo.click(md.catId); } // 고양이로 확대해 다가가고, 요청이 있으면 카드도 연다
     else if (md.bossDesk) demo.clickDesk();
     else if (md.wardrobe && wardrobe) { const c = sel.cat && sel.cat !== boss ? sel.cat : cats[0]; wardrobe.open(c ? c.breed : BREEDS[0]); } // 사물함: 고른 고양이(없으면 첫 고양이)의 옷장 — 창 안에서 품종을 바꿀 수 있다
+    else if (md.arcade) OfficeArcade.open(); // 라운지 오락기: 게임 창
   };
   scene.meshes.forEach((m) => { m.receiveShadows = true; });
 

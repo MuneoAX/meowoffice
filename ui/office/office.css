@@ -416,6 +416,7 @@ html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; }
 
 /* 고양이 위 커서: 고양이 발 (가운데가 누르는 점) */
 #stage canvas.on-cat, canvas.on-cat { cursor: url("paw.svg") 16 16, pointer; }
+#stage canvas.on-prop, canvas.on-prop { cursor: pointer; } /* 누르면 창이 뜨는 가구(탈의실 사물함·라운지 오락기) */
 #stage canvas.carrying, canvas.carrying { cursor: grabbing; } /* 고양이를 누르고 있는 동안: 잡는 손 */
 
 /* 확대 막대 (오른쪽 아래, 확대했을 때만) */

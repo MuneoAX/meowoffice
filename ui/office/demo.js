@@ -549,7 +549,7 @@ const OfficeDemo = (() => {
 
     /**
      * 일과 표: [이름, 가중치, 시작 함수(a) → 시작했으면 true / 갈 곳이 없으면 false].
-     * 가중치 비율로 무작위 선택한다: work 4, fish 0.8(얼지 않았을 때) · skate 0.8(얼었을 때), read 1(책장), board 0.5(게시판), meeting 1.2, coffee 1.2, rest 1(소파), dress 0.5(탈의실·세탁실), walk 0.7(벤치·공원).
+     * 가중치 비율로 무작위 선택한다: work 4, fish 0.8(얼지 않았을 때) · skate 0.8(얼었을 때), read 1(책장), board 0.5(게시판), meeting 1.2, coffee 1.2, rest 1(소파), dress 0.5(탈의실·세탁실), arcade 0.6(라운지 오락기), walk 0.7(벤치·공원).
      * 시작 함수는 자리를 구해 goTo 로 보낸다. 자리가 없으면 false 를 돌려줘 chooseNext 가 다른 일을 고른다.
      * @type {Array<[string, number, function(Agent): boolean]>}
      */
@@ -639,6 +639,8 @@ const OfficeDemo = (() => {
       ['rest', 1, (a) => { const s = free('sofa'); if (!s.length) return false; goTo(a, pick(s), rnd(16, 30)); return true; }],
       // 별관 들르기: 탈의실 사물함·거울 앞이나 세탁기 앞에 잠깐 선다 (옷장 기능이 붙으면 여기서 옷을 갈아입는다)
       ['dress', 0.5, (a) => { const s = free('dress').concat(free('laundry')); if (!s.length) return false; goTo(a, pick(s), rnd(8, 14)); return true; }],
+      // 오락 한 판: 라운지 오락기 앞 둥근 의자(1P·2P)에 앉아 조이스틱을 두드린다 (자리의 act 'type' = 타자 동작). 동료를 부르지 않는다 — 저마다 쉬러 와서 빈 자리에 앉으니 하나일 때도 둘일 때도 있다
+      ['arcade', 0.6, (a) => { const s = free('arcade'); if (!s.length) return false; goTo(a, pick(s), rnd(14, 24)); return true; }],
       /**
        * 산책: 벤치·공원 자리 중 하나로 길목 두 곳을 거쳐 걸어간다.
        * @param {Agent} a 일꾼

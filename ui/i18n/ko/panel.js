@@ -72,6 +72,7 @@ I18N.add('ko', {
   "status.bar.fpsTip": "사무실 화면을 1초에 그린 횟수 (움직임이 없으면 일부러 줄인다)",
   "status.bar.mem": "메모리",
   "status.bar.memTip": "메모리 {used} GB / {total} GB 사용",
+  "status.doing.arcade": "오락 한 판",
   "status.doing.board": "화이트보드",
   "status.doing.coffee": "커피 타임",
   "status.doing.fish": "낚시",

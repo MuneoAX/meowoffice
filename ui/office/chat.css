@@ -325,6 +325,10 @@ select.chat-in { padding: 6px 8px; }
   .wd-row { flex-wrap: wrap; }
   .wd-act { width: 100%; padding-left: 54px; }
 }
+/* ── 오락기 창 (arcade.js): 세로 게임 화면(3:4) 하나. 창 높이에 맞춰 줄고, 창 너비는 화면에 맞춘다 ── */
+.arcade-c { width: auto; max-width: calc(100% - 40px); }
+.arcade-f { display: block; height: min(640px, calc(100vh - 220px)); aspect-ratio: 3 / 4; max-width: 100%; margin-top: var(--gap-m); border: 0; border-radius: 12px; background: #05030f; }
+.arcade-hint { margin: var(--gap-s) 0 0; font: 500 12px/1.45 var(--font); color: var(--sub); }
 @media (prefers-color-scheme: dark) {
   .wd-c { --wd-bg: var(--panel); }
   .wd-ic { stroke: rgba(255, 255, 255, 0.45); }

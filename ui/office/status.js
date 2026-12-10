@@ -8,7 +8,7 @@
  * @property {string} [alert] 처리할 요청 종류 (permission | question | deliver | report | error)
  * @property {boolean} [leaving] 퇴근 중
  * @property {boolean} [landing] 출근(착지) 중
- * @property {string} [doing] 하는 일 (work | fish | read | board | meeting | coffee | rest | walk | skate)
+ * @property {string} [doing] 하는 일 (work | fish | read | board | meeting | coffee | rest | walk | skate | dress | arcade)
  * @property {boolean} [atDesk] 책상에 앉았는지 (false 면 자리로 가는 중)
  */
 'use strict';
@@ -20,7 +20,7 @@ const OfficeStatus = (() => {
    */
   const DOING = {
     work: ['status.doing.work', 'busy'], fish: ['status.doing.fish', 'idle'], read: ['status.doing.read', 'idle'], board: ['status.doing.board', 'idle'], meeting: ['status.doing.meeting', 'busy'],
-    coffee: ['status.doing.coffee', 'idle'], rest: ['status.doing.rest', 'idle'], walk: ['status.doing.walk', 'idle'], skate: ['status.doing.skate', 'idle'], dress: ['status.doing.dress', 'idle'],
+    coffee: ['status.doing.coffee', 'idle'], rest: ['status.doing.rest', 'idle'], walk: ['status.doing.walk', 'idle'], skate: ['status.doing.skate', 'idle'], dress: ['status.doing.dress', 'idle'], arcade: ['status.doing.arcade', 'idle'],
   };
   /**
    * 요청 종류 → [문구 키, 분류].

@@ -33,7 +33,7 @@ for (const f of dictFiles) {
 
 const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => {
   const p = path.join(d, e.name);
-  if (e.isDirectory()) return ["vendor", "i18n", "models", "textures", "sounds", "icons"].includes(e.name) ? [] : walk(p);
+  if (e.isDirectory()) return ["vendor", "i18n", "models", "textures", "sounds", "icons", "games"].includes(e.name) ? [] : walk(p);
   return /\.(js|html)$/.test(e.name) ? [p] : [];
 });
 const codeFiles = walk(ui);

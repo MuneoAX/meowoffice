@@ -72,6 +72,7 @@ I18N.add('ja', {
   "status.bar.fpsTip": "オフィス画面を1秒間に描画した回数 (動きがないときは意図的に減らします)",
   "status.bar.mem": "メモリ",
   "status.bar.memTip": "メモリ {used} GB / {total} GB 使用中",
+  "status.doing.arcade": "ゲーム中",
   "status.doing.board": "ホワイトボード",
   "status.doing.coffee": "コーヒータイム",
   "status.doing.fish": "釣り",

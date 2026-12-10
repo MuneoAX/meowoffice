@@ -48,6 +48,8 @@ I18N.add('ko', {
   "app.upd.none": "업데이트 (마지막 업데이트 내역 보기 · 새 버전이 있으면 설치)",
   "app.upd.pendingTitle": "v{v} 업데이트 대기 중",
   "app.update": "업데이트",
+  "arcade.hint": "게임 안에서 Esc 는 일시정지예요. 닫으려면 × 나 창 밖을 누르세요.",
+  "arcade.title": "간지냥 스페이스 디펜스",
   "office.bubble.complete": "완료 배달",
   "office.bubble.error": "오류",
   "office.bubble.permission": "결재 대기",
