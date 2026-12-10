@@ -1253,12 +1253,9 @@ fn summon(rt: &Arc<Runner>, ev: &Value, owner: &str, dm: bool) {
     let key = match found {
         Some(k) => k,
         None => match hire(rt, &text, channel, if dm { ev["ts"].as_str().unwrap_or("") } else { "" }) {
-            Ok(Some(k)) => k,
-            r => {
-                let text = match r {
-                    Err(e) => i18n::tf("slack.post.failed", &[("reason", &e)]),
-                    _ => i18n::t("slack.post.no_resident").into(),
-                };
+            Ok(k) => k,
+            Err(e) => {
+                let text = i18n::tf("slack.post.failed", &[("reason", &e)]);
                 enqueue(Out::Say { channel: channel.into(), thread_ts: if dm { ev["ts"].as_str().unwrap_or("").into() } else { String::new() }, name: String::new(), text, md: false });
                 return;
             }
@@ -1268,23 +1265,38 @@ fn summon(rt: &Arc<Runner>, ev: &Value, owner: &str, dm: bool) {
 }
 
 /// 상시 고양이 설정(서비스·작업 폴더·승인 방식·이름)으로 새 대화를 만들고 슬랙에 잇는다(`thread_ts` 가 비면 채널 모드).
-/// 상시 고양이가 없으면 Ok(None).
-fn hire(rt: &Arc<Runner>, text: &str, channel: &str, thread_ts: &str) -> Result<Option<String>, String> {
+/// 상시 고양이가 없으면 최근 대화 설정(없으면 Claude · 문서 폴더)으로 일반 고양이를 만든다.
+fn hire(rt: &Arc<Runner>, text: &str, channel: &str, thread_ts: &str) -> Result<String, String> {
     let mut cats: Vec<_> = rt.sessions.lock().unwrap().values().filter_map(|s| { let r = s.resident.as_ref()?; Some((s.started_at.clone(), r.name.clone(), s.service, s.cwd.to_string_lossy().into_owned(), s.mode, s.trusted, r.breed.clone())) }).collect();
     cats.sort_by(|a, b| a.0.cmp(&b.0)); // 고용한 순서
-    let Some(i) = pick(&cats.iter().map(|c| c.1.as_str()).collect::<Vec<_>>(), text) else {
-        log::debug!("슬랙 부르기: 상시 고양이 없음 → 안내");
-        return Ok(None);
+    let (name, service, cwd, mode, trusted, breed) = match pick(&cats.iter().map(|c| c.1.as_str()).collect::<Vec<_>>(), text) {
+        Some(i) => {
+            log::debug!("슬랙 부르기: 상시 고양이 {}명 중 {}번째", cats.len(), i + 1);
+            let (_, name, service, cwd, mode, trusted, breed) = cats.swap_remove(i);
+            (name, service, cwd, mode, trusted, breed)
+        }
+        // 상시 고양이가 없으면 일반 고양이를 새로 뽑아 답한다(사용자 결정). 설정은 가장 최근 대화, 없으면 Claude · 문서 폴더 · 결재 받기.
+        // 이름·품종은 사무실이 정한 대로(빈 값 → 사무실이 `chat_slack_look` 으로 채운다)
+        None => {
+            let recent = rt.sessions.lock().unwrap().values().filter(|s| s.resident.is_none() && s.job_of.is_none()).max_by(|a, b| a.last_at.cmp(&b.last_at)).map(|s| (s.service, s.cwd.to_string_lossy().into_owned(), s.mode, s.trusted));
+            log::debug!("슬랙 부르기: 상시 고양이 없음 → 새 고양이(최근 대화 설정 {})", recent.is_some());
+            let (service, cwd, mode, trusted) = match recent {
+                Some(r) => r,
+                None => {
+                    let docs = directories::UserDirs::new().and_then(|u| u.document_dir().map(|d| d.to_path_buf())).ok_or("no_folder")?;
+                    (crate::runner::Service::Claude, docs.to_string_lossy().into_owned(), crate::runner::Mode::Ask, false)
+                }
+            };
+            (String::new(), service, cwd, mode, trusted, String::new())
+        }
     };
-    log::debug!("슬랙 부르기: 상시 고양이 {}명 중 {}번째", cats.len(), i + 1);
-    let (_, name, service, cwd, mode, trusted, breed) = cats.swap_remove(i);
     let key = rt.chat_new(service, &cwd, mode, true, false, None)?["key"].as_str().unwrap_or_default().to_string();
     if let Some(s) = rt.sessions.lock().unwrap().get_mut(&key) {
         s.trusted |= trusted; // 예약 임시 대화와 같은 규칙: 상시 고양이 대화의 신뢰를 물려받는다
         s.slack = Some(Link { channel: channel.into(), thread_ts: thread_ts.into(), last_ts: String::new(), name, breed }); // 슬랙 이름과 사무실 모습이 같은 고양이로
     }
     rt.persist(&key);
-    Ok(Some(key))
+    Ok(key)
 }
 
 /// 채널의 앞 대화(최근 30개, 봇 글 제외)를 인용 블록으로. `before` 보다 앞 글만.
@@ -1707,6 +1719,20 @@ pub fn slack_open(app: AppHandle, what: String) -> Result<(), String> {
 pub async fn chat_slack_link(app: AppHandle, key: String, channel: String, name: String) -> Result<(), String> {
     let rt = rt(&app);
     blocking(move || link(&rt, &key, &channel, &name)).await
+}
+
+/// 슬랙에서 불러 이름 없이 만든 대화에 사무실 고양이의 이름·품종을 적는다(그 뒤 게시 이름이 그 고양이 이름). 이미 이름이 있으면 그대로.
+#[tauri::command]
+pub fn chat_slack_look(app: AppHandle, key: String, name: String, breed: String) {
+    let rt = rt(&app);
+    let set = rt.sessions.lock().unwrap().get_mut(&key).and_then(|s| s.slack.as_mut()).filter(|l| l.name.is_empty()).map(|l| {
+        l.name = name.trim().chars().take(40).collect();
+        l.breed = breed;
+    });
+    log::debug!("슬랙 고양이 모습 적음: {}", set.is_some());
+    if set.is_some() {
+        rt.persist(&key);
+    }
 }
 
 /// 대화의 슬랙 연동을 끊는다.

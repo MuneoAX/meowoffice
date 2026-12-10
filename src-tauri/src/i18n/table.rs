@@ -222,7 +222,6 @@ pub const TABLE: &[(&str, &str, &str, &str)] = &[
     ("slack.post.from_desktop", "🖥 데스크톱에서: {text}", "🖥 From the desktop: {text}", "🖥 デスクトップから: {text}"),
     ("slack.post.missed", "자리를 비운 사이 메시지 {n}개가 왔다냥. 데스크톱 앱에서 [이어서 처리]를 누르거나 여기에 답글을 달면 이어 갈게냥.", "{n} message(s) arrived while I was away, meow~ Press [Continue] in the desktop app or reply here and I'll pick them up.", "席を外している間にメッセージが {n} 件届いたにゃ。デスクトップアプリで［続けて処理］を押すか、ここに返信すれば続けるにゃ。"),
     ("slack.post.bye", "퇴근한다냥. 이 스레드는 이제 받지 않는다냥.", "I'm off work, meow~ This thread is no longer watched.", "退勤するにゃ。このスレッドはもう受け付けないにゃ。"),
-    ("slack.post.no_resident", "아직 상시 고양이가 없다냥. 데스크톱 앱에서 상시 고양이를 먼저 만들어 달라냥.", "There's no resident cat yet, meow~ Please hire a resident cat in the desktop app first.", "まだ常駐の猫がいないにゃ。デスクトップアプリで先に常駐の猫を作ってほしいにゃ。"),
     ("slack.post.dm_owner_only", "DM 으로는 주인만 부를 수 있다냥.", "Only the owner can call me by DM, meow~", "DMで呼べるのは所有者だけだにゃ。"),
     ("slack.post.file_scope", "파일을 받으려면 슬랙 앱에 files:read 권한을 넣고 앱을 다시 설치해 달라냥.", "To receive files, add the files:read scope to the Slack app and reinstall it, meow~", "ファイルを受け取るには、Slack アプリに files:read 権限を追加して再インストールしてほしいにゃ。"),
     ("slack.post.file_failed", "첨부 파일을 받지 못했다냥. 글만 넘길게냥.", "I couldn't get the attached file, meow~ I'll pass on just the message.", "添付ファイルを受け取れなかったにゃ。メッセージだけ渡すにゃ。"),

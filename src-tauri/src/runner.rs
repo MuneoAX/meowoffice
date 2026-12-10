@@ -1692,7 +1692,7 @@ impl Runner {
                     "cwd": s.cwd.to_string_lossy(), "project": project_of(&s.cwd), "title": s.title,
                     "busy": busy, "started_at": s.started_at, "last_at": s.last_at, "resident": resident, "slack": s.slack.is_some(),
                     // 슬랙에서 불러 상시 고양이 모습을 빌린 대화: 사무실도 그 이름·품종으로
-                    "look": s.slack.as_ref().filter(|l| !l.breed.is_empty()).map(|l| json!({ "name": l.name, "breed": l.breed })),
+                    "look": s.slack.as_ref().map(|l| json!({ "name": l.name, "breed": l.breed })),
                 })
             })
             .collect()

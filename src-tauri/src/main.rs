@@ -4564,6 +4564,7 @@ fn main() {
             slack::slack_manifest,
             slack::slack_open,
             slack::chat_slack_link,
+            slack::chat_slack_look,
             slack::chat_slack_unlink,
             slack::chat_slack_resume,
             chatstore::team_store_load,
