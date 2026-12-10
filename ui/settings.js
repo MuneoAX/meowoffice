@@ -1112,6 +1112,9 @@ const MeowSettings = (() => {
       const keep = ["in-slack-bot", "in-slack-app", "in-slack-name", "in-slack-botname"].map((id) => ($(id) ? $(id).value : "")); // 다시 그려도 쓰던 글은 남긴다
       $("slack-body").innerHTML = html;
       ["in-slack-bot", "in-slack-app", "in-slack-name", "in-slack-botname"].forEach((id, i) => { if ($(id)) $(id).value = keep[i]; });
+      // 슬랙 봇 표시 이름은 영문·숫자·공백·. - _ 만 된다: 다른 글자는 치는 대로 빼고 알려 준다
+      const bn = $("in-slack-botname");
+      if (bn) bn.addEventListener("input", () => { const v = bn.value.replace(/[^A-Za-z0-9 ._-]/g, ""); if (v !== bn.value) { bn.value = v; toast(t("slack.create.bot_ascii")); } });
     }
     /**
      * 연결 사정을 다시 읽어 그린다.

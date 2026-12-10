@@ -1126,11 +1126,17 @@ pub fn channels() -> Result<Value, String> {
 }
 
 /// 슬랙 앱 매니페스트(권한·이벤트·Socket Mode 를 다 채움). 나중에 권한을 더하면 다시 설치해야 하므로 결재 버튼(3단계) 몫까지 넣는다.
+/// 슬랙 봇 표시 이름으로 쓸 수 있는 글자인지(영문·숫자·공백·. - _, 80자까지).
+pub fn bot_name_ok(s: &str) -> bool {
+    s.len() <= 80 && s.chars().all(|c| c.is_ascii_alphanumeric() || " ._-".contains(c))
+}
+
 /// `name` = 앱 이름, `bot` = 봇 이름(@멘션에 보이는 이름, 비면 앱 이름). 둘 다 비면 Meowffice.
 /// 한 워크스페이스에 여러 사람이 각자 앱을 만들면 구별되게 사람마다 다른 이름을 쓴다.
 fn manifest(name: &str, bot: &str) -> Value {
     let name = match name.trim() { "" => "Meowffice", n => n };
-    let bot = match bot.trim() { "" => name, b => b };
+    // 슬랙 봇 표시 이름은 영문·숫자·공백·. - _ 만 된다(입력 칸도 거른다). 어긋나면(한글 앱 이름을 빌릴 때 등) Meowffice
+    let bot = [bot.trim(), name].into_iter().find(|b| !b.is_empty() && bot_name_ok(b)).unwrap_or("Meowffice");
     json!({
         "display_information": { "name": name },
         "features": {
@@ -2136,7 +2142,10 @@ mod tests {
         assert!(y.contains("socket_mode_enabled: true\n") && y.contains("      - chat:write.customize\n") && y.contains("      - files:read\n") && y.contains("      - files:write\n") && y.contains("  interactivity:\n    is_enabled: true\n"));
         assert_eq!(serde_json::from_str::<Value>(&manifest_text(true, "", "")).unwrap(), manifest("", ""));
         let m = manifest(" 춘기 오피스 ", "");
-        assert_eq!((m["display_information"]["name"].as_str(), m["features"]["bot_user"]["display_name"].as_str()), (Some("춘기 오피스"), Some("춘기 오피스")), "봇 이름이 비면 앱 이름");
-        assert_eq!(manifest("춘기 오피스", "춘기냥")["features"]["bot_user"]["display_name"], "춘기냥");
+        assert_eq!((m["display_information"]["name"].as_str(), m["features"]["bot_user"]["display_name"].as_str()), (Some("춘기 오피스"), Some("Meowffice")), "봇 이름이 비고 앱 이름이 한글이면 Meowffice");
+        assert_eq!(manifest("춘기 오피스", "chungi")["features"]["bot_user"]["display_name"], "chungi");
+        assert_eq!(manifest("춘기 오피스", "")["features"]["bot_user"]["display_name"], "Meowffice", "한글 앱 이름은 봇 이름으로 못 쓴다");
+        assert_eq!(manifest("Chungi Office", "춘기냥")["features"]["bot_user"]["display_name"], "Chungi Office", "봇 이름이 어긋나면 앱 이름");
+        assert!(bot_name_ok("cat-bot_1.2 x") && !bot_name_ok("냥") && !bot_name_ok(&"a".repeat(81)));
     }
 }
