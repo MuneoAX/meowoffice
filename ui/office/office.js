@@ -851,6 +851,8 @@
    * @returns {void}
    * @see focusCat, clearSelection
    */
+  // 라운지 오락기 화면: 고양이가 앉아 있으면 게임이 돌고, 아니면 대기 화면 (1초마다 확인)
+  if (typeof OfficeArcade !== 'undefined') setInterval(() => OfficeArcade.setPlaying(demo.agents.some((a) => a.at && a.at.kind === 'arcade')), 1000);
   onPick = (x, y) => {
     const hit = scene.pick(x, y, (m) => m.isPickable && m.isEnabled() && m.metadata && (m.metadata.catId || m.metadata.bossDesk || m.metadata.wardrobe || m.metadata.arcade));
     const md = hit && hit.pickedMesh && hit.pickedMesh.metadata;
