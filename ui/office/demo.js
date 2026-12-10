@@ -138,7 +138,8 @@
  * @property {function(Cat): boolean} grab 고양이 집어 들기
  * @property {function(Cat): void} drop 고양이 내려놓기
  * @property {Object<string, number>} wearPrice 옷 값(간식 수): 옷 종류 → 값
- * @property {function(string): boolean} buyWear 옷 사기(간식 차감, 되돌릴 수 없음). 이미 샀거나 간식이 모자라면 false
+ * @property {function(string, string, string): boolean} buyWear 옷 한 벌 사기(품종·옷·색마다 따로, 간식 차감, 되돌릴 수 없음). 이미 샀거나 간식이 모자라면 false
+ * @property {function(string, string, string): boolean} hasWear 그 품종이 그 옷 그 색 한 벌을 샀는지
  * @property {function(string, string, ?string): boolean} putOn 그 품종 고양이에게 산 옷을 입히기(색 '#rrggbb')·벗기기(null)
  */
 'use strict';
@@ -259,12 +260,16 @@ const OfficeDemo = (() => {
       const cats = {};
       for (const src of [fp && fp.cats, ls && ls.cats]) if (src && typeof src === 'object') for (const [k, v] of Object.entries(src)) if (Number.isFinite(v) && v > (cats[k] || 0)) cats[k] = Math.floor(v);
       const spent = Math.floor(Math.max(ok(fp) && Number.isFinite(fp.spent) ? fp.spent : 0, ok(ls) && Number.isFinite(ls.spent) ? ls.spent : 0));
-      // 옷: 산 옷은 두 곳의 합(한 번 사면 남는다), 품종별 차림은 파일 값(없으면 localStorage). 모르는 옷·색은 버린다
+      // 옷: 산 옷은 "품종:옷:색" 한 벌씩(고양이마다·색마다 따로 산다), 두 곳의 합(한 번 사면 남는다). 품종별 차림은 파일 값(없으면 localStorage).
+      // 예전 기록(옷 종류만 — 모든 고양이가 같이 쓰던 것)은 그때 입고 있던 고양이·색 한 벌로 옮긴다. 모르는 옷·색은 버린다
       const wears = [fp, ls].map((v) => v && v.wear).filter((w) => w && typeof w === 'object');
-      const owned = CatModel.WEAR.filter((k) => wears.some((w) => Array.isArray(w.owned) && w.owned.includes(k)));
+      const ownKey = /^[a-z_]+:([a-z]+):#[0-9a-f]{6}$/i;
+      const owned = [...new Set(wears.flatMap((w) => (Array.isArray(w.owned) ? w.owned : [])).filter((x) => ownKey.test(x) && CatModel.WEAR.includes(x.split(':')[1])))];
+      const oldKinds = new Set(wears.flatMap((w) => (Array.isArray(w.owned) ? w.owned : [])).filter((x) => CatModel.WEAR.includes(x)));
       const on = {};
       for (const [br, o] of Object.entries((wears[0] && wears[0].on) || {})) {
-        const fit = Object.fromEntries(Object.entries(o || {}).filter(([k, c]) => owned.includes(k) && /^#[0-9a-f]{6}$/i.test(c)));
+        for (const [k, c] of Object.entries(o || {})) if (oldKinds.has(k) && /^#[0-9a-f]{6}$/i.test(c) && !owned.includes(`${br}:${k}:${c}`)) owned.push(`${br}:${k}:${c}`);
+        const fit = Object.fromEntries(Object.entries(o || {}).filter(([k, c]) => owned.includes(`${br}:${k}:${c}`)));
         if (Object.keys(fit).length) on[br] = fit;
       }
       return { points: pts, unlocked, cats, spent, wear: { owned, on } };
@@ -1655,17 +1660,22 @@ const OfficeDemo = (() => {
       for (const c of OfficeCat.all) if (c.model && (!breed || c.breed === breed)) CatModel.dress(c);
     };
     dressAll(); // 저장해 둔 차림: 이미 나와 있는 고양이(대표·시연)에게도
+    /** 그 고양이(품종)가 그 옷 그 색 한 벌을 샀는지 */
+    const hasWear = (breed, kind, color) => !!color && state.wear.owned.includes(`${breed}:${kind}:${String(color).toLowerCase()}`);
     /**
-     * 옷을 산다: 값만큼 간식을 쓰고(되돌릴 수 없음) 산 옷 목록에 넣는다.
+     * 옷 한 벌을 산다: 고양이(품종)마다, 옷·색마다 따로 산다. 값만큼 간식을 쓰고(되돌릴 수 없음) 산 옷 목록에 넣는다.
+     * @param {string} breed 품종 키
      * @param {string} kind 옷 종류 (CatModel.WEAR)
-     * @returns {boolean} 샀으면 true (모르는 옷·이미 산 옷·간식 부족이면 false)
+     * @param {string} color 색 '#rrggbb'
+     * @returns {boolean} 샀으면 true (모르는 옷·잘못된 색·이미 산 벌·간식 부족이면 false)
      */
-    function buyWear(kind) {
-      const price = wearPrice[kind], ok = !!price && !state.wear.owned.includes(kind) && balance() >= price;
-      try { if (window.__TAURI__) window.__TAURI__.core.invoke('log_ui', { level: 'info', message: `옷 사기 ${kind}: 값 ${price}, 남은 간식 ${balance()}, 이미 삼 ${state.wear.owned.includes(kind)} → ${ok ? '삼' : '안 삼'}` }).catch(() => {}); } catch (_) { /* 무시 */ }
+    function buyWear(breed, kind, color) {
+      const c = String(color || '').toLowerCase(), price = wearPrice[kind];
+      const ok = !!price && !!breed && /^#[0-9a-f]{6}$/.test(c) && !hasWear(breed, kind, c) && balance() >= price;
+      try { if (window.__TAURI__) window.__TAURI__.core.invoke('log_ui', { level: 'info', message: `옷 사기 ${breed} ${kind} ${c}: 값 ${price}, 남은 간식 ${balance()}, 이미 삼 ${hasWear(breed, kind, c)} → ${ok ? '삼' : '안 삼'}` }).catch(() => {}); } catch (_) { /* 무시 */ }
       if (!ok) return false;
       state.spent = (state.spent || 0) + price;
-      state.wear.owned.push(kind);
+      state.wear.owned.push(`${breed}:${kind}:${c}`);
       saveTreats();
       return true;
     }
@@ -1677,7 +1687,8 @@ const OfficeDemo = (() => {
      * @returns {boolean} 바꿨으면 true (사지 않은 옷이면 false)
      */
     function putOn(breed, kind, color) {
-      if (!state.wear.owned.includes(kind) || (color && !/^#[0-9a-f]{6}$/i.test(color))) return false;
+      if (color && !hasWear(breed, kind, color)) return false; // 그 고양이가 산 그 색 한 벌만 입힌다
+      if (color) color = color.toLowerCase();
       const o = { ...(state.wear.on[breed] || {}) };
       if (color) o[kind] = color; else delete o[kind];
       if (Object.keys(o).length) state.wear.on[breed] = o; else delete state.wear.on[breed];
@@ -1714,7 +1725,7 @@ const OfficeDemo = (() => {
       a.cat.id = to;
       return true;
     }
-    return { tick, click, clickDesk, state, queue, agents, add, setBusy, remove, syncPermits, autoPermit, giveTreats, markDone, turnDone, grab, drop, levelOf, feed, balance, startAct, setTeam, rekey, wearPrice, buyWear, putOn };
+    return { tick, click, clickDesk, state, queue, agents, add, setBusy, remove, syncPermits, autoPermit, giveTreats, markDone, turnDone, grab, drop, levelOf, feed, balance, startAct, setTeam, rekey, wearPrice, buyWear, putOn, hasWear };
   }
 
   return { start };
