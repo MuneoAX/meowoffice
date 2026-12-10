@@ -371,7 +371,7 @@
     let hoverAt = null;
     /**
      * 고양이·누르는 가구 위인지 보고 커서 모양 바꾸기 (프레임당 한 번만 고르기).
-     * 좌표를 기억해 두고 다음 프레임에 한 번만 scene.pick 으로 찾아 on-cat(고양이) · on-prop(사물함·오락기) 클래스를 켜고 끈다.
+     * 좌표를 기억해 두고 다음 프레임에 한 번만 scene.pick 으로 찾아 on-cat(고양이) · on-prop(대표 책상·사물함·오락기) 클래스를 켜고 끈다.
      * @param {number} x 캔버스 안 x(px)
      * @param {number} y 캔버스 안 y(px)
      * @returns {void}
@@ -381,10 +381,10 @@
       hoverAt = [x, y];
       requestAnimationFrame(() => {
         const [hx, hy] = hoverAt; hoverAt = null;
-        const h = scene.pick(hx, hy, (m) => m.isPickable && m.isEnabled() && m.metadata && (m.metadata.catId || m.metadata.wardrobe || m.metadata.arcade));
+        const h = scene.pick(hx, hy, (m) => m.isPickable && m.isEnabled() && m.metadata && (m.metadata.catId || m.metadata.bossDesk || m.metadata.wardrobe || m.metadata.arcade));
         const md = h && h.pickedMesh && h.pickedMesh.metadata;
         canvas.classList.toggle('on-cat', !!(md && md.catId));
-        canvas.classList.toggle('on-prop', !!(md && !md.catId)); // 누르면 창이 뜨는 가구(사물함·오락기): 손가락 커서
+        canvas.classList.toggle('on-prop', !!(md && !md.catId)); // 누르면 무언가 뜨는 가구(대표 책상·사물함·오락기): 손가락 커서
       });
     };
     canvas.addEventListener('pointerleave', () => canvas.classList.remove('on-cat', 'on-prop'));
