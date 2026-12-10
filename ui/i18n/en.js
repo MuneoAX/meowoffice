@@ -197,6 +197,7 @@ I18N.add('en', {
   'chat.notice.quiet': 'No news for 5 minutes. It may still be working.',
   'chat.interrupted': 'Stopped the answer.',
   'chat.notice.denied_stop': 'Stopped because it kept working after you denied a request.',
+  'chat.notice.slack_dropped': 'This chat can no longer reach Slack, so its Slack link was removed (the channel is gone or the bot was removed). You can keep chatting here.',
   'chat.notice.other': 'Notice: {code}',
   'chat.install.go': 'Install',
   'chat.install.running': 'Installing… {s}s',

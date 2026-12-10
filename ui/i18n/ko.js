@@ -199,6 +199,7 @@ I18N.add('ko', {
   'chat.notice.quiet': '5분째 소식이 없어요. 아직 작업 중일 수 있어요.',
   'chat.interrupted': '답변을 중단했어요.',
   'chat.notice.denied_stop': '거절한 뒤에도 다른 작업을 이어가려 해서 멈췄어요.',
+  'chat.notice.slack_dropped': '슬랙에서 이 대화에 더 닿을 수 없어 슬랙 연동을 끊었어요(채널이 없어졌거나 봇이 빠졌어요). 대화는 여기서 계속할 수 있어요.',
   'chat.notice.other': '알림: {code}',
   'chat.install.go': '설치',
   'chat.install.running': '설치 중… {s}초',

@@ -199,6 +199,7 @@ I18N.add('ja', {
   'chat.notice.quiet': '5 分間応答がありません。まだ作業中の可能性があります。',
   'chat.interrupted': '回答を中断しました。',
   'chat.notice.denied_stop': '拒否した後も別の作業を続けようとしたため停止しました。',
+  'chat.notice.slack_dropped': 'Slack でこの会話に届かなくなったため、Slack 連携を外しました（チャンネルが消えたかボットが外されました）。会話はここで続けられます。',
   'chat.notice.other': '通知：{code}',
   'chat.install.go': 'インストール',
   'chat.install.running': 'インストール中… {s} 秒',

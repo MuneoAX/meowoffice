@@ -1259,10 +1259,13 @@ fn drop_links(rt: &Arc<Runner>, why: &str, pick: impl Fn(&Link) -> bool) {
         if let Some(s) = g.get_mut(k) {
             s.slack = None;
             s.slack_live = Live::default();
-            rt.emit_in(s, AgentEvent::Notice { code: "slack_thread".into() });
+            rt.emit_in(s, AgentEvent::Notice { code: "slack_dropped".into() }); // 대화에 안내 한 줄 + 화면의 슬랙 표시를 바로 뺀다
         }
     }
     drop(g);
+    if keys.is_empty() {
+        return; // 같은 채널로 줄에 남아 있던 글이 또 실패한 것 — 이미 끊었다
+    }
     log::info!("슬랙 연동 자동 끊음: {} · 대화 {}개", why, keys.len());
     for k in &keys {
         rt.persist(k);

@@ -499,6 +499,7 @@ const OfficeChat = (() => {
       }
       case 'notice': {
         if (ev.code === 'slack_thread') { recheck(s); break; } // 슬랙 스레드의 밀린 글·닿음 여부가 달라짐: 사정을 다시 읽어 띠에 보인다
+        if (ev.code === 'slack_dropped') { recheck(s); if (o.onChanged) o.onChanged(s.key); } // 슬랙 연동이 저절로 끊김: 안내 줄도 남긴다
         const k = 'chat.notice.' + String(ev.code || '');
         const txt = tr(k) !== k ? tr(k) : tr('chat.notice.other', { code: ev.code || '' });
         append(s, { u: ++uid, kind: 'note', text: txt });
