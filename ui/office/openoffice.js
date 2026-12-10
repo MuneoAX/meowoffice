@@ -1101,7 +1101,7 @@ const OpenOffice = (() => {
    * @returns {BABYLON.Mesh} 상자 메시
    */
   /**
-   * 오락기 화면: 진짜 게임(arcade.js 가 숨은 iframe 으로 돌린다)의 그림을 그대로 비춘다 — 평소엔 게임의 대기(타이틀) 화면, 고양이가 앉으면 플레이 화면.
+   * 오락기 화면: 게임 장면 그림(arcade.js 가 그린다)을 비춘다 — 평소엔 게임의 대기 화면, 고양이가 앉으면 플레이 장면.
    * @param {BABYLON.Scene} scene 씬
    * @param {BABYLON.AbstractMesh} cab 오락기 인스턴스(화면을 그 앞면에 붙인다)
    * @returns {void}
@@ -3200,7 +3200,7 @@ const OpenOffice = (() => {
       inst.isPickable = n === bossDeskItem || m === '@bossProps';
       if (inst.isPickable) inst.metadata = { bossDesk: true };
       if (LOCKERS.includes(n)) { inst.isPickable = true; inst.metadata = { wardrobe: true }; } // 탈의실 사물함 = 옷장 입구 (누르면 여는 일은 옷장 쪽이 붙인다)
-      if (n === ARCADE) { inst.isPickable = true; inst.metadata = { arcade: true }; arcadeScreen(scene, inst); } // 라운지 오락기 = 게임 창 입구 (office.js onPick) + 화면 데모
+      if (n === ARCADE) { inst.isPickable = true; inst.metadata = { arcade: true }; arcadeScreen(scene, inst); } // 라운지 오락기 = 게임 창 입구 (office.js onPick) + 화면
       instances[n] = inst;
     });
     for (const s of spots) {
