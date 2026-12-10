@@ -29,6 +29,10 @@ const QUEUE_MAX: usize = 5;
 const OUT_MAX: usize = 200;
 /// 소켓이 이 시간 동안 조용하면 끊긴 것으로 본다(절전에서 깨어난 뒤 등).
 const SILENT: Duration = Duration::from_secs(60);
+/// 첨부 파일 하나의 상한.
+const FILE_MAX: u64 = 20 * 1024 * 1024;
+/// 이 말이 들어 있으면 채널의 앞 대화를 읽어 붙인다(`history`).
+const ABOVE: &[&str] = &["위 대화", "앞 대화", "윗 대화", "above", "上の会話", "前の会話"];
 
 // ── 저장 구조 ───────────────────────────────────────────────────────────────
 
@@ -36,6 +40,7 @@ const SILENT: Duration = Duration::from_secs(60);
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct Link {
     pub channel: String,
+    /// 비면 채널 모드(@멘션으로 부른 채널 대화 — 답을 스레드가 아니라 채널 본문에 올린다).
     pub thread_ts: String,
     /// 세션에 넣은(또는 무시하기로 한) 마지막 슬랙 글의 ts. 이보다 새 글만 받는다.
     #[serde(default)]
@@ -65,6 +70,10 @@ pub struct Live {
     wait_said: bool,
     /// 떠 있는 질문형 결재(permit id) — 그동안 스레드 답글은 그 질문의 '기타' 답이 된다.
     ask: Option<String>,
+    /// 대기 줄·밀린 글에 주인이 아닌 사람의 글이 있음(`drain` 이 `guest_send` 로 넘긴다).
+    pub guest: bool,
+    /// 지금 보내는 묶음에 주인이 아닌 사람의 글이 있음 — `chat_send` 가 턴을 시작하며 `Session::guest` 로 가져간다.
+    pub guest_send: bool,
 }
 
 /// 슬랙으로 보낼 것 하나.
@@ -311,8 +320,8 @@ pub fn newer(ts: &str, last: &str) -> bool {
 }
 
 /// 슬랙 메시지 하나를 세션 입력으로 받을지(순수). 받으면 (ts, 글).
-/// 버리는 것: 봇 글(자기 글 포함), 수정·삭제·입장 같은 `subtype`(파일 첨부는 글만), 이미 처리한 ts, 빈 글,
-/// DM 스레드의 주인 아닌 사람(채널 스레드는 채널 사람 누구나).
+/// 버리는 것: 봇 글(자기 글 포함), 수정·삭제·입장 같은 `subtype`, 이미 처리한 ts, 빈 글(파일만 있는 글은 받는다 — 글은 빈 값),
+/// DM 의 주인 아닌 사람(채널은 채널 사람 누구나). 스레드 첫 글은 봇 인사라 봇 글로 걸러진다(DM 으로 부른 대화는 사람 글이 첫 글).
 pub fn accept(m: &Value, l: &Link, owner: &str) -> Option<(String, String)> {
     let s = |k: &str| m[k].as_str().unwrap_or("");
     if !m["bot_id"].is_null() || !matches!(s("subtype"), "" | "file_share") {
@@ -322,8 +331,94 @@ pub fn accept(m: &Value, l: &Link, owner: &str) -> Option<(String, String)> {
     if dm && (owner.is_empty() || s("user") != owner) {
         return None;
     }
-    let text = s("text").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&");
-    (newer(s("ts"), &l.last_ts) && s("ts") != l.thread_ts && !text.trim().is_empty()).then(|| (s("ts").to_string(), text.trim().to_string()))
+    let text = plain(s("text"));
+    let files = m["files"].as_array().is_some_and(|f| !f.is_empty());
+    (newer(s("ts"), &l.last_ts) && (!text.is_empty() || files)).then(|| (s("ts").to_string(), text))
+}
+
+/// 슬랙 글의 HTML 엔티티를 풀고 앞뒤 공백을 지운다.
+fn plain(text: &str) -> String {
+    text.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&").trim().to_string()
+}
+
+/// 주인이 아닌 사람의 글인지(주인을 아직 안 정했으면 모두).
+fn is_guest(m: &Value, owner: &str) -> bool {
+    owner.is_empty() || m["user"].as_str() != Some(owner)
+}
+
+/// 들어온 메시지 이벤트의 갈래.
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum Call {
+    /// 스레드 답글 — 이 PC 대화의 스레드면 그 대화로.
+    Thread,
+    /// 주인이 DM 에 스레드 밖 새 글 — 새 대화를 만들고 그 글에 스레드를 단다.
+    Dm,
+    /// 주인이 아닌 사람의 DM 새 글 — 안내 한 줄.
+    NotOwner,
+    /// 채널 @멘션 — 그 채널의 대화로(없으면 새로).
+    Channel,
+    /// 그 밖(채널 일반 글·봇 글·수정 등·스레드 안 멘션 — 스레드 답글은 `message` 이벤트로 따로 온다).
+    Ignore,
+}
+
+/// 메시지 이벤트를 가른다(순수). 멘션 글은 `message.channels` 로도 오므로 채널은 `app_mention` 만 본다.
+pub fn call(ev: &Value, owner: &str) -> Call {
+    let s = |k: &str| ev[k].as_str().unwrap_or("");
+    let thread = !s("thread_ts").is_empty();
+    if s("type") == "message" && thread {
+        return Call::Thread;
+    }
+    if !ev["bot_id"].is_null() || !matches!(s("subtype"), "" | "file_share") || thread {
+        return Call::Ignore;
+    }
+    match (s("type"), s("channel").starts_with('D')) {
+        ("message", true) if !is_guest(ev, owner) => Call::Dm,
+        ("message", true) => Call::NotOwner,
+        ("app_mention", false) => Call::Channel,
+        _ => Call::Ignore,
+    }
+}
+
+/// 멘션 글에서 봇 멘션(`<@봇id>`)을 지운다.
+pub fn strip_mention(text: &str, bot: &str) -> String {
+    if bot.is_empty() {
+        return text.trim().to_string();
+    }
+    text.replace(&format!("<@{bot}>"), "").trim().to_string()
+}
+
+/// 부를 상시 고양이: 글에 이름이 들어 있으면 그 고양이(여럿이면 긴 이름), 아니면 목록 첫 고양이. 없으면 None.
+pub fn pick(names: &[&str], text: &str) -> Option<usize> {
+    if names.is_empty() {
+        return None;
+    }
+    let t = text.to_lowercase();
+    let hit = names.iter().enumerate().filter(|(_, n)| !n.is_empty() && t.contains(&n.to_lowercase())).max_by_key(|(i, n)| (n.chars().count(), std::cmp::Reverse(*i)));
+    Some(hit.map_or(0, |(i, _)| i))
+}
+
+/// 앞 대화를 읽어 달라는 글인지.
+pub fn wants_history(text: &str) -> bool {
+    let t = text.to_lowercase();
+    ABOVE.iter().any(|k| t.contains(k))
+}
+
+/// 앞 대화 (이름, 글) → 인용 블록.
+pub fn quote(lines: &[(String, String)]) -> String {
+    lines.iter().flat_map(|(who, text)| text.lines().map(move |l| format!("> {who}: {l}"))).collect::<Vec<_>>().join("\n")
+}
+
+/// 파일 이름에서 경로 문자·제어 문자·`..` 를 지운다(빈 이름은 `file`).
+pub fn safe_name(name: &str) -> String {
+    let n: String = name.chars().filter(|c| !c.is_control() && !r#"/\:*?"<>|"#.contains(*c)).collect();
+    let n = n.replace("..", "");
+    let n = n.trim_matches(|c: char| c == '.' || c.is_whitespace());
+    if n.is_empty() { "file".into() } else { n.chars().take(120).collect() }
+}
+
+/// 받은 첨부 파일(작업 폴더 기준 상대 경로) → 턴 글 끝에 붙일 줄들.
+pub fn attach_lines(paths: &[String]) -> String {
+    paths.iter().map(|p| format!("\n{}", i18n::tf("slack.files.line", &[("path", p)]))).collect()
 }
 
 /// 소켓으로 온 글 하나의 뜻.
@@ -403,6 +498,9 @@ pub struct Status {
     /// 워크스페이스 주소(`https://이름.slack.com/`) — 스레드 열기 링크용.
     #[serde(skip)]
     url: String,
+    /// 봇 사용자 id(멘션 글에서 `<@봇id>` 를 지울 때).
+    #[serde(skip)]
+    bot_user: String,
     pub owner: String,
     pub owner_name: String,
     /// 같은 슬랙 앱이 다른 곳(PC)에서도 연결돼 있음.
@@ -589,10 +687,11 @@ fn run_sender() {
         };
         let r = match &job {
             Out::Say { channel, thread_ts, name, text, md } => post(&tok, channel, thread_ts, name, text, *md, "").map(|_| ()),
-            Out::Status { channel, thread_ts, name, text, step } => match status.get(thread_ts).filter(|_| *step != Step::First) {
+            // 채널 모드는 스레드가 비므로 채널과 함께 열쇠로 쓴다
+            Out::Status { channel, thread_ts, name, text, step } => match status.get(&format!("{channel} {thread_ts}")).filter(|_| *step != Step::First) {
                 Some(ts) => api(&tok, "chat.update", &[("channel", channel), ("ts", ts), ("text", text)]).map(|_| ()),
                 None => post(&tok, channel, thread_ts, name, text, false, "").map(|(_, ts)| {
-                    status.insert(thread_ts.clone(), ts);
+                    status.insert(format!("{channel} {thread_ts}"), ts);
                 }),
             },
             Out::Ask { channel, thread_ts, name, permit, text, blocks } => post(&tok, channel, thread_ts, name, text, false, &blocks.to_string()).map(|(ch, ts)| {
@@ -611,7 +710,13 @@ fn run_sender() {
                 }
                 None => Ok(()),
             },
-            Out::Whisper { channel, thread_ts, user, text } => api(&tok, "chat.postEphemeral", &[("channel", channel), ("thread_ts", thread_ts), ("user", user), ("text", text)]).map(|_| ()),
+            Out::Whisper { channel, thread_ts, user, text } => {
+                let mut form = vec![("channel", channel.as_str()), ("user", user), ("text", text)];
+                if !thread_ts.is_empty() {
+                    form.push(("thread_ts", thread_ts));
+                }
+                api(&tok, "chat.postEphemeral", &form).map(|_| ())
+            }
         };
         let pause = match r {
             Ok(()) => {
@@ -627,8 +732,8 @@ fn run_sender() {
             Err(ApiErr::Other(_)) => 1,
         };
         if !matches!(r, Err(ApiErr::Rate(_))) {
-            if let Out::Status { thread_ts, step: Step::Last, .. } = &job {
-                status.remove(thread_ts);
+            if let Out::Status { channel, thread_ts, step: Step::Last, .. } = &job {
+                status.remove(&format!("{channel} {thread_ts}"));
             }
             let mut q = h.out.lock().unwrap();
             if q.front() == Some(&job) {
@@ -653,6 +758,7 @@ fn open(bot_tok: &str, app_tok: &str) -> Result<Ws, ConnEv> {
     set(|s| {
         s.team = me["team"].as_str().unwrap_or("").into();
         s.url = me["url"].as_str().unwrap_or("").into();
+        s.bot_user = me["user_id"].as_str().unwrap_or("").into();
         s.owner_name = owner_name;
     });
     let net = |what: &str| {
@@ -731,8 +837,14 @@ fn pump(ws: &mut Ws, rt: &Arc<Runner>, seen: u64, sm: &mut ConnSm) -> Option<Con
                 if ws.send(tungstenite::Message::text(json!({ "envelope_id": id }).to_string())).is_err() {
                     return Some(ConnEv::NetErr);
                 }
-                if kind == "events_api" && event["type"] == "message" {
-                    inbound(rt, &event);
+                if kind == "events_api" && matches!(event["type"].as_str(), Some("message" | "app_mention")) {
+                    if event["files"].is_array() {
+                        // 첨부 내려받기가 소켓 읽기를 막지 않게(늦게 끝나면 다음 글보다 늦게 들어갈 수 있다)
+                        let rt = rt.clone();
+                        std::thread::spawn(move || inbound(&rt, &event));
+                    } else {
+                        inbound(rt, &event);
+                    }
                 } else if kind == "interactive" && event["type"] == "block_actions" {
                     action(rt, &event);
                 } else {
@@ -913,7 +1025,7 @@ fn manifest() -> Value {
             "app_home": { "messages_tab_enabled": true, "messages_tab_read_only_enabled": false },
             "bot_user": { "display_name": "Meowffice", "always_online": true } // 소켓 모드 봇은 이걸 켜야 슬랙에 온라인으로 보인다
         },
-        "oauth_config": { "scopes": { "bot": ["chat:write", "chat:write.customize", "im:history", "im:write", "app_mentions:read", "channels:history", "groups:history", "channels:read", "groups:read", "users:read"] } },
+        "oauth_config": { "scopes": { "bot": ["chat:write", "chat:write.customize", "im:history", "im:write", "app_mentions:read", "channels:history", "groups:history", "channels:read", "groups:read", "users:read", "files:read"] } },
         "settings": {
             "event_subscriptions": { "bot_events": ["app_mention", "message.im", "message.channels", "message.groups"] },
             "interactivity": { "is_enabled": true },
@@ -966,7 +1078,8 @@ pub fn link_url(rt: &Arc<Runner>, what: &str) -> Option<String> {
         key => {
             let l = rt.sessions.lock().unwrap().get(key)?.slack.clone()?;
             let base = status().url;
-            (base.starts_with("https://") && base.ends_with(".slack.com/")).then(|| format!("{base}archives/{}/p{}", l.channel, l.thread_ts.replace('.', "")))
+            let thread = if l.thread_ts.is_empty() { String::new() } else { format!("/p{}", l.thread_ts.replace('.', "")) }; // 채널 모드는 채널로
+            (base.starts_with("https://") && base.ends_with(".slack.com/")).then(|| format!("{base}archives/{}{thread}", l.channel))
         }
     }
 }
@@ -1039,20 +1152,172 @@ fn inbound(rt: &Arc<Runner>, ev: &Value) {
         }
         return;
     }
+    let owner = status().owner;
+    let got = call(ev, &owner);
+    log::debug!("슬랙 글 갈래: 이벤트 {} · DM {} · 스레드 답글 {} · 주인 정함 {} → {got:?}", s("type"), s("channel").starts_with('D'), !s("thread_ts").is_empty(), !owner.is_empty());
+    match got {
+        Call::Thread => {}
+        Call::Dm | Call::Channel => return summon(rt, ev, &owner, got == Call::Dm),
+        Call::NotOwner => return enqueue(Out::Say { channel: s("channel").into(), thread_ts: String::new(), name: String::new(), text: i18n::t("slack.post.dm_owner_only").into(), md: false }),
+        Call::Ignore => return,
+    }
     let Some(key) = rt.slack_find(s("channel"), s("thread_ts")) else {
-        log::debug!("슬랙 글 버림: 이 PC 세션의 스레드가 아님(스레드 답글 {})", !s("thread_ts").is_empty());
+        log::debug!("슬랙 글 버림: 이 PC 세션의 스레드가 아님");
         return;
     };
+    push(rt, &key, ev, &owner);
+}
+
+/// 스레드 밖에서 고양이를 불렀다: DM 이면 새 대화를 만들어 그 글에 스레드를 달고, 채널 멘션이면 그 채널의 대화로(없으면 새로) 보낸다.
+fn summon(rt: &Arc<Runner>, ev: &Value, owner: &str, dm: bool) {
+    let channel = ev["channel"].as_str().unwrap_or("");
+    let mut ev = ev.clone();
+    let mut text = plain(ev["text"].as_str().unwrap_or(""));
+    if !dm {
+        text = strip_mention(&text, &hub().st.lock().unwrap().bot_user);
+        let above = wants_history(&text);
+        log::debug!("슬랙 멘션: 앞 대화 요청 {above}");
+        if let Some(q) = above.then(|| history(channel, ev["ts"].as_str().unwrap_or(""))).flatten() {
+            text = format!("{text}\n\n{q}");
+        }
+        ev["text"] = json!(text);
+    }
+    if text.is_empty() && !ev["files"].as_array().is_some_and(|f| !f.is_empty()) {
+        log::debug!("슬랙 부르기: 빈 글 → 무시");
+        return;
+    }
+    let found = if dm { None } else { rt.slack_find(channel, "") };
+    log::debug!("슬랙 부르기: DM {dm} · 이 채널의 대화 있음 {} → {}", found.is_some(), if found.is_some() { "그 대화로" } else { "새 대화" });
+    let key = match found {
+        Some(k) => k,
+        None => match hire(rt, &text, channel, if dm { ev["ts"].as_str().unwrap_or("") } else { "" }) {
+            Ok(Some(k)) => k,
+            r => {
+                let text = match r {
+                    Err(e) => i18n::tf("slack.post.failed", &[("reason", &e)]),
+                    _ => i18n::t("slack.post.no_resident").into(),
+                };
+                enqueue(Out::Say { channel: channel.into(), thread_ts: if dm { ev["ts"].as_str().unwrap_or("").into() } else { String::new() }, name: String::new(), text, md: false });
+                return;
+            }
+        },
+    };
+    push(rt, &key, &ev, owner);
+}
+
+/// 상시 고양이 설정(서비스·작업 폴더·승인 방식·이름)으로 새 대화를 만들고 슬랙에 잇는다(`thread_ts` 가 비면 채널 모드).
+/// 상시 고양이가 없으면 Ok(None).
+fn hire(rt: &Arc<Runner>, text: &str, channel: &str, thread_ts: &str) -> Result<Option<String>, String> {
+    let mut cats: Vec<_> = rt.sessions.lock().unwrap().values().filter_map(|s| Some((s.started_at.clone(), s.resident.as_ref()?.name.clone(), s.service, s.cwd.to_string_lossy().into_owned(), s.mode, s.trusted))).collect();
+    cats.sort_by(|a, b| a.0.cmp(&b.0)); // 고용한 순서
+    let Some(i) = pick(&cats.iter().map(|c| c.1.as_str()).collect::<Vec<_>>(), text) else {
+        log::debug!("슬랙 부르기: 상시 고양이 없음 → 안내");
+        return Ok(None);
+    };
+    log::debug!("슬랙 부르기: 상시 고양이 {}명 중 {}번째", cats.len(), i + 1);
+    let (_, name, service, cwd, mode, trusted) = cats.swap_remove(i);
+    let key = rt.chat_new(service, &cwd, mode, true, false, None)?["key"].as_str().unwrap_or_default().to_string();
+    if let Some(s) = rt.sessions.lock().unwrap().get_mut(&key) {
+        s.trusted |= trusted; // 예약 임시 대화와 같은 규칙: 상시 고양이 대화의 신뢰를 물려받는다
+        s.slack = Some(Link { channel: channel.into(), thread_ts: thread_ts.into(), last_ts: String::new(), name });
+    }
+    rt.persist(&key);
+    Ok(Some(key))
+}
+
+/// 채널의 앞 대화(최근 30개, 봇 글 제외)를 인용 블록으로. `before` 보다 앞 글만.
+fn history(channel: &str, before: &str) -> Option<String> {
+    let tok = bot()?;
+    let v = api(&tok, "conversations.history", &[("channel", channel), ("latest", before), ("limit", "30")]).ok()?;
+    let mut names: HashMap<String, String> = HashMap::new();
+    let lines: Vec<(String, String)> = v["messages"]
+        .as_array()?
+        .iter()
+        .rev()
+        .filter(|m| m["bot_id"].is_null() && matches!(m["subtype"].as_str().unwrap_or(""), "" | "file_share"))
+        .map(|m| {
+            let user = m["user"].as_str().unwrap_or("").to_string();
+            let who = names.entry(user.clone()).or_insert_with(|| user_name(&tok, &user)).clone();
+            (who, plain(m["text"].as_str().unwrap_or("")))
+        })
+        .collect();
+    log::debug!("슬랙 앞 대화 읽음: {}개", lines.len());
+    (!lines.is_empty()).then(|| quote(&lines))
+}
+
+/// 첨부 파일을 작업 폴더의 `slack-files/` 에 받고, 글 끝에 받은 파일 줄을 붙인 이벤트를 돌려준다. 받지 않을 글이면 그대로.
+/// 실패하면 대화에 안내 한 줄(글 본문은 그대로 넘긴다).
+fn attach(rt: &Arc<Runner>, key: &str, ev: &Value, owner: &str) -> Value {
+    let files = ev["files"].as_array().cloned().unwrap_or_default();
+    let target = {
+        let g = rt.sessions.lock().unwrap();
+        g.get(key).and_then(|s| Some((s.cwd.clone(), s.slack.clone().filter(|l| accept(ev, l, owner).is_some())?)))
+    };
+    let (Some((cwd, l)), Some(tok), false) = (target, bot(), files.is_empty()) else { return ev.clone() };
+    let (mut paths, mut bytes, mut fails) = (Vec::new(), 0u64, Vec::new());
+    for f in &files {
+        match download(&tok, f, &cwd.join("slack-files")) {
+            Ok((p, n)) => {
+                paths.push(p);
+                bytes += n;
+            }
+            Err(e) => fails.push(e),
+        }
+    }
+    log::debug!("슬랙 첨부: {}개 중 {}개 받음, {}바이트, 실패 {fails:?}", files.len(), paths.len(), bytes);
+    if !fails.is_empty() {
+        say(&l, i18n::t(if fails.contains(&"no_scope") { "slack.post.file_scope" } else { "slack.post.file_failed" }).into());
+    }
+    let mut ev = ev.clone();
+    ev["text"] = json!(format!("{}{}", ev["text"].as_str().unwrap_or(""), attach_lines(&paths)));
+    ev
+}
+
+/// 파일 하나를 봇 토큰으로 내려받아 `dir` 에 쓴다. 반환: (작업 폴더 기준 상대 경로, 바이트). 실패 코드: `no_scope`·`too_big`·`no_url`·`http`·`net`·`write`.
+fn download(tok: &str, f: &Value, dir: &std::path::Path) -> Result<(String, u64), &'static str> {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    let agent = AGENT.get_or_init(|| {
+        ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(120)))
+            .http_status_as_error(false)
+            .redirect_auth_headers(ureq::config::RedirectAuthHeaders::SameHost)
+            .build()
+            .into()
+    });
+    let url = f["url_private_download"].as_str().filter(|u| u.starts_with("https://")).ok_or("no_url")?;
+    if f["size"].as_u64().unwrap_or(0) > FILE_MAX {
+        return Err("too_big");
+    }
+    let mut r = agent.get(url).header("Authorization", format!("Bearer {tok}")).call().map_err(|_| "net")?;
+    // 권한(files:read)이 없으면 403 이나 로그인 HTML 이 온다
+    let html = r.headers().get("content-type").and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("text/html"));
+    match r.status().as_u16() {
+        401 | 403 => return Err("no_scope"),
+        200..=299 if html => return Err("no_scope"),
+        200..=299 => {}
+        _ => return Err("http"),
+    }
+    let body = r.body_mut().with_config().limit(FILE_MAX).read_to_vec().map_err(|e| if matches!(e, ureq::Error::BodyExceedsLimit(_)) { "too_big" } else { "net" })?;
+    let name = format!("{}_{}", chrono::Local::now().format("%Y%m%d-%H%M%S"), safe_name(f["name"].as_str().unwrap_or("")));
+    std::fs::create_dir_all(dir).and_then(|_| std::fs::write(dir.join(&name), &body)).map_err(|_| "write")?;
+    Ok((format!("slack-files/{name}"), body.len() as u64))
+}
+
+/// 이 PC 대화로 온 글 하나를 대기 줄에 넣는다(질문형 결재가 떠 있으면 그 답으로). 첨부 파일은 먼저 받아 글 끝에 붙인다.
+fn push(rt: &Arc<Runner>, key: &str, ev: &Value, owner: &str) {
+    let s = |k: &str| ev[k].as_str().unwrap_or("");
+    let key = key.to_string();
     if rt.ensure_session(&key).is_err() {
         return;
     }
-    let owner = status().owner;
+    let ev = &attach(rt, &key, ev, owner);
+    let owner = owner.to_string();
     // 질문형 결재가 떠 있으면 주인의 답글이 그 질문의 '기타' 답이 된다(결재는 주인만). 그 사이 닫혔으면 보통 글로 받는다
     let ask = {
         let g = rt.sessions.lock().unwrap();
         g.get(&key).and_then(|ses| Some((ses.slack_live.ask.clone()?, accept(ev, ses.slack.as_ref()?, &owner)?)))
     };
-    if let Some((id, (ts, text))) = ask.filter(|_| !owner.is_empty() && s("user") == owner) {
+    if let Some((id, (ts, text))) = ask.filter(|(_, (_, t))| !t.is_empty() && !owner.is_empty() && s("user") == owner) {
         let ok = decide(&id, true, Some(&text));
         log::debug!("슬랙 답글 → 질문 결재 {id} 의 답: 전달 {ok}");
         if ok {
@@ -1070,11 +1335,15 @@ fn inbound(rt: &Arc<Runner>, ev: &Value) {
         let Some(ses) = g.get_mut(&key) else { return };
         let Some(l) = ses.slack.clone() else { return };
         let v = &mut ses.slack_live;
-        let got = accept(ev, &l, &owner).filter(|(ts, _)| !v.queue.iter().chain(&v.missed).any(|q| q.0 == *ts));
+        // 파일만 있던 글은 받은 파일이 없으면 빈 글로 남는다
+        let got = accept(ev, &l, &owner).filter(|(ts, text)| !text.is_empty() && !v.queue.iter().chain(&v.missed).any(|q| q.0 == *ts));
         let Some(msg) = got else {
-            log::debug!("슬랙 글 버림: 봇 글·수정·중복·권한 없음 중 하나");
+            log::debug!("슬랙 글 버림: 봇 글·수정·중복·권한 없음·빈 글 중 하나");
             return;
         };
+        if is_guest(ev, &owner) {
+            v.guest = true; // 이 글이 들어간 턴은 전역 자동 수락 없이 주인에게 묻는다
+        }
         log::debug!("슬랙 글 받음: {}자, 대화 상태 {:?}, 줄 {}", msg.1.chars().count(), ses.state, v.queue.len());
         if v.queue.len() >= QUEUE_MAX {
             say(&l, i18n::t("slack.post.full").into());
@@ -1142,7 +1411,8 @@ pub fn drain(rt: &Arc<Runner>, key: &str) {
             return;
         }
         let batch = std::mem::take(&mut s.slack_live.queue);
-        s.slack_live.echo = Some(batch.iter().map(|m| m.1.as_str()).collect::<Vec<_>>().join("\n"));
+        s.slack_live.guest_send = std::mem::take(&mut s.slack_live.guest);
+        s.slack_live.echo =Some(batch.iter().map(|m| m.1.as_str()).collect::<Vec<_>>().join("\n"));
         (l, batch)
     };
     let text = batch.iter().map(|m| m.1.as_str()).collect::<Vec<_>>().join("\n");
@@ -1154,6 +1424,7 @@ pub fn drain(rt: &Arc<Runner>, key: &str) {
         // 동시 답변 상한: 줄에 되돌려 두고 자리가 나면 다시 보낸다
         Some("busy_limit") => {
             s.slack_live.echo = None;
+            s.slack_live.guest |= std::mem::take(&mut s.slack_live.guest_send);
             s.slack_live.queue.splice(0..0, batch);
             if !s.slack_live.wait_said {
                 s.slack_live.wait_said = true;
@@ -1163,6 +1434,7 @@ pub fn drain(rt: &Arc<Runner>, key: &str) {
         }
         Some(e) => {
             s.slack_live.echo = None;
+            s.slack_live.guest_send = false;
             say(&l, if e == "view_only" { i18n::t("slack.post.view_only").into() } else { i18n::tf("slack.post.failed", &[("reason", e)]) });
         }
         None => {}
@@ -1185,7 +1457,8 @@ pub fn catch_up(rt: &Arc<Runner>, key: &str) {
         let mut g = rt.sessions.lock().unwrap();
         let Some(s) = g.get_mut(key) else { return };
         let Some(l) = s.slack.clone() else { return };
-        if s.slack_live.checked.is_some_and(|t| t.elapsed() < Duration::from_secs(20)) {
+        // 채널 모드는 스레드가 없다 — 늦은 멘션은 놓쳐도 된다(사용자 결정)
+        if l.thread_ts.is_empty() || s.slack_live.checked.is_some_and(|t| t.elapsed() < Duration::from_secs(20)) {
             return;
         }
         s.slack_live.checked = Some(Instant::now());
@@ -1199,7 +1472,12 @@ pub fn catch_up(rt: &Arc<Runner>, key: &str) {
     let Some(l) = s.slack.clone() else { return }; // 읽는 사이 실시간으로 받은 글이 있으면 last_ts 가 올라가 있다
     let v = &mut s.slack_live;
     let (found, lost) = match r {
-        Ok(x) => (x["messages"].as_array().into_iter().flatten().filter_map(|m| accept(m, &l, &owner)).filter(|m| !v.queue.iter().any(|q| q.0 == m.0)).collect(), false),
+        Ok(x) => {
+            // 파일은 실시간으로 받은 글만 내려받는다 — 여기서는 글만(파일만 있던 글은 뺀다)
+            let msgs: Vec<&Value> = x["messages"].as_array().into_iter().flatten().filter(|m| accept(m, &l, &owner).is_some_and(|a| !a.1.is_empty())).collect();
+            v.guest |= msgs.iter().any(|m| is_guest(m, &owner));
+            (msgs.into_iter().filter_map(|m| accept(m, &l, &owner)).filter(|m| !v.queue.iter().any(|q| q.0 == m.0)).collect(), false)
+        }
         Err(ApiErr::Other(code)) if ["channel_not_found", "not_in_channel", "thread_not_found", "is_archived"].contains(&code.as_str()) => (Vec::new(), true),
         Err(_) => return,
     };
@@ -1431,11 +1709,61 @@ mod tests {
         assert_eq!(accept(&msg(json!({ "ts": "100.000100" })), &l, "U1"), None, "같은 이벤트 두 번(이미 처리한 ts)");
         assert_eq!(accept(&msg(json!({ "ts": "99.999999" })), &l, "U1"), None, "더 오래된 글");
         assert_eq!(accept(&msg(json!({ "text": "  " })), &l, "U1"), None, "빈 글");
+        assert_eq!(accept(&msg(json!({ "text": "", "subtype": "file_share", "files": [{ "id": "F1" }] })), &l, "U1"), Some(("100.000200".into(), String::new())), "파일만 있는 글");
+        // DM 으로 부른 대화: 첫 글(사람 글)도 받는다
+        let dm = Link { thread_ts: "100.000200".into(), last_ts: String::new(), ..link() };
+        assert!(accept(&msg(json!({})), &dm, "U1").is_some());
         // 채널 스레드는 채널 사람 누구나
         let ch = Link { channel: "C1".into(), ..link() };
         assert!(accept(&msg(json!({ "user": "U2" })), &ch, "U1").is_some());
         // ts 는 숫자로 비교한다(자릿수가 달라도)
         assert!(newer("1000.000001", "999.999999") && !newer("100.000100", "100.000100") && newer("1.1", ""));
+    }
+
+    /// 스레드 밖 부르기: DM 새 글(주인만)·채널 멘션만, 채널 일반 글·봇 글·스레드 안 멘션은 무시.
+    #[test]
+    fn summon_calls() {
+        let ev = |v: Value| call(&v, "U1");
+        assert_eq!(ev(json!({ "type": "message", "channel": "D1", "user": "U1", "text": "빌드" })), Call::Dm);
+        assert_eq!(ev(json!({ "type": "message", "channel": "D1", "user": "U2", "text": "빌드" })), Call::NotOwner);
+        assert_eq!(call(&json!({ "type": "message", "channel": "D1", "user": "U1" }), ""), Call::NotOwner, "주인을 아직 안 정함");
+        assert_eq!(ev(json!({ "type": "message", "channel": "D1", "bot_id": "B1" })), Call::Ignore, "봇 자신의 DM 글");
+        assert_eq!(ev(json!({ "type": "message", "channel": "D1", "user": "U1", "subtype": "message_changed" })), Call::Ignore);
+        assert_eq!(ev(json!({ "type": "message", "channel": "D1", "user": "U1", "subtype": "file_share" })), Call::Dm);
+        assert_eq!(ev(json!({ "type": "message", "channel": "C1", "user": "U2" })), Call::Ignore, "채널 일반 글(멘션 글의 message 이벤트 포함)");
+        assert_eq!(ev(json!({ "type": "app_mention", "channel": "C1", "user": "U2" })), Call::Channel, "채널은 누구나");
+        assert_eq!(ev(json!({ "type": "app_mention", "channel": "C1", "user": "U2", "thread_ts": "1.1" })), Call::Ignore, "스레드 안 멘션");
+        assert_eq!(ev(json!({ "type": "message", "channel": "C1", "user": "U2", "thread_ts": "1.1" })), Call::Thread);
+        assert_eq!(strip_mention("<@B9> 빌드해 줘 <@U2>", "B9"), "빌드해 줘 <@U2>");
+    }
+
+    #[test]
+    fn pick_resident() {
+        assert_eq!(pick(&[], "나비"), None);
+        assert_eq!(pick(&["나비", "치즈"], "빌드해 줘"), Some(0), "이름이 없으면 첫 고양이");
+        assert_eq!(pick(&["나비", "치즈"], "치즈야 빌드"), Some(1));
+        assert_eq!(pick(&["나비", "나비2"], "나비2 부탁"), Some(1), "긴 이름 우선");
+        assert_eq!(pick(&["Tom", "Kit"], "hey kit"), Some(1), "대소문자 무시");
+    }
+
+    #[test]
+    fn history_request() {
+        assert!(wants_history("위 대화 읽고 정리해줘") && wants_history("summarize the conversation ABOVE") && wants_history("上の会話をまとめて"));
+        assert!(!wants_history("빌드해 줘"));
+        assert_eq!(quote(&[("민수".into(), "안녕\n둘째 줄".into()), ("지수".into(), "응".into())]), "> 민수: 안녕\n> 민수: 둘째 줄\n> 지수: 응");
+    }
+
+    #[test]
+    fn file_names_and_lines() {
+        assert_eq!(safe_name("../../etc/passwd"), "etcpasswd");
+        assert_eq!(safe_name("C:\\a\\b.txt"), "Cab.txt");
+        assert_eq!(safe_name("보고서 v2.pdf"), "보고서 v2.pdf");
+        assert_eq!(safe_name(".."), "file");
+        assert_eq!(safe_name(""), "file");
+        assert_eq!(safe_name("a\u{0}b"), "ab");
+        i18n::set(i18n::Lang::Ko);
+        assert_eq!(attach_lines(&["slack-files/1_a.png".into()]), "\n첨부 파일: slack-files/1_a.png");
+        assert_eq!(attach_lines(&[]), "");
     }
 
     #[test]
@@ -1523,7 +1851,7 @@ mod tests {
     #[test]
     fn manifest_has_both_forms() {
         let y = manifest_text(false);
-        assert!(y.contains("socket_mode_enabled: true\n") && y.contains("      - chat:write.customize\n") && y.contains("  interactivity:\n    is_enabled: true\n"));
+        assert!(y.contains("socket_mode_enabled: true\n") && y.contains("      - chat:write.customize\n") && y.contains("      - files:read\n") && y.contains("  interactivity:\n    is_enabled: true\n"));
         assert_eq!(serde_json::from_str::<Value>(&manifest_text(true)).unwrap(), manifest());
     }
 }

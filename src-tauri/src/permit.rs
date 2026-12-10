@@ -184,6 +184,10 @@ pub trait Host: Send + Sync + 'static {
     fn chat_resident(&self, _session: &str) -> Option<bool> {
         None
     }
+    /// 이 서비스 세션 id 의 지금 턴에 주인이 아닌 사람의 슬랙 글이 들어 있는지 — 그렇면 전역 자동 수락을 쓰지 않고 카드(슬랙 결재 글)로 주인에게 묻는다.
+    fn chat_guest(&self, _session: &str) -> bool {
+        false
+    }
 }
 
 /// 채팅 소유 세션의 승인 카드 수명 사건. `wait_outcome` 이 `Host::chat_approval` 로 전달.
@@ -513,6 +517,7 @@ fn handle_chat<H: Host>(stream: &mut TcpStream, host: &H, input: &Value) -> std:
         && crate::runner::auto_allow_cwd_ok(cwd)
         && !host.chat_readonly(&permit.session)
         && host.chat_resident(&permit.session) != Some(true) // 상시 세션 고양이 대화도 자동 수락(사용자 결정 2026-12-09), 무인 예약 실행만 제외
+        && !host.chat_guest(&permit.session)
     {
         log::info!("채팅 권한 요청 자동 수락: {}", permit.tool);
         host.auto_allowed(&permit);
@@ -617,7 +622,7 @@ fn handle_agy_chat<H: Host>(stream: &mut TcpStream, host: &H, e: Event, token: O
     };
     let tool = input.pointer("/toolCall/name").and_then(Value::as_str).unwrap_or("").to_string();
     let args = input.pointer("/toolCall/args").cloned().unwrap_or(Value::Null);
-    let auto = host.chat_auto_allow("antigravity") && crate::runner::auto_allow_cwd_ok(&cwd.to_string_lossy()) && host.chat_resident(&session) != Some(true);
+    let auto = host.chat_auto_allow("antigravity") && crate::runner::auto_allow_cwd_ok(&cwd.to_string_lossy()) && host.chat_resident(&session) != Some(true) && !host.chat_guest(&session);
     let verdict = agy_verdict(&tool, &args, &cwd, mode, auto, &crate::runner::agy_guard_dirs());
     log::info!("agy 채팅 결재 판정: {tool} → {verdict:?}");
     let mut permit = to_provider_permit(Provider::Agy, &input);

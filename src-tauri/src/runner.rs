@@ -781,6 +781,8 @@ pub struct Session {
     pub slack: Option<slack::Link>,
     /// 슬랙 스레드의 메모리 상태(대기 줄·밀린 글·이번 턴 상태 메시지).
     pub slack_live: slack::Live,
+    /// 이번 턴에 주인이 아닌 사람의 슬랙 글이 들어 있음 — 전역 자동 수락을 쓰지 않고 주인에게 묻는다(`permit::Host::chat_guest`). 턴마다 덮어쓴다.
+    pub guest: bool,
 }
 
 impl Session {
@@ -830,6 +832,7 @@ impl Session {
             skill_sent: 0,
             slack: None,
             slack_live: slack::Live::default(),
+            guest: false,
         }
     }
 
@@ -1104,9 +1107,9 @@ impl Runner {
         });
     }
 
-    /// 슬랙 스레드 → 이 PC 의 세션 열쇠. 등록부에 없으면 보관함에서 찾는다(오래 쉬어 정리된 세션도 답글이 오면 되살린다).
+    /// 슬랙 스레드 → 이 PC 의 세션 열쇠(`thread_ts` 가 비면 그 채널의 채널 모드 대화). 등록부에 없으면 보관함에서 찾는다(오래 쉬어 정리된 세션도 답글이 오면 되살린다).
     pub fn slack_find(&self, channel: &str, thread_ts: &str) -> Option<String> {
-        let hit = |l: &Option<slack::Link>| l.as_ref().is_some_and(|l| !thread_ts.is_empty() && l.channel == channel && l.thread_ts == thread_ts);
+        let hit = |l: &Option<slack::Link>| l.as_ref().is_some_and(|l| l.channel == channel && l.thread_ts == thread_ts);
         let found = self.sessions.lock().unwrap().values().find(|s| hit(&s.slack)).map(|s| s.key.clone());
         found.or_else(|| self.saved.lock().unwrap().iter().find(|(_, c)| hit(&c.slack)).map(|(k, _)| k.clone()))
     }
@@ -1152,6 +1155,11 @@ impl Runner {
         let g = self.sessions.lock().unwrap();
         let s = g.values().find(|s| s.id == id && (s.resident.is_some() || s.job_of.is_some()))?;
         Some(s.unattended)
+    }
+
+    /// 이 서비스 세션 id 의 지금 턴에 주인이 아닌 사람의 슬랙 글이 들어 있는지. `permit::Host::chat_guest`.
+    pub fn is_guest(&self, id: &str) -> bool {
+        self.sessions.lock().unwrap().values().any(|s| s.id == id && s.guest)
     }
 
     /// 이 서비스 세션 id 의 대화가 읽기 전용 모드인지(없는 세션이면 false).
@@ -1886,6 +1894,7 @@ impl Runner {
                 s.quiet_noted = false;
                 s.warned_writer = false;
                 s.unattended = run.is_some();
+                s.guest = std::mem::take(&mut s.slack_live.guest_send);
                 s.denied = 0;
                 if run.is_some() {
                     s.run = run.take();
@@ -1911,7 +1920,7 @@ impl Runner {
                         key: s.key.clone(),
                         id: s.id.clone(),
                         cwd: s.cwd.clone(),
-                        mode: runner_claude::turn_mode(s.mode, s.unattended),
+                        mode: runner_claude::turn_mode(s.mode, s.unattended || s.guest), // 손님 턴도 사용자 기본 모드(자동 수락일 수 있음) 대신 결재 받기
                         resume: s.fork_src.clone(),
                         fork: s.fork_src.is_some(),
                         started: s.started && has_transcript,
@@ -2702,6 +2711,13 @@ mod tests {
         assert_eq!(rt.slack_find("C1", "1.1"), Some(to));
         assert_eq!(rt.slack_find("C1", ""), None, "스레드 밖 글");
         assert_eq!(rt.slack_find("C2", "1.1"), None, "다른 PC 세션의 스레드");
+        // 채널 모드(스레드 없음) 대화는 그 채널의 스레드 밖 글로 찾는다
+        let mut ch = Session::new(Service::Claude, "ch", PathBuf::from("."), true, Mode::Ask, String::new(), true);
+        ch.slack = Some(slack::Link { channel: "C1".into(), thread_ts: String::new(), last_ts: String::new(), name: "나비".into() });
+        let ch_key = ch.key.clone();
+        rt.sessions.lock().unwrap().insert(ch_key.clone(), ch);
+        assert_eq!(rt.slack_find("C1", ""), Some(ch_key));
+        assert_eq!(rt.slack_find("C2", ""), None);
     }
 
     /// 상시근로자는 조용해도 목록·등록부에 남고, 예약 실행 대화는 목록에서 빠져 주인 줄의 busy 로 합쳐진다.

@@ -289,6 +289,10 @@ impl permit::Host for PermitHost {
     fn chat_resident(&self, session: &str) -> Option<bool> {
         self.0.state::<AppState>().runner.resident_turn(session)
     }
+    /// 지금 턴에 주인이 아닌 사람의 슬랙 글이 들어 있는지.
+    fn chat_guest(&self, session: &str) -> bool {
+        self.0.state::<AppState>().runner.is_guest(session)
+    }
     /// 오피스 채팅 agy 턴의 문지기 토큰을 실행기에서 찾는다(찾으면 "훅이 걸림" 표시).
     fn agy_gate(&self, gate: &str) -> Option<(String, std::path::PathBuf, runner::Mode)> {
         self.0.state::<AppState>().runner.agy_gate(gate)
