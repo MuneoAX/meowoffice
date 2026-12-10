@@ -754,7 +754,13 @@ html[data-win="notify"], html[data-win="notify"] body { height: auto; }
 .slack-btns { display: flex; gap: 6px; flex-wrap: wrap; }
 .slack-form { display: flex; flex-direction: column; gap: 8px; margin: 0 0 14px 32px; }
 .slack-foot { justify-content: flex-end; margin-top: 12px; }
-.slack-code { margin: 2px 0 16px 32px; padding: 14px 0; border-radius: 10px; background: var(--panel); color: var(--text); text-align: center; font: 700 26px/1 ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: 0.32em; text-indent: 0.32em; user-select: all; }
+.slack-copy { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; display: grid; place-items: center; border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; letter-spacing: 0; }
+.slack-copy:hover { background: var(--line, rgba(127, 127, 127, 0.15)); color: var(--text); }
+.slack-copy .ic { width: 15px; height: 15px; }
+.ic-copy { --ic: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='9' y='9' width='13' height='13' rx='2'/><path d='M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1'/></svg>"); }
+.ic-check { --ic: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'><path d='M20 6 9 17l-5-5'/></svg>"); }
+.slack-code { position: relative; margin: 2px 0 16px 32px; padding: 14px 0; border-radius: 10px; background: var(--panel); color: var(--text); text-align: center; font: 700 26px/1 ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: 0.32em; text-indent: 0.32em; }
+.slack-code > span { user-select: all; }
 .svc-app { background-image: url("office/models/logos/meowffice-cat.svg"); }
 /* 알림 카드 좌상단 서비스 로고: 작은 흰 둥근 바탕 */
 .svc-badge { flex: none; width: 24px; height: 24px; border-radius: 8px; background: #fff; border: 1px solid #e3e8f0; display: inline-flex; align-items: center; justify-content: center; }

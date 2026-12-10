@@ -1103,7 +1103,7 @@ const MeowSettings = (() => {
         const owner = st.owner
           ? row("shield-check", t("slack.owner.title"), t("slack.owner.desc", { name: st.owner_name || st.owner }), btn("pair", t("slack.owner.redo")))
           : row("shield-check", t("slack.pair.title"), t("slack.pair.desc"));
-        const code = st.pair ? `<div class="slack-code" aria-label="${escapeHtml(st.pair)}">${escapeHtml(st.pair)}</div>` : st.owner ? "" : `<div class="slack-sub"><small>${escapeHtml(t("slack.pair.wait"))}</small></div>`;
+        const code = st.pair ? `<div class="slack-code" aria-label="${escapeHtml(st.pair)}"><span>${escapeHtml(st.pair)}</span><button type="button" class="slack-copy" data-slack="copycode" title="${escapeHtml(t("slack.pair.copy"))}" aria-label="${escapeHtml(t("slack.pair.copy"))}"><i class="ic ic-copy"></i></button></div>` : st.owner ? "" : `<div class="slack-sub"><small>${escapeHtml(t("slack.pair.wait"))}</small></div>`;
         html = `<div class="set-card">${pill}${state}${owner}${code}</div>
           <div class="slack-btns slack-foot">${btn("edit", t("slack.tokens.change"))}${btn("disconnect", t("slack.disconnect"), "btn-ghost btn-sm")}</div>`;
         // 주인을 아직 안 정했으면 연결되는 대로 코드를 받아 둔다(누를 단추가 없게)
@@ -1139,6 +1139,11 @@ const MeowSettings = (() => {
         const appName = $("in-slack-name") ? $("in-slack-name").value.trim() : "", botName = $("in-slack-botname") ? $("in-slack-botname").value.trim() : "";
         if (act === "create" || act === "tokens") await invoke("slack_open", { what: act, name: appName, bot: botName });
         else if (act === "yaml" || act === "json") { await navigator.clipboard.writeText(await invoke("slack_manifest", { json: act === "json", name: appName, bot: botName })); toast(t("slack.copied")); }
+        else if (act === "copycode") { // 주인 확인 코드: 슬랙 DM 에 바로 붙여 넣게
+          await navigator.clipboard.writeText((slackSt && slackSt.pair) || "");
+          toast(t("slack.pair.copied"));
+          const i = b.querySelector(".ic"); if (i) { i.className = "ic ic-check"; setTimeout(() => { i.className = "ic ic-copy"; }, 1500); }
+        }
         else if (act === "connect" || act === "pair") await invoke(act === "pair" ? "slack_pair" : "slack_connect");
         else if (act === "edit" || act === "cancel") { slackEdit = act === "edit"; slackMsg = ""; paintSlack(); }
         else if (act === "disconnect") { if (await confirmRisk(t("slack.disconnect.title"), t("slack.disconnect.body"), t("slack.disconnect"))) await invoke("slack_disconnect"); }

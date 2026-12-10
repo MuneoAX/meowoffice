@@ -182,6 +182,8 @@ I18N.add('ko', {
   "slack.create.paste": "설정이 채워지지 않았으면 매니페스트를 복사해 편집기에 붙여 넣으세요.",
   "slack.copy.yaml": "YAML 복사",
   "slack.copy.json": "JSON 복사",
+  "slack.pair.copy": "코드 복사",
+  "slack.pair.copied": "확인 코드를 복사했어요. 봇 DM 에 붙여 넣으세요",
   "slack.copied": "매니페스트를 복사했어요",
   "slack.tokens.title": "2. 토큰 두 개 붙여 넣기",
   "slack.tokens.desc": "봇 토큰은 OAuth & Permissions 의 Bot User OAuth Token, 앱 토큰은 Basic Information › App-Level Tokens 에서 connections:write 권한으로 만듭니다.",

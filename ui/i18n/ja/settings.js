@@ -182,6 +182,8 @@ I18N.add('ja', {
   "slack.create.paste": "設定が入力されていなければ、マニフェストをコピーしてエディターに貼り付けてください。",
   "slack.copy.yaml": "YAML をコピー",
   "slack.copy.json": "JSON をコピー",
+  "slack.pair.copy": "コードをコピー",
+  "slack.pair.copied": "確認コードをコピーしました。ボットへの DM に貼り付けてください",
   "slack.copied": "マニフェストをコピーしました",
   "slack.tokens.title": "2. トークンを 2 つ貼り付ける",
   "slack.tokens.desc": "ボットトークンは OAuth & Permissions の Bot User OAuth Token、アプリトークンは Basic Information › App-Level Tokens で connections:write 権限を付けて作成します。",

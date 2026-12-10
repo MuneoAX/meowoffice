@@ -182,6 +182,8 @@ I18N.add('en', {
   "slack.create.paste": "If the settings are not filled in, copy the manifest and paste it into the editor.",
   "slack.copy.yaml": "Copy YAML",
   "slack.copy.json": "Copy JSON",
+  "slack.pair.copy": "Copy code",
+  "slack.pair.copied": "Code copied. Paste it into a DM to the bot",
   "slack.copied": "Manifest copied",
   "slack.tokens.title": "2. Paste the two tokens",
   "slack.tokens.desc": "The bot token is the Bot User OAuth Token under OAuth & Permissions. Create the app token under Basic Information › App-Level Tokens with the connections:write scope.",
