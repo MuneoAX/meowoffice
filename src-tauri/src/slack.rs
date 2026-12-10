@@ -53,6 +53,9 @@ pub struct Link {
     /// 게시 이름에 쓰는 고양이 이름.
     #[serde(default)]
     pub name: String,
+    /// 슬랙에서 불러 상시 고양이 모습을 빌린 대화면 그 품종(사무실에도 같은 이름·품종으로 보인다). 빈 값 = 대화 자신의 고양이.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub breed: String,
 }
 
 /// 메모리에만 두는 스레드 사정(다시 켜면 비어서 시작).
@@ -1171,7 +1174,7 @@ pub fn link(rt: &Arc<Runner>, key: &str, channel: &str, name: &str) -> Result<()
     if let Some(s) = rt.sessions.lock().unwrap().get_mut(key) {
         // 채널은 스레드에 묶지 않고 채널 본문에서 대화한다(멘션과 같은 채널 모드). DM 만 인사 글의 스레드
         let thread = if channel.starts_with('D') { ts.clone() } else { String::new() };
-        s.slack = Some(Link { channel, thread_ts: thread, last_ts: ts, name });
+        s.slack = Some(Link { channel, thread_ts: thread, last_ts: ts, name, breed: String::new() });
     }
     rt.persist(key);
     Ok(())
@@ -1267,18 +1270,18 @@ fn summon(rt: &Arc<Runner>, ev: &Value, owner: &str, dm: bool) {
 /// 상시 고양이 설정(서비스·작업 폴더·승인 방식·이름)으로 새 대화를 만들고 슬랙에 잇는다(`thread_ts` 가 비면 채널 모드).
 /// 상시 고양이가 없으면 Ok(None).
 fn hire(rt: &Arc<Runner>, text: &str, channel: &str, thread_ts: &str) -> Result<Option<String>, String> {
-    let mut cats: Vec<_> = rt.sessions.lock().unwrap().values().filter_map(|s| Some((s.started_at.clone(), s.resident.as_ref()?.name.clone(), s.service, s.cwd.to_string_lossy().into_owned(), s.mode, s.trusted))).collect();
+    let mut cats: Vec<_> = rt.sessions.lock().unwrap().values().filter_map(|s| { let r = s.resident.as_ref()?; Some((s.started_at.clone(), r.name.clone(), s.service, s.cwd.to_string_lossy().into_owned(), s.mode, s.trusted, r.breed.clone())) }).collect();
     cats.sort_by(|a, b| a.0.cmp(&b.0)); // 고용한 순서
     let Some(i) = pick(&cats.iter().map(|c| c.1.as_str()).collect::<Vec<_>>(), text) else {
         log::debug!("슬랙 부르기: 상시 고양이 없음 → 안내");
         return Ok(None);
     };
     log::debug!("슬랙 부르기: 상시 고양이 {}명 중 {}번째", cats.len(), i + 1);
-    let (_, name, service, cwd, mode, trusted) = cats.swap_remove(i);
+    let (_, name, service, cwd, mode, trusted, breed) = cats.swap_remove(i);
     let key = rt.chat_new(service, &cwd, mode, true, false, None)?["key"].as_str().unwrap_or_default().to_string();
     if let Some(s) = rt.sessions.lock().unwrap().get_mut(&key) {
         s.trusted |= trusted; // 예약 임시 대화와 같은 규칙: 상시 고양이 대화의 신뢰를 물려받는다
-        s.slack = Some(Link { channel: channel.into(), thread_ts: thread_ts.into(), last_ts: String::new(), name });
+        s.slack = Some(Link { channel: channel.into(), thread_ts: thread_ts.into(), last_ts: String::new(), name, breed }); // 슬랙 이름과 사무실 모습이 같은 고양이로
     }
     rt.persist(&key);
     Ok(Some(key))
@@ -1724,7 +1727,7 @@ mod tests {
     use crate::runner::{ErrCode, ToolKind};
 
     fn link() -> Link {
-        Link { channel: "D1".into(), thread_ts: "100.000100".into(), last_ts: "100.000100".into(), name: "나비".into() }
+        Link { channel: "D1".into(), thread_ts: "100.000100".into(), last_ts: "100.000100".into(), name: "나비".into(), breed: String::new() }
     }
 
     /// 5.1 표: 연결 상태 전이.

@@ -1149,6 +1149,8 @@
     if (owner && owner !== key) return catName(owner); // 예약 실행 대화: 주인 고양이 이름
     const r = chatSeen.get(key) && chatSeen.get(key).resident;
     if (r && r.name) return r.name;
+    const lk = chatSeen.get(key) && chatSeen.get(key).look; // 슬랙에서 불러 상시 고양이 모습을 빌린 대화
+    if (lk && lk.name) return lk.name;
     const c = all.find((x) => x.id === key);
     return CatModel.breedName(c ? c.breed : breedFor(key));
   }
@@ -1182,6 +1184,7 @@
   function spawn(info) {
     if (all.some((c) => c.id === info.key)) return; // 아직 퇴근 중인 같은 세션: 나간 뒤 다시 내려온다(despawn 참고)
     if (info.resident && info.resident.breed) setCatPick(info.key, info.resident.breed); // 상시근로자는 고용 때 고른 품종 (다른 PC·지운 저장소에서도)
+    else if (info.look && info.look.breed) setCatPick(info.key, info.look.breed); // 슬랙에서 부른 대화: 빌린 상시 고양이 품종
     const cat = OfficeCat.create(scene, { id: info.key, breed: breedFor(info.key) });
     cat.provider = info.provider;
     cat.meshes.forEach((m) => { shadows.addShadowCaster(m); m.receiveShadows = true; });
@@ -1936,7 +1939,7 @@
       // 시작은 원래 세션 쪽(실행기가 등록한 시각이 아님), 마지막 갱신은 둘 중 늦은 쪽
       lastAt: (Date.parse(c.last_at) || 0) >= (Date.parse(p.lastAt) || 0) ? c.last_at || p.lastAt || '' : p.lastAt, startedAt: p.startedAt || c.started_at || '',
       open: p.open || (c.key.startsWith('L:') ? { kind: 'local', id: c.key.slice(2), cwd: c.cwd || '', active: false } : null),
-      resident: c.resident || null,
+      resident: c.resident || null, look: c.look || null,
     };
   }
   /**

@@ -1691,6 +1691,8 @@ impl Runner {
                     "key": s.key, "service": s.service, "provider": s.service.provider(), "state": s.state,
                     "cwd": s.cwd.to_string_lossy(), "project": project_of(&s.cwd), "title": s.title,
                     "busy": busy, "started_at": s.started_at, "last_at": s.last_at, "resident": resident, "slack": s.slack.is_some(),
+                    // 슬랙에서 불러 상시 고양이 모습을 빌린 대화: 사무실도 그 이름·품종으로
+                    "look": s.slack.as_ref().filter(|l| !l.breed.is_empty()).map(|l| json!({ "name": l.name, "breed": l.breed })),
                 })
             })
             .collect()
@@ -2694,7 +2696,7 @@ mod tests {
     #[test]
     fn slack_link_follows_session() {
         let rt = Runner::new();
-        let link = slack::Link { channel: "C1".into(), thread_ts: "1.1".into(), last_ts: "1.1".into(), name: "나비".into() };
+        let link = slack::Link { channel: "C1".into(), thread_ts: "1.1".into(), last_ts: "1.1".into(), name: "나비".into(), breed: String::new() };
         let plain = Session::new(Service::Claude, "plain", PathBuf::from("."), true, Mode::Ask, String::new(), true);
         let mut s = Session::new(Service::Antigravity, "tmp-1", PathBuf::from("."), true, Mode::Ask, String::new(), true);
         s.slack = Some(link.clone());
@@ -2714,7 +2716,7 @@ mod tests {
         assert_eq!(rt.slack_find("C2", "1.1"), None, "다른 PC 세션의 스레드");
         // 채널 모드(스레드 없음) 대화는 그 채널의 스레드 밖 글로 찾는다
         let mut ch = Session::new(Service::Claude, "ch", PathBuf::from("."), true, Mode::Ask, String::new(), true);
-        ch.slack = Some(slack::Link { channel: "C1".into(), thread_ts: String::new(), last_ts: String::new(), name: "나비".into() });
+        ch.slack = Some(slack::Link { channel: "C1".into(), thread_ts: String::new(), last_ts: String::new(), name: "나비".into(), breed: String::new() });
         let ch_key = ch.key.clone();
         rt.sessions.lock().unwrap().insert(ch_key.clone(), ch);
         assert_eq!(rt.slack_find("C1", ""), Some(ch_key));
