@@ -475,6 +475,7 @@ I18N.add('ja', {
   'chat.new.slack_need': 'Slack を接続 ›',
   'chat.new.slack_need_note': 'Slack を接続するとスレッドでも会話できます。',
   'chat.new.slack_public': 'チャンネルの全員が会話を見て、誰でもこの猫に話しかけられます。承認は自分だけが行います。',
+  'chat.new.slack_pick': 'チャンネルを選んでください',
   'chat.new.slack_nochan': 'ボットが参加しているチャンネルがありません。Slack のチャンネルで /invite @Meowffice と入力して先に招待してください。',
   'chat.new.slack_loading': 'チャンネルを読み込み中…',
   'chat.new.slack_noowner': 'DM は所有者の確認が済んでから使えます。設定 › 連携 › Slack でコードを送ってください。',

@@ -448,7 +448,27 @@ fn bot() -> Option<String> {
 
 /// 지금 연결 사정(설정 화면용).
 pub fn status() -> Status {
-    hub().st.lock().unwrap().clone()
+    let mut s = hub().st.lock().unwrap().clone();
+    // 주인은 다른 실행(개발 빌드·다시 정하기 전의 다른 창)이 설정 파일에 정했을 수 있다 — 비어 있는 동안은 파일을 다시 본다
+    if s.owner.is_empty() && s.tokens {
+        let owner = config::load().config.slack_owner;
+        if !owner.is_empty() {
+            log::debug!("슬랙 주인: 설정 파일에서 다시 읽음 → 확인 코드 대기 끝");
+            set(|st| {
+                st.owner = owner.clone();
+                st.pair = None;
+            });
+            s.owner = owner;
+            s.pair = None;
+        }
+    }
+    s
+}
+
+/// 주인 확인 코드처럼 보이는 글(숫자 6자리).
+pub fn looks_code(text: &str) -> bool {
+    let t = text.trim();
+    t.len() == 6 && t.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// 연결 사정을 고치고, 바뀌었으면 화면에 알린다(`slack` 이벤트).
@@ -702,6 +722,12 @@ fn pump(ws: &mut Ws, rt: &Arc<Runner>, seen: u64, sm: &mut ConnSm) -> Option<Con
             }
             Env::Disconnect { link_disabled } => return Some(if link_disabled { ConnEv::LinkDisabled } else { ConnEv::Refresh }),
             Env::Event { id, kind, event } => {
+                // 같은 슬랙 앱을 PC 여러 대가 쓰면 글은 한 곳에만 온다. 코드를 기다리지 않는 PC 로 온 확인 코드 DM 은 ack 하지 않아
+                // 슬랙이 몇 초 뒤 다른 연결로 다시 보내게 한다(0단계 실측). 보통 글은 그대로 ack(늘 거절하면 슬랙이 연결을 문제로 본다)
+                if kind == "events_api" && event["type"] == "message" && event["channel_type"] == "im" && event["bot_id"].is_null() && looks_code(event["text"].as_str().unwrap_or("")) && status().pair.is_none() {
+                    log::debug!("슬랙 확인 코드 꼴 DM: 이 PC 는 기다리는 코드 없음 → ack 안 함(다른 연결로 다시 감)");
+                    continue;
+                }
                 if ws.send(tungstenite::Message::text(json!({ "envelope_id": id }).to_string())).is_err() {
                     return Some(ConnEv::NetErr);
                 }
@@ -1442,6 +1468,15 @@ mod tests {
     }
 
     /// 5.4: 버튼 누름 — 다른 PC 스레드·주인 아님·옛 버튼·수락/거절.
+    #[test]
+    fn code_shape() {
+        assert!(looks_code(" 001100
+"));
+        assert!(!looks_code("00110"));
+        assert!(!looks_code("코드 001100"));
+        assert!(!looks_code("０01100"));
+    }
+
     #[test]
     fn button_press() {
         let p = |user: &str, value: &str, act: &str| json!({ "type": "block_actions", "user": { "id": user }, "actions": [{ "action_id": act, "value": value }] });

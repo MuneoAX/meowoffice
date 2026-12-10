@@ -3955,11 +3955,22 @@ fn place(win: &WebviewWindow, at: Option<PhysicalPosition<f64>>) {
             y = wy + gap;
         }
     }
-    log::debug!("창 배치 {}: 모니터 {:?}(배율 {}) 작업 영역 {wx},{wy} {ww}x{wh} → {x},{y}", win.label(), m.name(), m.scale_factor());
+    debug_once(format!("창 배치 {}: 모니터 {:?}(배율 {}) 작업 영역 {wx},{wy} {ww}x{wh} → {x},{y}", win.label(), m.name(), m.scale_factor()));
     if cfg!(target_os = "macos") {
         let _ = win.set_position(tauri::LogicalPosition::new(x, y));
     } else {
         let _ = win.set_position(PhysicalPosition::new(x as i32, y as i32));
+    }
+}
+
+/// 창 배치 로그: 알림 창이 크기를 고칠 때마다 1ms 안에 여러 번 불려(맥 실측 하루 1천 줄) 직전과 같은 줄은 다시 남기지 않는다.
+fn debug_once(line: String) {
+    static LAST: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let mut last = LAST.lock().unwrap();
+    if !last.contains(&line) {
+        log::debug!("{line}");
+        last.insert(0, line);
+        last.truncate(4); // 창·커서 줄이 번갈아 와도 걸러지게
     }
 }
 
@@ -3977,7 +3988,7 @@ fn cursor_monitor(win: &WebviewWindow) -> Option<tauri::Monitor> {
     let p = win.cursor_position().ok()?;
     let f = win.primary_monitor().ok()??.scale_factor();
     let m = win.monitor_from_point(p.x / f, p.y / f).ok()?;
-    log::debug!("커서 모니터: 커서 {:.0},{:.0}pt → {:?}", p.x / f, p.y / f, m.as_ref().map(|m| m.name()));
+    debug_once(format!("커서 모니터: 커서 {:.0},{:.0}pt → {:?}", p.x / f, p.y / f, m.as_ref().map(|m| m.name())));
     m
 }
 

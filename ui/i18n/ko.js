@@ -475,6 +475,7 @@ I18N.add('ko', {
   'chat.new.slack_need': '슬랙 연결하기 ›',
   'chat.new.slack_need_note': '슬랙을 연결하면 스레드에서도 대화할 수 있어요.',
   'chat.new.slack_public': '채널 사람 모두가 대화 내용을 보고, 누구나 이 고양이에게 말을 걸 수 있어요. 결재는 나만 합니다.',
+  'chat.new.slack_pick': '채널을 골라 주세요',
   'chat.new.slack_nochan': '봇이 들어가 있는 채널이 없어요. 슬랙 채널에서 /invite @Meowffice 로 먼저 초대해 주세요.',
   'chat.new.slack_loading': '채널을 불러오는 중…',
   'chat.new.slack_noowner': 'DM 은 주인 확인을 마쳐야 쓸 수 있어요. 설정 › 연동 › Slack 에서 코드를 보내 주세요.',

@@ -473,6 +473,7 @@ I18N.add('en', {
   'chat.new.slack_need': 'Connect Slack ›',
   'chat.new.slack_need_note': 'Connect Slack to talk in threads too.',
   'chat.new.slack_public': 'Everyone in the channel sees the conversation and can message this cat. Only you approve.',
+  'chat.new.slack_pick': 'Choose a channel',
   'chat.new.slack_nochan': 'The bot is not in any channel. Invite it first with /invite @Meowffice in a Slack channel.',
   'chat.new.slack_loading': 'Loading channels…',
   'chat.new.slack_noowner': 'DMs need the owner to be confirmed. Send the code in Settings › Integrations › Slack.',

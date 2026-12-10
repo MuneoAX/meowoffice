@@ -1172,7 +1172,7 @@ const OfficeChat = (() => {
           const b = el('button', 'chat-mode' + (st.slack === k ? ' on' : ''), tr('chat.new.slack_' + k)); b.type = 'button';
           b.addEventListener('click', () => {
             st.slack = k; paint();
-            if (k === 'ch' && !st.chans) o.invoke('slack_channels').then((v) => { st.chans = v || []; }, (e) => { bad('channels', e); st.chans = []; }).then(() => { st.slackCh = st.chans[0] ? st.chans[0].id : ''; if (modal === mine && !st.busy) paint(); });
+            if (k === 'ch' && !st.chans) o.invoke('slack_channels').then((v) => { st.chans = v || []; }, (e) => { bad('channels', e); st.chans = []; }).then(() => { let last = ''; try { last = localStorage.getItem('chat.slackCh') || ''; } catch (e) {} st.slackCh = st.chans.some((c) => c.id === last) ? last : ''; /* 업무 채널이 기본으로 잡히지 않게: 마지막에 쓴 채널만 기억 */ if (modal === mine && !st.busy) paint(); });
           });
           sl.appendChild(b);
         }
@@ -1181,8 +1181,9 @@ const OfficeChat = (() => {
         if (st.slack === 'ch' && st.chans && st.chans.length) {
           const sel = el('select', 'chat-ta chat-in');
           for (const c of st.chans) { const op = el('option', '', '#' + c.name); op.value = c.id; sel.appendChild(op); }
+          if (!st.slackCh) { const op = el('option', '', tr('chat.new.slack_pick')); op.value = ''; op.disabled = true; sel.prepend(op); }
           sel.value = st.slackCh;
-          sel.addEventListener('change', () => { st.slackCh = sel.value; });
+          sel.addEventListener('change', () => { st.slackCh = sel.value; try { localStorage.setItem('chat.slackCh', sel.value); } catch (e) {} });
           card.appendChild(sel);
           card.appendChild(el('div', 'chat-ban warn', tr('chat.new.slack_public')));
         } else if (st.slack === 'ch') card.appendChild(el('div', 'chat-svc-n', tr(st.chans ? 'chat.new.slack_nochan' : 'chat.new.slack_loading')));
