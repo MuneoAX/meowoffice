@@ -1102,7 +1102,7 @@ const MeowSettings = (() => {
         const state = st.state === "auth_failed" ? note(t("slack.state.auth")) : !live ? note(t("slack.state.retry")) : st.multi ? note(t("slack.multi")) : "";
         const owner = st.owner
           ? row("shield-check", t("slack.owner.title"), t("slack.owner.desc", { name: st.owner_name || st.owner }), btn("pair", t("slack.owner.redo")))
-          : row("shield-check", t("slack.pair.title"), t("slack.pair.desc"));
+          : row("shield-check", t("slack.pair.title"), t("slack.pair.desc", { bot: st.bot || "Meowffice" }));
         const code = st.pair ? `<div class="slack-code" aria-label="${escapeHtml(st.pair)}"><span>${escapeHtml(st.pair)}</span><button type="button" class="slack-copy" data-slack="copycode" title="${escapeHtml(t("slack.pair.copy"))}" aria-label="${escapeHtml(t("slack.pair.copy"))}"><i class="ic ic-copy"></i></button></div>` : st.owner ? "" : `<div class="slack-sub"><small>${escapeHtml(t("slack.pair.wait"))}</small></div>`;
         html = `<div class="set-card">${pill}${state}${owner}${code}</div>
           <div class="slack-btns slack-foot">${btn("edit", t("slack.tokens.change"))}${btn("disconnect", t("slack.disconnect"), "btn-ghost btn-sm")}</div>`;

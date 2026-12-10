@@ -196,7 +196,7 @@ I18N.add('en', {
   "slack.token.network": "Could not reach Slack. Check your internet connection.",
   "slack.token.save_fail": "Could not save the tokens.",
   "slack.pair.title": "3. Confirm the owner",
-  "slack.pair.desc": "In Slack, send the code below to the Meowffice bot as a DM. The sender becomes the session owner.",
+  "slack.pair.desc": "In Slack, send the code below to the {bot} bot as a DM. The sender becomes the session owner.",
   "slack.pair.wait": "The code appears once Slack is connected.",
   "slack.owner.title": "Session owner",
   "slack.owner.desc": "{name}. Only the owner can use DM threads and approvals.",

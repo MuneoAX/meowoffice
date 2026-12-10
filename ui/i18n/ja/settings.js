@@ -196,7 +196,7 @@ I18N.add('ja', {
   "slack.token.network": "Slack に接続できませんでした。インターネット接続を確認してください。",
   "slack.token.save_fail": "トークンを保存できませんでした。",
   "slack.pair.title": "3. 所有者の確認",
-  "slack.pair.desc": "Slack で Meowffice ボットに下のコードを DM で送ってください。送った人がセッションの所有者になります。",
+  "slack.pair.desc": "Slack で {bot} ボットに下のコードを DM で送ってください。送った人がセッションの所有者になります。",
   "slack.pair.wait": "Slack に接続するとコードが表示されます。",
   "slack.owner.title": "セッションの所有者",
   "slack.owner.desc": "{name} さん。DM スレッドと承認は所有者だけが使えます。",

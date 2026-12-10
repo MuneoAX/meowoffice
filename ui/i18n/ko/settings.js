@@ -196,7 +196,7 @@ I18N.add('ko', {
   "slack.token.network": "슬랙에 닿지 못했어요. 인터넷 연결을 확인해 주세요.",
   "slack.token.save_fail": "토큰을 저장하지 못했어요.",
   "slack.pair.title": "3. 주인 확인",
-  "slack.pair.desc": "슬랙에서 Meowffice 봇에게 아래 코드를 DM 으로 보내 주세요. 보낸 사람이 세션 주인이 됩니다.",
+  "slack.pair.desc": "슬랙에서 {bot} 봇에게 아래 코드를 DM 으로 보내 주세요. 보낸 사람이 세션 주인이 됩니다.",
   "slack.pair.wait": "슬랙에 연결되면 코드가 나와요.",
   "slack.owner.title": "세션 주인",
   "slack.owner.desc": "{name} 님. DM 스레드와 결재는 주인만 쓸 수 있어요.",
