@@ -1545,6 +1545,7 @@
         busy: LIVE ? a.liveBusy : a.what === 'work',
         startedAt: a.info && a.info.startedAt, lastAt: a.info && a.info.lastAt,
         open: (a.info && a.info.open) || null,
+        slack: !!(chatSeen.get(a.cat.id) && chatSeen.get(a.cat.id).slack),
       })),
     });
   }

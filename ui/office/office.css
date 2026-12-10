@@ -240,6 +240,9 @@ html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; }
 .cat-s { font-size: 11.5px; color: var(--sub); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chip { flex: none; font-size: 11px; font-weight: 700; padding: 4px 9px; border-radius: 10px; background: rgba(31, 36, 48, 0.06); color: #59607a; }
 .chip.busy { background: var(--pri-soft); color: var(--pri); } .chip.perm, .chip.err { background: #fdeceb; color: #d1453c; }
+/* 업무 현황: 슬랙과 이어진 고양이 표시 (제목 앞 작은 칩) */
+.chip.slk { display: inline-flex; align-items: center; gap: 3px; margin-right: 6px; padding: 1px 6px; font-size: 10px; vertical-align: 1px; }
+.chip.slk img { width: 10px; height: 10px; }
 .chip.wait { background: #fff4df; color: #c27c12; } .chip.done { background: #e6f6ee; color: #2f9a63; } .chip.off { background: rgba(31, 36, 48, 0.05); color: #9aa0b0; }
 /* 최근 알림 */
 .al-row { padding: 10px 0; border-top: 1px solid var(--line); }

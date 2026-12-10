@@ -32,6 +32,7 @@
  * @property {string} [startedAt] 시작 시각(ISO)
  * @property {string} [lastAt] 마지막 활동(ISO)
  * @property {PanelOpen} [open] 세션 열기 지시
+ * @property {boolean} [slack] 슬랙과 이어진 대화(업무 현황에 슬랙 칩)
  */
 /**
  * @typedef {Object} PanelPlan
@@ -1057,7 +1058,7 @@ const OfficePanel = (() => {
       const [dtxt, dcls] = status(c);
       return `<div class="cat-row ${c.id === selected ? 'on' : ''}" data-cat="${esc(c.id)}" title="${t('panel.row.goto')}">
         <span class="coin-logo" title="${ptxt}">${logo(c.provider)}</span>
-        <div class="cat-m"><div class="cat-t">${esc(c.title || c.project || c.name)}</div>
+        <div class="cat-m"><div class="cat-t">${c.slack ? '<span class="chip slk"><img src="models/logos/slack.svg" alt="">Slack</span>' : ''}${esc(c.title || c.project || c.name)}</div>
         <div class="cat-s">${esc(c.breed || c.name)}${c.level ? ` · Lv.${c.level.level}` : ''}${c.project && c.title ? ' · ' + esc(c.project) : ''}</div></div>
         <span class="chip ${dcls}">${esc(dtxt)}</span>${c.open ? `<button class="row-open" data-open-cat="${esc(c.id)}" title="${t('panel.row.open')}">${OPEN_IC}</button>` : ''}</div>`;
     }).join('');

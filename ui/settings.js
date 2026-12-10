@@ -1087,7 +1087,8 @@ const MeowSettings = (() => {
       let html;
       if (!st.tokens || slackEdit) {
         html = `<div class="set-card">${pill}${row("plug", t("slack.create.title"), t("slack.create.desc"), btn("create", t("slack.create.btn"), "btn-primary"))}
-            <div class="slack-form"><input class="input" id="in-slack-name" maxlength="35" autocomplete="off" spellcheck="false" placeholder="${escapeHtml(t("slack.create.name"))}" /><small>${escapeHtml(t("slack.create.name_note"))}</small></div>
+            <div class="slack-form"><input class="input" id="in-slack-name" maxlength="35" autocomplete="off" spellcheck="false" placeholder="${escapeHtml(t("slack.create.name"))}" /></div>
+            <div class="slack-sub"><small>${escapeHtml(t("slack.create.name_note"))}</small></div>
             <div class="slack-sub"><small>${escapeHtml(t("slack.create.paste"))}</small><span class="slack-btns">${btn("yaml", t("slack.copy.yaml"))}${btn("json", t("slack.copy.json"))}</span></div></div>
           <div class="set-card">${row("key", t("slack.tokens.title"), t("slack.tokens.desc"), btn("tokens", t("slack.tokens.open")))}
             <div class="slack-form">

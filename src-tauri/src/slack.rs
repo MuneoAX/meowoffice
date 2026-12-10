@@ -818,7 +818,17 @@ fn run_sender() {
                 std::thread::sleep(Duration::from_secs(wait));
                 continue;
             }
-            Err(ApiErr::Other(_)) => 1,
+            Err(ApiErr::Other(ref code)) => {
+                // 채널·스레드가 사라졌으면 그 채널에 이어진 대화의 연동을 끊는다(계속 실패하며 쌓이지 않게)
+                let ch = match &job {
+                    Out::Say { channel, .. } | Out::Status { channel, .. } | Out::Ask { channel, .. } | Out::Files { channel, .. } => Some(channel.clone()),
+                    _ => None,
+                };
+                if let (true, Some(ch), Some(app)) = (GONE.contains(&code.as_str()), ch, h.app.get()) {
+                    drop_links(&rt(app), code, |x| x.channel == ch);
+                }
+                1
+            }
         };
         if !matches!(r, Err(ApiErr::Rate(_))) {
             if let Out::Status { channel, thread_ts, step: Step::Last, .. } = &job {
@@ -1060,6 +1070,9 @@ pub fn save_tokens(a: &str, b: &str) -> Result<(), String> {
         // 다른 워크스페이스의 토큰이면 주인을 다시 정해야 한다(사용자 id 는 워크스페이스마다 다르다)
         if c.slack_team != team {
             c.slack_owner.clear();
+            if let Some(app) = hub().app.get().filter(|_| !c.slack_team.is_empty()) {
+                drop_links(&rt(app), "다른 워크스페이스 토큰", |_| true); // 채널·스레드 id 는 워크스페이스마다 달라 이어 쓸 수 없다
+            }
         }
         c.slack_team = team;
         config::set_slack_tokens(c, bot_tok, app_tok)
@@ -1224,6 +1237,28 @@ pub fn unlink(rt: &Arc<Runner>, key: &str) {
     }
     rt.persist(key);
 }
+
+/// 슬랙 쪽에서 사라졌거나 닿지 않는 연결을 끊는다(채널 삭제·보관, 봇이 빠짐, 스레드 삭제, 다른 워크스페이스·앱의 토큰).
+/// 인사 글은 올리지 않는다(올릴 수 없다). 대화는 그대로 남고 데스크톱에서 이어서 쓸 수 있다.
+fn drop_links(rt: &Arc<Runner>, why: &str, pick: impl Fn(&Link) -> bool) {
+    let mut g = rt.sessions.lock().unwrap();
+    let keys: Vec<String> = g.values().filter(|s| s.slack.as_ref().is_some_and(&pick)).map(|s| s.key.clone()).collect();
+    for k in &keys {
+        if let Some(s) = g.get_mut(k) {
+            s.slack = None;
+            s.slack_live = Live::default();
+            rt.emit_in(s, AgentEvent::Notice { code: "slack_thread".into() });
+        }
+    }
+    drop(g);
+    log::info!("슬랙 연동 자동 끊음: {} · 대화 {}개", why, keys.len());
+    for k in &keys {
+        rt.persist(k);
+    }
+}
+
+/// 이 오류면 그 채널(스레드)은 다시 닿을 수 없다.
+const GONE: &[&str] = &["channel_not_found", "not_in_channel", "thread_not_found", "is_archived"];
 
 /// 소켓으로 온 메시지 이벤트: 주인 확인 코드면 주인을 정하고, 이 PC 세션의 스레드 답글이면 세션에 넣는다.
 /// 이 PC 세션의 스레드가 아니면 버린다(다른 PC 의 세션일 수 있다 — 그 PC 가 `catch_up` 으로 읽는다).
@@ -1662,21 +1697,22 @@ pub fn catch_up(rt: &Arc<Runner>, key: &str) {
     };
     let oldest = if l.last_ts.is_empty() { &l.thread_ts } else { &l.last_ts };
     let r = api(&tok, "conversations.replies", &[("channel", &l.channel), ("ts", &l.thread_ts), ("oldest", oldest), ("limit", "100")]);
+    let x = match r {
+        Ok(x) => x,
+        // 스레드·채널이 사라졌으면 연동을 끊는다(대화는 남는다)
+        Err(ApiErr::Other(code)) if GONE.contains(&code.as_str()) => return drop_links(rt, &code, |x| x.channel == l.channel && x.thread_ts == l.thread_ts),
+        Err(_) => return,
+    };
     let owner = status().owner;
     let mut g = rt.sessions.lock().unwrap();
     let Some(s) = g.get_mut(key) else { return };
     let Some(l) = s.slack.clone() else { return }; // 읽는 사이 실시간으로 받은 글이 있으면 last_ts 가 올라가 있다
     let v = &mut s.slack_live;
-    let (found, lost) = match r {
-        Ok(x) => {
-            // 파일은 실시간으로 받은 글만 내려받는다 — 여기서는 글만(파일만 있던 글은 뺀다)
-            let msgs: Vec<&Value> = x["messages"].as_array().into_iter().flatten().filter(|m| accept(m, &l, &owner).is_some_and(|a| !a.1.is_empty())).collect();
-            v.guest |= msgs.iter().any(|m| is_guest(m, &owner));
-            (msgs.into_iter().filter_map(|m| accept(m, &l, &owner)).filter(|m| !v.queue.iter().any(|q| q.0 == m.0)).collect(), false)
-        }
-        Err(ApiErr::Other(code)) if ["channel_not_found", "not_in_channel", "thread_not_found", "is_archived"].contains(&code.as_str()) => (Vec::new(), true),
-        Err(_) => return,
-    };
+    // 파일은 실시간으로 받은 글만 내려받는다 — 여기서는 글만(파일만 있던 글은 뺀다)
+    let msgs: Vec<&Value> = x["messages"].as_array().into_iter().flatten().filter(|m| accept(m, &l, &owner).is_some_and(|a| !a.1.is_empty())).collect();
+    v.guest |= msgs.iter().any(|m| is_guest(m, &owner));
+    let found: Vec<_> = msgs.into_iter().filter_map(|m| accept(m, &l, &owner)).filter(|m| !v.queue.iter().any(|q| q.0 == m.0)).collect();
+    let lost = false;
     log::debug!("슬랙 밀린 글 확인: {}개, 스레드 닿음 {}", found.len(), !lost);
     if found == v.missed && lost == v.lost {
         return;
