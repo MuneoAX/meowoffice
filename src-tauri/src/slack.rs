@@ -582,8 +582,6 @@ pub struct Status {
     /// 봇 사용자 id(멘션 글에서 `<@봇id>` 를 지울 때).
     #[serde(skip)]
     bot_user: String,
-    /// 슬랙 앱 봇의 보이는 이름(앱 설정에서 바꾼 이름) — 고양이 글의 머리말.
-    bot_name: String,
     pub owner: String,
     pub owner_name: String,
     /// 같은 슬랙 앱이 다른 곳(PC)에서도 연결돼 있음.
@@ -737,14 +735,12 @@ fn api(token: &str, method: &str, form: &[(&str, &str)]) -> Result<Value, ApiErr
     r
 }
 
-/// 글 하나를 올린다(게시 이름 `[Meowffice] <고양이 이름>`, 링크 미리보기 끔). `blocks` 가 비지 않으면 Block Kit(그때 `text` 는 알림용). 반환: (채널 id, 글 ts).
+/// 글 하나를 올린다(게시 이름 = 고양이 이름, 링크 미리보기 끔). `blocks` 가 비지 않으면 Block Kit(그때 `text` 는 알림용). 반환: (채널 id, 글 ts).
 fn post(token: &str, channel: &str, thread_ts: &str, name: &str, text: &str, md: bool, blocks: &str) -> Result<(String, String), ApiErr> {
-    // 게시 이름: 고양이 글은 "[슬랙 앱 봇 이름] 고양이 이름", 그 밖(안내 글)은 이름을 바꾸지 않아 슬랙 앱에 정한 이름·아이콘 그대로
-    let app = { let b = hub().st.lock().unwrap().bot_name.clone(); if b.is_empty() { "Meowffice".to_string() } else { b } };
-    let user = format!("[{app}] {name}");
+    // 게시 이름: 고양이 글은 고양이 이름만(머리말은 헷갈린다 — 사용자 결정, 슬랙이 '앱' 배지를 붙인다), 안내 글은 슬랙 앱에 정한 이름·아이콘 그대로
     let mut form = vec![("channel", channel), ("unfurl_links", "false"), ("unfurl_media", "false")];
     if !name.is_empty() {
-        form.extend([("username", user.as_str()), ("icon_emoji", ":cat:")]);
+        form.extend([("username", name), ("icon_emoji", ":cat:")]);
     }
     form.push((if md { "markdown_text" } else { "text" }, text));
     if !blocks.is_empty() {
@@ -854,12 +850,10 @@ fn open(bot_tok: &str, app_tok: &str) -> Result<Ws, ConnEv> {
     let url = api(app_tok, "apps.connections.open", &[]).map_err(ev)?["url"].as_str().unwrap_or("").to_string();
     let owner = status().owner;
     let owner_name = if owner.is_empty() { String::new() } else { user_name(bot_tok, &owner) };
-    let bot_name = user_name(bot_tok, me["user_id"].as_str().unwrap_or(""));
     set(|s| {
         s.team = me["team"].as_str().unwrap_or("").into();
         s.url = me["url"].as_str().unwrap_or("").into();
         s.bot_user = me["user_id"].as_str().unwrap_or("").into();
-        s.bot_name = bot_name;
         s.owner_name = owner_name;
     });
     let net = |what: &str| {
