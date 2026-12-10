@@ -576,6 +576,8 @@ pub struct Status {
     /// 개발 빌드라 이번 실행에서는 아직 연결하지 않음.
     pub hold: bool,
     pub team: String,
+    /// 연결된 슬랙 앱 봇의 보이는 이름과 @이름(여러 사람이 각자 앱을 쓸 때 어느 앱인지 알아보게).
+    pub bot: String,
     /// 워크스페이스 주소(`https://이름.slack.com/`) — 스레드 열기 링크용.
     #[serde(skip)]
     url: String,
@@ -850,7 +852,11 @@ fn open(bot_tok: &str, app_tok: &str) -> Result<Ws, ConnEv> {
     let url = api(app_tok, "apps.connections.open", &[]).map_err(ev)?["url"].as_str().unwrap_or("").to_string();
     let owner = status().owner;
     let owner_name = if owner.is_empty() { String::new() } else { user_name(bot_tok, &owner) };
+    let shown = user_name(bot_tok, me["user_id"].as_str().unwrap_or(""));
+    let handle = me["user"].as_str().unwrap_or("");
+    let bot = if shown.is_empty() || shown == handle { format!("@{handle}") } else { format!("{shown} (@{handle})") };
     set(|s| {
+        s.bot = bot;
         s.team = me["team"].as_str().unwrap_or("").into();
         s.url = me["url"].as_str().unwrap_or("").into();
         s.bot_user = me["user_id"].as_str().unwrap_or("").into();
@@ -1075,7 +1081,7 @@ pub fn save_tokens(a: &str, b: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// 연결을 끊고 토큰·주인을 지운다(세션의 스레드 연결은 남는다 — 다시 연결하면 이어진다).
+/// 연결을 끊고 토큰·주인을 지우고, 고양이들의 슬랙 연동도 끊는다(대화는 남는다).
 pub fn disconnect() -> Result<(), String> {
     edit_config(|c| {
         c.slack_owner.clear();
@@ -1083,6 +1089,10 @@ pub fn disconnect() -> Result<(), String> {
         config::set_slack_tokens(c, "", "")
     })?;
     log::info!("슬랙 연결 끊음(토큰 삭제)");
+    // 이어져 있던 고양이들의 연동도 함께 끊는다(다시 연결하는 앱·워크스페이스가 다르면 이어 쓸 수 없다)
+    if let Some(app) = hub().app.get() {
+        drop_links(&rt(app), "연결 끊기", |_| true);
+    }
     reload(None);
     Ok(())
 }
@@ -1116,14 +1126,16 @@ pub fn channels() -> Result<Value, String> {
 }
 
 /// 슬랙 앱 매니페스트(권한·이벤트·Socket Mode 를 다 채움). 나중에 권한을 더하면 다시 설치해야 하므로 결재 버튼(3단계) 몫까지 넣는다.
-/// `name` = 앱·봇 이름(빈 값이면 Meowffice). 한 워크스페이스에 여러 사람이 각자 앱을 만들면 멘션할 때 구별되게 사람마다 다른 이름을 쓴다.
-fn manifest(name: &str) -> Value {
+/// `name` = 앱 이름, `bot` = 봇 이름(@멘션에 보이는 이름, 비면 앱 이름). 둘 다 비면 Meowffice.
+/// 한 워크스페이스에 여러 사람이 각자 앱을 만들면 구별되게 사람마다 다른 이름을 쓴다.
+fn manifest(name: &str, bot: &str) -> Value {
     let name = match name.trim() { "" => "Meowffice", n => n };
+    let bot = match bot.trim() { "" => name, b => b };
     json!({
         "display_information": { "name": name },
         "features": {
             "app_home": { "messages_tab_enabled": true, "messages_tab_read_only_enabled": false },
-            "bot_user": { "display_name": name, "always_online": true } // 소켓 모드 봇은 이걸 켜야 슬랙에 온라인으로 보인다
+            "bot_user": { "display_name": bot, "always_online": true } // 소켓 모드 봇은 이걸 켜야 슬랙에 온라인으로 보인다
         },
         "oauth_config": { "scopes": { "bot": ["chat:write", "chat:write.customize", "im:history", "im:write", "app_mentions:read", "channels:history", "groups:history", "channels:read", "groups:read", "users:read", "files:read", "files:write"] } },
         "settings": {
@@ -1158,20 +1170,20 @@ fn yaml(v: &Value, pad: usize, out: &mut String) {
 }
 
 /// 매니페스트 글: `json` 이면 JSON, 아니면 YAML(슬랙의 'Paste a manifest' 편집기는 둘 다 받는다).
-pub fn manifest_text(json: bool, name: &str) -> String {
+pub fn manifest_text(json: bool, name: &str, bot: &str) -> String {
     if json {
-        return serde_json::to_string_pretty(&manifest(name)).unwrap_or_default();
+        return serde_json::to_string_pretty(&manifest(name, bot)).unwrap_or_default();
     }
     let mut out = String::new();
-    yaml(&manifest(name), 0, &mut out);
+    yaml(&manifest(name, bot), 0, &mut out);
     out
 }
 
 /// 열 주소: `create` = 매니페스트가 채워진 슬랙 앱 만들기, `tokens` = 내 슬랙 앱 목록(토큰 만드는 곳), 그 밖 = 그 세션(열쇠)의 스레드.
-pub fn link_url(rt: &Arc<Runner>, what: &str, name: &str) -> Option<String> {
+pub fn link_url(rt: &Arc<Runner>, what: &str, name: &str, bot: &str) -> Option<String> {
     match what {
         "create" => {
-            let enc: String = manifest_text(false, name).bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+            let enc: String = manifest_text(false, name, bot).bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
             Some(format!("https://api.slack.com/apps?new_app=1&manifest_yaml={enc}"))
         }
         "tokens" => Some("https://api.slack.com/apps".into()),
@@ -1788,14 +1800,14 @@ pub async fn slack_channels() -> Result<Value, String> {
 
 /// 매니페스트 글(복사용).
 #[tauri::command]
-pub fn slack_manifest(json: bool, name: Option<String>) -> String {
-    manifest_text(json, name.as_deref().unwrap_or(""))
+pub fn slack_manifest(json: bool, name: Option<String>, bot: Option<String>) -> String {
+    manifest_text(json, name.as_deref().unwrap_or(""), bot.as_deref().unwrap_or(""))
 }
 
 /// 브라우저로 연다: `create`(슬랙 앱 만들기)·`tokens`(내 슬랙 앱)·세션 열쇠(그 스레드). 주소는 여기서만 만든다.
 #[tauri::command]
-pub fn slack_open(app: AppHandle, what: String, name: Option<String>) -> Result<(), String> {
-    crate::open_link(&link_url(&rt(&app), &what, name.as_deref().unwrap_or("")).ok_or("not_found")?)
+pub fn slack_open(app: AppHandle, what: String, name: Option<String>, bot: Option<String>) -> Result<(), String> {
+    crate::open_link(&link_url(&rt(&app), &what, name.as_deref().unwrap_or(""), bot.as_deref().unwrap_or("")).ok_or("not_found")?)
 }
 
 /// 대화에 슬랙 스레드를 열어 잇는다(`channel` 이 비면 주인과의 DM, `name` = 게시 이름에 쓸 고양이 이름).
@@ -2120,9 +2132,11 @@ mod tests {
 
     #[test]
     fn manifest_has_both_forms() {
-        let y = manifest_text(false, "");
+        let y = manifest_text(false, "", "");
         assert!(y.contains("socket_mode_enabled: true\n") && y.contains("      - chat:write.customize\n") && y.contains("      - files:read\n") && y.contains("      - files:write\n") && y.contains("  interactivity:\n    is_enabled: true\n"));
-        assert_eq!(serde_json::from_str::<Value>(&manifest_text(true, "")).unwrap(), manifest(""));
-        assert_eq!(manifest(" 춘기 고양이 ")["features"]["bot_user"]["display_name"], "춘기 고양이", "사람마다 다른 봇 이름");
+        assert_eq!(serde_json::from_str::<Value>(&manifest_text(true, "", "")).unwrap(), manifest("", ""));
+        let m = manifest(" 춘기 오피스 ", "");
+        assert_eq!((m["display_information"]["name"].as_str(), m["features"]["bot_user"]["display_name"].as_str()), (Some("춘기 오피스"), Some("춘기 오피스")), "봇 이름이 비면 앱 이름");
+        assert_eq!(manifest("춘기 오피스", "춘기냥")["features"]["bot_user"]["display_name"], "춘기냥");
     }
 }
