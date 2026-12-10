@@ -415,8 +415,9 @@ pub enum Call {
     Ignore,
 }
 
-/// 메시지 이벤트를 가른다(순수). 멘션 글은 `message.channels` 로도 오므로 채널은 `app_mention` 만 본다.
-pub fn call(ev: &Value, owner: &str) -> Call {
+/// 메시지 이벤트를 가른다(순수). 채널 멘션은 `message` 글의 `<@봇id>` 로 본다 — `app_mention` 구독이 없는 앱(예전 매니페스트)에서도 되게.
+/// 구독이 있으면 같은 글이 `app_mention` 으로도 한 번 더 오므로 그쪽은 버린다.
+pub fn call(ev: &Value, owner: &str, bot: &str) -> Call {
     let s = |k: &str| ev[k].as_str().unwrap_or("");
     let thread = !s("thread_ts").is_empty();
     if s("type") == "message" && thread {
@@ -428,7 +429,7 @@ pub fn call(ev: &Value, owner: &str) -> Call {
     match (s("type"), s("channel").starts_with('D')) {
         ("message", true) if !is_guest(ev, owner) => Call::Dm,
         ("message", true) => Call::NotOwner,
-        ("app_mention", false) => Call::Channel,
+        ("message", false) if !bot.is_empty() && s("text").contains(&format!("<@{bot}>")) => Call::Channel,
         _ => Call::Ignore,
     }
 }
@@ -1168,7 +1169,9 @@ pub fn link(rt: &Arc<Runner>, key: &str, channel: &str, name: &str) -> Result<()
     let (channel, ts) = post(&tok, &target, "", &name, &text, false, "").map_err(code)?;
     log::debug!("슬랙 스레드 열림: DM {}", channel.starts_with('D'));
     if let Some(s) = rt.sessions.lock().unwrap().get_mut(key) {
-        s.slack = Some(Link { channel, thread_ts: ts.clone(), last_ts: ts, name });
+        // 채널은 스레드에 묶지 않고 채널 본문에서 대화한다(멘션과 같은 채널 모드). DM 만 인사 글의 스레드
+        let thread = if channel.starts_with('D') { ts.clone() } else { String::new() };
+        s.slack = Some(Link { channel, thread_ts: thread, last_ts: ts, name });
     }
     rt.persist(key);
     Ok(())
@@ -1208,7 +1211,8 @@ fn inbound(rt: &Arc<Runner>, ev: &Value) {
         return;
     }
     let owner = status().owner;
-    let got = call(ev, &owner);
+    let bot = hub().st.lock().unwrap().bot_user.clone();
+    let got = call(ev, &owner, &bot);
     log::debug!("슬랙 글 갈래: 이벤트 {} · DM {} · 스레드 답글 {} · 주인 정함 {} → {got:?}", s("type"), s("channel").starts_with('D'), !s("thread_ts").is_empty(), !owner.is_empty());
     match got {
         Call::Thread => {}
@@ -1846,16 +1850,19 @@ mod tests {
     /// 스레드 밖 부르기: DM 새 글(주인만)·채널 멘션만, 채널 일반 글·봇 글·스레드 안 멘션은 무시.
     #[test]
     fn summon_calls() {
-        let ev = |v: Value| call(&v, "U1");
+        let ev = |v: Value| call(&v, "U1", "B9");
         assert_eq!(ev(json!({ "type": "message", "channel": "D1", "user": "U1", "text": "빌드" })), Call::Dm);
         assert_eq!(ev(json!({ "type": "message", "channel": "D1", "user": "U2", "text": "빌드" })), Call::NotOwner);
-        assert_eq!(call(&json!({ "type": "message", "channel": "D1", "user": "U1" }), ""), Call::NotOwner, "주인을 아직 안 정함");
+        assert_eq!(call(&json!({ "type": "message", "channel": "D1", "user": "U1" }), "", "B9"), Call::NotOwner, "주인을 아직 안 정함");
         assert_eq!(ev(json!({ "type": "message", "channel": "D1", "bot_id": "B1" })), Call::Ignore, "봇 자신의 DM 글");
         assert_eq!(ev(json!({ "type": "message", "channel": "D1", "user": "U1", "subtype": "message_changed" })), Call::Ignore);
         assert_eq!(ev(json!({ "type": "message", "channel": "D1", "user": "U1", "subtype": "file_share" })), Call::Dm);
         assert_eq!(ev(json!({ "type": "message", "channel": "C1", "user": "U2" })), Call::Ignore, "채널 일반 글(멘션 글의 message 이벤트 포함)");
-        assert_eq!(ev(json!({ "type": "app_mention", "channel": "C1", "user": "U2" })), Call::Channel, "채널은 누구나");
-        assert_eq!(ev(json!({ "type": "app_mention", "channel": "C1", "user": "U2", "thread_ts": "1.1" })), Call::Ignore, "스레드 안 멘션");
+        assert_eq!(ev(json!({ "type": "message", "channel": "C1", "user": "U2", "text": "<@B9> 안녕" })), Call::Channel, "채널 멘션은 누구나");
+        assert_eq!(ev(json!({ "type": "message", "channel": "C1", "user": "U2", "text": "<@U3> 안녕" })), Call::Ignore, "다른 사람 멘션");
+        assert_eq!(ev(json!({ "type": "app_mention", "channel": "C1", "user": "U2", "text": "<@B9> 안녕" })), Call::Ignore, "같은 글이 app_mention 으로도 옴 — 한 번만");
+        assert_eq!(ev(json!({ "type": "message", "channel": "C1", "user": "U2", "text": "<@B9> 안녕", "thread_ts": "1.1" })), Call::Thread, "스레드 안 멘션은 스레드 답글로");
+        assert_eq!(call(&json!({ "type": "message", "channel": "C1", "user": "U2", "text": "<@B9> 안녕" }), "U1", ""), Call::Ignore, "봇 id 를 아직 모름");
         assert_eq!(ev(json!({ "type": "message", "channel": "C1", "user": "U2", "thread_ts": "1.1" })), Call::Thread);
         assert_eq!(strip_mention("<@B9> 빌드해 줘 <@U2>", "B9"), "빌드해 줘 <@U2>");
     }
