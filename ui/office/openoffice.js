@@ -1100,6 +1100,48 @@ const OpenOffice = (() => {
    * @param {Object} [opts] 재질 옵션 (P.mat 에 그대로 전달)
    * @returns {BABYLON.Mesh} 상자 메시
    */
+  /**
+   * 오락기 화면에 도는 픽셀 데모(오락실 대기 화면처럼): 별이 흐르고, 외계 고양이 떼가 좌우로 내려오고, 아래 우주선이 쏜다.
+   * 96×72 캔버스를 이웃 픽셀 그대로(NEAREST) 키워 도트 느낌. 1초에 10번만 그린다.
+   * @param {BABYLON.Scene} scene 씬
+   * @param {BABYLON.AbstractMesh} cab 오락기 인스턴스(화면을 그 앞면에 붙인다)
+   * @returns {void}
+   */
+  function arcadeScreen(scene, cab) {
+    const W = 96, H = 72;
+    const tex = new BABYLON.DynamicTexture('arcade:screen', { width: W, height: H }, scene, false, BABYLON.Texture.NEAREST_SAMPLINGMODE);
+    const g = tex.getContext();
+    const mat = new BABYLON.StandardMaterial('arcade:screen', scene);
+    mat.emissiveTexture = tex; mat.diffuseColor = BABYLON.Color3.Black(); mat.disableLighting = true;
+    const plane = BABYLON.MeshBuilder.CreatePlane('arcade:screen', { width: 0.76, height: 0.46 }, scene);
+    plane.parent = cab; plane.position.set(0, 1.05, -0.122); plane.material = mat; plane.isPickable = false;
+    const stars = Array.from({ length: 24 }, () => [Math.random() * W, Math.random() * H, 1 + (Math.random() * 2 | 0)]);
+    const shots = [];
+    let t = 0, ship = W / 2, dir = 1;
+    const ALIEN = ['0100010', '0111110', '1101011', '1111111', '0101010']; // 귀 달린 외계 고양이
+    const px = (x, y, c) => { g.fillStyle = c; g.fillRect(x | 0, y | 0, 1, 1); };
+    const draw = () => {
+      t++;
+      g.fillStyle = '#05030f'; g.fillRect(0, 0, W, H);
+      for (const st of stars) { st[1] = (st[1] + st[2] * 0.5) % H; px(st[0], st[1], st[2] > 1 ? '#c9c2ff' : '#5b54a8'); }
+      const ox = 10 + Math.round(Math.sin(t / 12) * 8), oy = 6 + ((t / 40) | 0) % 10;
+      for (let r = 0; r < 3; r++) for (let c = 0; c < 6; c++) {
+        if ((r * 6 + c + (t >> 5)) % 7 === 0) continue; // 맞아서 빈 자리
+        const col = ['#ff6b8b', '#ffd34d', '#6be3ff'][r], ax = ox + c * 12, ay = oy + r * 9, frame = (t >> 2) & 1;
+        ALIEN.forEach((row, y) => { for (let x = 0; x < 7; x++) if (row[x] === '1' && !(frame && y === 4 && (x === 1 || x === 5))) px(ax + x, ay + y, col); });
+      }
+      ship += dir * 1.5; if (ship < 8 || ship > W - 8) dir = -dir;
+      if (t % 6 === 0) shots.push([ship, H - 10]);
+      for (let i = shots.length - 1; i >= 0; i--) { shots[i][1] -= 3; if (shots[i][1] < 0) shots.splice(i, 1); else { px(shots[i][0], shots[i][1], '#fff'); px(shots[i][0], shots[i][1] + 1, '#fff'); } }
+      g.fillStyle = '#7cff8a'; g.fillRect(ship - 3, H - 6, 7, 2); g.fillRect(ship - 1, H - 8, 3, 2); px(ship, H - 9, '#7cff8a');
+      if ((t >> 3) & 1) { g.fillStyle = '#ffd34d'; g.fillRect(W / 2 - 14, H - 3, 28, 1); } // 깜빡이는 "PRESS START" 줄
+      tex.update(false);
+    };
+    draw();
+    const timer = setInterval(draw, 100);
+    plane.onDisposeObservable.add(() => { clearInterval(timer); tex.dispose(); mat.dispose(); });
+  }
+
   function boxAt(scene, name, w, h, d, x, y, z, mat, opts) {
     const m = BABYLON.MeshBuilder.CreateBox(name, { width: w, height: h, depth: d }, scene);
     m.position.set(x, y + h / 2, z);
@@ -3184,7 +3226,7 @@ const OpenOffice = (() => {
       inst.isPickable = n === bossDeskItem || m === '@bossProps';
       if (inst.isPickable) inst.metadata = { bossDesk: true };
       if (LOCKERS.includes(n)) { inst.isPickable = true; inst.metadata = { wardrobe: true }; } // 탈의실 사물함 = 옷장 입구 (누르면 여는 일은 옷장 쪽이 붙인다)
-      if (n === ARCADE) { inst.isPickable = true; inst.metadata = { arcade: true }; } // 라운지 오락기 = 게임 창 입구 (office.js onPick)
+      if (n === ARCADE) { inst.isPickable = true; inst.metadata = { arcade: true }; arcadeScreen(scene, inst); } // 라운지 오락기 = 게임 창 입구 (office.js onPick) + 화면 데모
       instances[n] = inst;
     });
     for (const s of spots) {
