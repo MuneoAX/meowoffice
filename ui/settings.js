@@ -116,7 +116,6 @@ const MeowSettings = (() => {
             <div class="nav-h" data-i18n="settings.nav.integrations"></div>
             <button data-pane="slack"><i class="svc-logo svc-slack"></i>Slack<span class="nav-state" id="nav-slack-state"></span></button>
           </nav>
-          <div class="set-status" id="set-status"><i class="dot"></i><span></span></div>
         </aside>
 
         <section class="set-main">
@@ -879,26 +878,28 @@ const MeowSettings = (() => {
       const c = cfgState;
       const on = !!(c && c.permission_hook);
       $("desktop-hint").textContent = t(c && !c.desktop_app ? "settings.desktop.hint.off" : "settings.desktop.hint.on");
-      $("nav-claude-state").textContent = on ? t("settings.nav.linked") : "";
+      paintClaudeNav(on);
       const hs = $("hook-state");
       hs.className = "state-pill" + (on ? " ok" : "");
       hs.innerHTML = `<i class="dot"></i>${escapeHtml(t(on ? "settings.pill.connected" : "settings.pill.disconnected"))}`;
     }
     /**
-     * 설정 왼쪽 아래 상태: 마지막 플랜 조회 결과.
-     * opts.getPlan() 의 state(없으면 plan 유무)가 연결됨이면 "정상 동작 중", 그 밖의 상태나 error 만 있으면 "연결 확인 필요", 그 외 "확인 중".
+     * 왼쪽 메뉴 Claude 옆 표시: 마지막 플랜 조회가 실패했으면 "확인 필요"(빨강), 아니면 권한 연동이 켜져 있을 때 "연동".
+     * 예전에는 메뉴 맨 아래 따로 떠서 무엇의 상태인지 알 수 없었다(슬랙 상태로 오해).
+     * @param {boolean} [hook] 권한 연동 켜짐(없으면 cfgState 로)
      * @returns {void}
      * @see opts.getPlan
      */
-    function setSideStatus() {
-      const el = $("set-status");
+    function paintClaudeNav(hook = !!(cfgState && cfgState.permission_hook)) {
       const lastPlan = opts.getPlan ? opts.getPlan() : null;
       const st = lastPlan?.state;
-      const ok = st ? st === "connected" : !!lastPlan?.plan,
-        err = !ok && (!!st || !!lastPlan?.error);
-      el.className = "set-status" + (ok ? " ok" : err ? " err" : "");
-      el.querySelector("span").textContent = t(ok ? "settings.side.ok" : err ? "settings.side.err" : "settings.side.checking");
+      const ok = st ? st === "connected" : !!lastPlan?.plan;
+      const err = !ok && (!!st || !!lastPlan?.error);
+      const el = $("nav-claude-state");
+      el.classList.toggle("err", err);
+      el.textContent = err ? t("settings.nav.check") : hook ? t("settings.nav.linked") : "";
     }
+    const setSideStatus = () => paintClaudeNav();
     /**
      * 웹 서비스 장애 알림 카드(알림 메뉴)를 새로 그린다.
      * Rust get_web_services 결과로 서비스마다 로고·계정·상태 문구·[웹에서 열기]·스위치 한 줄. Claude 는 항상 확인이라 스위치가 잠겨 있다.

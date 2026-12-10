@@ -367,11 +367,6 @@ body {
 .set-nav button:hover { background: #eef1f7; }
 .set-nav button.on { background: var(--accent-soft); color: var(--accent); }
 .set-nav button.on .ic { color: var(--accent); }
-.set-status { margin-top: auto; display: flex; align-items: center; gap: 7px; font-size: 11px; color: var(--muted); padding: 0 6px; }
-.set-status .dot { width: 7px; height: 7px; border-radius: 99px; background: var(--muted); }
-.set-status.ok .dot { background: #22c55e; }
-.set-status.err .dot { background: var(--red-tx); }
-.set-status.err { color: var(--red-tx); }
 
 .set-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; position: relative; }
 .set-close {
@@ -743,6 +738,7 @@ html[data-win="notify"], html[data-win="notify"] body { height: auto; }
 .set-nav .nav-h { font-size: 11px; font-weight: 700; color: var(--muted); letter-spacing: 0.04em; padding: 12px 12px 4px; }
 .set-nav .nav-h:first-child { padding-top: 2px; }
 .set-nav button .nav-state { margin-left: auto; font-size: 10.5px; font-weight: 700; color: var(--green-tx); }
+.set-nav button .nav-state.err { color: var(--red-tx); }
 .set-nav button .nav-state.soon { color: var(--muted); font-weight: 600; }
 .set-nav button .nav-state:empty { display: none; }
 .svc-logo { width: 16px; height: 16px; flex: none; display: inline-block; background: no-repeat center / contain; }
