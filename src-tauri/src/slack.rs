@@ -1279,7 +1279,7 @@ fn summon(rt: &Arc<Runner>, ev: &Value, owner: &str, dm: bool) {
 }
 
 /// 상시 고양이 설정(서비스·작업 폴더·승인 방식·이름)으로 새 대화를 만들고 슬랙에 잇는다(`thread_ts` 가 비면 채널 모드).
-/// 상시 고양이가 없으면 최근 대화 설정(없으면 Claude · 문서 폴더)으로 일반 고양이를 만든다.
+/// 상시 고양이가 없으면 최근 대화의 서비스·승인 방식으로 홈/Meowffice/slack 폴더에 일반 고양이를 만든다.
 fn hire(rt: &Arc<Runner>, text: &str, channel: &str, thread_ts: &str) -> Result<String, String> {
     let mut cats: Vec<_> = rt.sessions.lock().unwrap().values().filter_map(|s| { let r = s.resident.as_ref()?; Some((s.started_at.clone(), r.name.clone(), s.service, s.cwd.to_string_lossy().into_owned(), s.mode, s.trusted, r.breed.clone())) }).collect();
     cats.sort_by(|a, b| a.0.cmp(&b.0)); // 고용한 순서
@@ -1289,19 +1289,16 @@ fn hire(rt: &Arc<Runner>, text: &str, channel: &str, thread_ts: &str) -> Result<
             let (_, name, service, cwd, mode, trusted, breed) = cats.swap_remove(i);
             (name, service, cwd, mode, trusted, breed)
         }
-        // 상시 고양이가 없으면 일반 고양이를 새로 뽑아 답한다(사용자 결정). 설정은 가장 최근 대화, 없으면 Claude · 문서/Meowffice/slack · 결재 받기.
-        // 문서 폴더 전체를 주면 macOS 가 첫 턴에 접근 허락 창을 띄워 멈춘다(맥 실측) — 앱이 만드는 하위 폴더로
+        // 상시 고양이가 없으면 일반 고양이를 새로 뽑아 답한다(사용자 결정). 서비스·승인 방식은 가장 최근 대화(없으면 Claude · 결재 받기).
         None => {
-            let recent = rt.sessions.lock().unwrap().values().filter(|s| s.resident.is_none() && s.job_of.is_none()).max_by(|a, b| a.last_at.cmp(&b.last_at)).map(|s| (s.service, s.cwd.to_string_lossy().into_owned(), s.mode, s.trusted));
+            // 서비스·승인 방식만 최근 대화를 따르고, 폴더는 늘 홈/Meowffice/slack — 문서·바탕화면 같은 macOS 보호 폴더는
+            // 업데이트(임시 서명)마다 접근 허락 창이 다시 떠 첫 턴이 멈춘다(맥 실측)
+            let recent = rt.sessions.lock().unwrap().values().filter(|s| s.resident.is_none() && s.job_of.is_none()).max_by(|a, b| a.last_at.cmp(&b.last_at)).map(|s| (s.service, s.mode));
             log::debug!("슬랙 부르기: 상시 고양이 없음 → 새 고양이(최근 대화 설정 {})", recent.is_some());
-            let (service, cwd, mode, trusted) = match recent {
-                Some(r) => r,
-                None => {
-                    let dir = crate::runner::resident_base().ok_or("no_folder")?.join("slack");
-                    std::fs::create_dir_all(&dir).map_err(|_| "no_folder")?;
-                    (crate::runner::Service::Claude, dir.to_string_lossy().into_owned(), crate::runner::Mode::Ask, false)
-                }
-            };
+            let (service, mode) = recent.unwrap_or((crate::runner::Service::Claude, crate::runner::Mode::Ask));
+            let dir = directories::BaseDirs::new().ok_or("no_folder")?.home_dir().join("Meowffice").join("slack");
+            std::fs::create_dir_all(&dir).map_err(|_| "no_folder")?;
+            let (cwd, trusted) = (dir.to_string_lossy().into_owned(), false);
             // 품종은 오늘 시각으로 고르고 이름은 그 품종 이름 — 사무실 창이 닫혀 있어도 슬랙 게시 이름과 사무실 고양이가 같게
             let (breed, label) = BREEDS[std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos() as usize) % BREEDS.len()];
             (i18n::t(label).to_string(), service, cwd, mode, trusted, breed.to_string())

@@ -636,7 +636,7 @@ fn dir_trusted(cwd: &Path, mine: &[String], claude_json: &Value) -> bool {
 }
 
 /// 상시근로자 기본 작업 폴더들의 부모(`문서/Meowffice`). 앱이 만드는 곳이라 신뢰한다(`folder_trusted`).
-pub(crate) fn resident_base() -> Option<PathBuf> {
+fn resident_base() -> Option<PathBuf> {
     directories::UserDirs::new().and_then(|u| u.document_dir().map(|d| d.join("Meowffice")))
 }
 
