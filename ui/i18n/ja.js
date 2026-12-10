@@ -468,7 +468,6 @@ I18N.add('ja', {
   'team.min.who': '参加者',
   'team.min.by': '作成',
   'chat.new.slack': 'Slack 連携',
-  'chat.new.slack_off': 'しない',
   'chat.new.slack_dm': '自分との DM',
   'chat.new.slack_ch': 'チャンネル',
   'chat.new.slack_note': 'この猫と Slack のスレッドでも会話します。話しかけられるのは自分だけです。',

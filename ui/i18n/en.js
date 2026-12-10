@@ -466,7 +466,6 @@ I18N.add('en', {
   'team.min.who': 'Participants',
   'team.min.by': 'Written by',
   'chat.new.slack': 'Slack',
-  'chat.new.slack_off': 'Off',
   'chat.new.slack_dm': 'DM with me',
   'chat.new.slack_ch': 'Channel',
   'chat.new.slack_note': 'You can also talk to this cat in a Slack thread. Only you can message it.',

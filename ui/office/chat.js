@@ -1159,16 +1159,18 @@ const OfficeChat = (() => {
       // 꼭 알아야 하는 경고만 늘 보인다: 처음 쓰는 폴더의 신뢰 안내, 자동 수락 경고(상시근로자에겐 자동 수락이 적용되지 않음)
       if (st.svc === 'claude') trustNote(card, cwdNow, st, paint);
       if (!full && ((st.svc === 'claude' && cfg && cfg.auto_allow) || (st.svc === 'codex' && codexAuto) || (st.svc === 'antigravity' && cfg && cfg.agy_auto_allow)) && !warned) card.appendChild(el('div', 'chat-ban warn', tr('chat.new.auto_warn')));
-      // 슬랙 연동: 켜고 만들면 슬랙 스레드를 열어 이 고양이와 거기서도 대화한다. 슬랙이 연결돼 있지 않으면 설정으로 가는 링크만
-      card.appendChild(el('div', 'chat-lb', tr('chat.new.slack')));
-      if (!slackOk) {
+      // 슬랙 연동: 체크한 사람에게만 DM·채널을 고르게 한다(평소엔 옵션 한 줄). 슬랙이 연결돼 있지 않으면 설정으로 가는 링크만
+      const slk = el('label', 'res-chk'); const slc = el('input'); slc.type = 'checkbox'; slc.checked = st.slack !== 'off';
+      slc.addEventListener('change', () => { st.slack = slc.checked ? 'dm' : 'off'; paint(); });
+      slk.append(slc, el('span', '', tr('chat.new.slack'))); card.appendChild(slk);
+      if (st.slack === 'off') { /* 체크 안 함: 옵션 없음 */ } else if (!slackOk) {
         const g = el('button', 'chat-link', tr('chat.new.slack_need')); g.type = 'button';
         g.addEventListener('click', () => { close(); if (o.openSettings) o.openSettings('slack'); });
         const need = el('div', 'chat-need'); need.append(el('span', '', tr('chat.new.slack_need_note')), g);
         card.appendChild(need);
       } else {
         const sl = el('div', 'chat-modes chat-slack');
-        for (const k of ['off', 'dm', 'ch']) {
+        for (const k of ['dm', 'ch']) {
           const b = el('button', 'chat-mode' + (st.slack === k ? ' on' : ''), tr('chat.new.slack_' + k)); b.type = 'button';
           b.addEventListener('click', () => {
             st.slack = k; paint();

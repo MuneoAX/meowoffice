@@ -468,7 +468,6 @@ I18N.add('ko', {
   'team.min.who': '참가자',
   'team.min.by': '작성',
   'chat.new.slack': '슬랙 연동',
-  'chat.new.slack_off': '안 함',
   'chat.new.slack_dm': '나와의 DM',
   'chat.new.slack_ch': '채널',
   'chat.new.slack_note': '이 고양이와 슬랙 스레드에서도 대화합니다. 나만 말을 걸 수 있어요.',
