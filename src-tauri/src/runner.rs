@@ -1078,6 +1078,18 @@ impl Runner {
         chatstore::save_chats(v);
     }
 
+    /// 보관함에만 있는(지금 떠 있지 않은) 대화까지 고른 슬랙 연동을 지우고 파일에 쓴다. 지운 개수.
+    pub(crate) fn unlink_saved(&self, pick: impl Fn(&slack::Link) -> bool) -> usize {
+        let n = {
+            let mut saved = self.saved.lock().unwrap();
+            saved.values_mut().filter(|c| c.slack.as_ref().is_some_and(&pick)).map(|c| c.slack = None).count()
+        };
+        if n > 0 {
+            self.flush();
+        }
+        n
+    }
+
     /// 열쇠의 세션 정보를 보관함에 적고, 바뀌었으면 파일에 쓴다.
     pub(crate) fn persist(&self, key: &str) {
         let changed = {

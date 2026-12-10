@@ -1263,13 +1263,14 @@ fn drop_links(rt: &Arc<Runner>, why: &str, pick: impl Fn(&Link) -> bool) {
         }
     }
     drop(g);
-    if keys.is_empty() {
-        return; // 같은 채널로 줄에 남아 있던 글이 또 실패한 것 — 이미 끊었다
-    }
-    log::info!("슬랙 연동 자동 끊음: {} · 대화 {}개", why, keys.len());
     for k in &keys {
         rt.persist(k);
     }
+    let stored = rt.unlink_saved(&pick); // 지금 떠 있지 않고 보관함에만 있는 대화도(열거나 다시 연결할 때 옛 스레드로 이어지지 않게)
+    if keys.is_empty() && stored == 0 {
+        return; // 같은 채널로 줄에 남아 있던 글이 또 실패한 것 — 이미 끊었다
+    }
+    log::info!("슬랙 연동 자동 끊음: {} · 떠 있던 대화 {}개 · 보관함 {}개", why, keys.len(), stored);
 }
 
 /// 이 오류면 그 채널(스레드)은 다시 닿을 수 없다.
