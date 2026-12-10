@@ -1135,7 +1135,7 @@ const OpenOffice = (() => {
       for (let i = shots.length - 1; i >= 0; i--) { shots[i][1] -= 3; if (shots[i][1] < 0) shots.splice(i, 1); else { px(shots[i][0], shots[i][1], '#fff'); px(shots[i][0], shots[i][1] + 1, '#fff'); } }
       g.fillStyle = '#7cff8a'; g.fillRect(ship - 3, H - 6, 7, 2); g.fillRect(ship - 1, H - 8, 3, 2); px(ship, H - 9, '#7cff8a');
       if ((t >> 3) & 1) { g.fillStyle = '#ffd34d'; g.fillRect(W / 2 - 14, H - 3, 28, 1); } // 깜빡이는 "PRESS START" 줄
-      tex.update(false);
+      tex.update(true); // 캔버스 위쪽이 화면 위쪽으로
     };
     draw();
     const timer = setInterval(draw, 100);
