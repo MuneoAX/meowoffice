@@ -1186,8 +1186,6 @@
     if (info.resident && info.resident.breed) setCatPick(info.key, info.resident.breed); // 상시근로자는 고용 때 고른 품종 (다른 PC·지운 저장소에서도)
     else if (info.look && info.look.breed) setCatPick(info.key, info.look.breed); // 슬랙에서 부른 대화: 빌린 상시 고양이 품종
     const cat = OfficeCat.create(scene, { id: info.key, breed: breedFor(info.key) });
-    // 슬랙에서 이름 없이 불린 고양이(상시 고양이가 없을 때): 사무실에서 정해진 이름·품종을 슬랙 게시 이름으로도 쓰게 알려 준다
-    if (LIVE && info.look && !info.look.name && !info.resident) window.__TAURI__.core.invoke('chat_slack_look', { key: info.key, name: catName(info.key), breed: breedFor(info.key) }).catch(() => {});
     cat.provider = info.provider;
     cat.meshes.forEach((m) => { shadows.addShadowCaster(m); m.receiveShadows = true; });
     if (!demo.add(cat, info)) { OfficeCat.remove(cat); return; } // 빈 책상이 없음

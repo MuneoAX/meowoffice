@@ -201,6 +201,20 @@ fn clock(d: Duration) -> String {
 }
 
 /// 긴 글을 `max` 글자 이하 조각으로 나눈다(되도록 줄바꿈에서).
+/// 답 안의 이 PC 파일 링크(`[이름](file:///…)`)는 슬랙에서 열리지 않으니 이름만 남긴다(경로에 사용자 이름도 들어 있다).
+pub fn local_links(md: &str) -> String {
+    let mut out = String::with_capacity(md.len());
+    let mut rest = md;
+    while let Some(i) = rest.find("](file:") {
+        let (Some(open), Some(close)) = (rest[..i].rfind('['), rest[i..].find(')')) else { break };
+        out.push_str(&rest[..open]);
+        out.push_str(&rest[open + 1..i]);
+        rest = &rest[i + close + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
 pub fn chunks(text: &str, max: usize) -> Vec<String> {
     let mut out = Vec::new();
     let mut rest: Vec<char> = text.chars().collect();
@@ -254,7 +268,7 @@ pub fn outs(l: &Link, v: &mut Live, ev: &AgentEvent, now: Instant) -> Vec<Out> {
             match outcome {
                 Outcome::Done => {
                     let mut o = vec![status(i18n::tf("slack.post.done", &[("time", &took)]), Step::Last)];
-                    o.extend(chunks(answer.as_deref().unwrap_or(""), CHUNK).into_iter().map(|c| say(c, true)));
+                    o.extend(chunks(&local_links(answer.as_deref().unwrap_or("")), CHUNK).into_iter().map(|c| say(c, true)));
                     o
                 }
                 Outcome::Failed => vec![status(i18n::tf("slack.post.failed", &[("reason", error.map_or("unknown", |e| e.as_str()))]), Step::Last)],
@@ -1275,19 +1289,22 @@ fn hire(rt: &Arc<Runner>, text: &str, channel: &str, thread_ts: &str) -> Result<
             let (_, name, service, cwd, mode, trusted, breed) = cats.swap_remove(i);
             (name, service, cwd, mode, trusted, breed)
         }
-        // 상시 고양이가 없으면 일반 고양이를 새로 뽑아 답한다(사용자 결정). 설정은 가장 최근 대화, 없으면 Claude · 문서 폴더 · 결재 받기.
-        // 이름·품종은 사무실이 정한 대로(빈 값 → 사무실이 `chat_slack_look` 으로 채운다)
+        // 상시 고양이가 없으면 일반 고양이를 새로 뽑아 답한다(사용자 결정). 설정은 가장 최근 대화, 없으면 Claude · 문서/Meowffice/slack · 결재 받기.
+        // 문서 폴더 전체를 주면 macOS 가 첫 턴에 접근 허락 창을 띄워 멈춘다(맥 실측) — 앱이 만드는 하위 폴더로
         None => {
             let recent = rt.sessions.lock().unwrap().values().filter(|s| s.resident.is_none() && s.job_of.is_none()).max_by(|a, b| a.last_at.cmp(&b.last_at)).map(|s| (s.service, s.cwd.to_string_lossy().into_owned(), s.mode, s.trusted));
             log::debug!("슬랙 부르기: 상시 고양이 없음 → 새 고양이(최근 대화 설정 {})", recent.is_some());
             let (service, cwd, mode, trusted) = match recent {
                 Some(r) => r,
                 None => {
-                    let docs = directories::UserDirs::new().and_then(|u| u.document_dir().map(|d| d.to_path_buf())).ok_or("no_folder")?;
-                    (crate::runner::Service::Claude, docs.to_string_lossy().into_owned(), crate::runner::Mode::Ask, false)
+                    let dir = crate::runner::resident_base().ok_or("no_folder")?.join("slack");
+                    std::fs::create_dir_all(&dir).map_err(|_| "no_folder")?;
+                    (crate::runner::Service::Claude, dir.to_string_lossy().into_owned(), crate::runner::Mode::Ask, false)
                 }
             };
-            (String::new(), service, cwd, mode, trusted, String::new())
+            // 품종은 오늘 시각으로 고르고 이름은 그 품종 이름 — 사무실 창이 닫혀 있어도 슬랙 게시 이름과 사무실 고양이가 같게
+            let (breed, label) = BREEDS[std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos() as usize) % BREEDS.len()];
+            (i18n::t(label).to_string(), service, cwd, mode, trusted, breed.to_string())
         }
     };
     let key = rt.chat_new(service, &cwd, mode, true, false, None)?["key"].as_str().unwrap_or_default().to_string();
@@ -1298,6 +1315,26 @@ fn hire(rt: &Arc<Runner>, text: &str, channel: &str, thread_ts: &str) -> Result<
     rt.persist(&key);
     Ok(key)
 }
+
+/// 상시 고양이 없이 부를 때 뽑는 품종(사무실 모델 키, 이름 문구 키). 대표(boss)는 빼고.
+const BREEDS: &[(&str, &str)] = &[
+    ("siamese", "cat.breed.siamese"),
+    ("russian_blue", "cat.breed.russian_blue"),
+    ("persian", "cat.breed.persian"),
+    ("scottish_fold", "cat.breed.scottish_fold"),
+    ("munchkin", "cat.breed.munchkin"),
+    ("maine_coon", "cat.breed.maine_coon"),
+    ("bengal", "cat.breed.bengal"),
+    ("sphynx", "cat.breed.sphynx"),
+    ("ragdoll", "cat.breed.ragdoll"),
+    ("norwegian_forest", "cat.breed.norwegian_forest"),
+    ("turkish_angora", "cat.breed.turkish_angora"),
+    ("korean_cheese", "cat.breed.korean_cheese"),
+    ("korean_tabby", "cat.breed.korean_tabby"),
+    ("korean_calico", "cat.breed.korean_calico"),
+    ("korean_tuxedo", "cat.breed.korean_tuxedo"),
+    ("american_shorthair", "cat.breed.american_shorthair"),
+];
 
 /// 채널의 앞 대화(최근 30개, 봇 글 제외)를 인용 블록으로. `before` 보다 앞 글만.
 fn history(channel: &str, before: &str) -> Option<String> {
@@ -1721,19 +1758,6 @@ pub async fn chat_slack_link(app: AppHandle, key: String, channel: String, name:
     blocking(move || link(&rt, &key, &channel, &name)).await
 }
 
-/// 슬랙에서 불러 이름 없이 만든 대화에 사무실 고양이의 이름·품종을 적는다(그 뒤 게시 이름이 그 고양이 이름). 이미 이름이 있으면 그대로.
-#[tauri::command]
-pub fn chat_slack_look(app: AppHandle, key: String, name: String, breed: String) {
-    let rt = rt(&app);
-    let set = rt.sessions.lock().unwrap().get_mut(&key).and_then(|s| s.slack.as_mut()).filter(|l| l.name.is_empty()).map(|l| {
-        l.name = name.trim().chars().take(40).collect();
-        l.breed = breed;
-    });
-    log::debug!("슬랙 고양이 모습 적음: {}", set.is_some());
-    if set.is_some() {
-        rt.persist(&key);
-    }
-}
 
 /// 대화의 슬랙 연동을 끊는다.
 #[tauri::command]
@@ -1988,6 +2012,13 @@ mod tests {
     }
 
     /// 5.4: 버튼 누름 — 다른 PC 스레드·주인 아님·옛 버튼·수락/거절.
+    #[test]
+    fn local_file_links() {
+        assert_eq!(local_links("만들었어요: [a.txt](file:///Users/me/a.txt) 와 [웹](https://x.io)"), "만들었어요: a.txt 와 [웹](https://x.io)");
+        assert_eq!(local_links("[x](file:///C:/u/x.png)[y](file:///y)"), "xy");
+        assert_eq!(local_links("깨진 ](file: 링크"), "깨진 ](file: 링크");
+    }
+
     #[test]
     fn code_shape() {
         assert!(looks_code(" 001100
