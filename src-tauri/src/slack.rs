@@ -1109,12 +1109,14 @@ pub fn channels() -> Result<Value, String> {
 }
 
 /// 슬랙 앱 매니페스트(권한·이벤트·Socket Mode 를 다 채움). 나중에 권한을 더하면 다시 설치해야 하므로 결재 버튼(3단계) 몫까지 넣는다.
-fn manifest() -> Value {
+/// `name` = 앱·봇 이름(빈 값이면 Meowffice). 한 워크스페이스에 여러 사람이 각자 앱을 만들면 멘션할 때 구별되게 사람마다 다른 이름을 쓴다.
+fn manifest(name: &str) -> Value {
+    let name = match name.trim() { "" => "Meowffice", n => n };
     json!({
-        "display_information": { "name": "Meowffice" },
+        "display_information": { "name": name },
         "features": {
             "app_home": { "messages_tab_enabled": true, "messages_tab_read_only_enabled": false },
-            "bot_user": { "display_name": "Meowffice", "always_online": true } // 소켓 모드 봇은 이걸 켜야 슬랙에 온라인으로 보인다
+            "bot_user": { "display_name": name, "always_online": true } // 소켓 모드 봇은 이걸 켜야 슬랙에 온라인으로 보인다
         },
         "oauth_config": { "scopes": { "bot": ["chat:write", "chat:write.customize", "im:history", "im:write", "app_mentions:read", "channels:history", "groups:history", "channels:read", "groups:read", "users:read", "files:read", "files:write"] } },
         "settings": {
@@ -1149,20 +1151,20 @@ fn yaml(v: &Value, pad: usize, out: &mut String) {
 }
 
 /// 매니페스트 글: `json` 이면 JSON, 아니면 YAML(슬랙의 'Paste a manifest' 편집기는 둘 다 받는다).
-pub fn manifest_text(json: bool) -> String {
+pub fn manifest_text(json: bool, name: &str) -> String {
     if json {
-        return serde_json::to_string_pretty(&manifest()).unwrap_or_default();
+        return serde_json::to_string_pretty(&manifest(name)).unwrap_or_default();
     }
     let mut out = String::new();
-    yaml(&manifest(), 0, &mut out);
+    yaml(&manifest(name), 0, &mut out);
     out
 }
 
 /// 열 주소: `create` = 매니페스트가 채워진 슬랙 앱 만들기, `tokens` = 내 슬랙 앱 목록(토큰 만드는 곳), 그 밖 = 그 세션(열쇠)의 스레드.
-pub fn link_url(rt: &Arc<Runner>, what: &str) -> Option<String> {
+pub fn link_url(rt: &Arc<Runner>, what: &str, name: &str) -> Option<String> {
     match what {
         "create" => {
-            let enc: String = manifest_text(false).bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+            let enc: String = manifest_text(false, name).bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
             Some(format!("https://api.slack.com/apps?new_app=1&manifest_yaml={enc}"))
         }
         "tokens" => Some("https://api.slack.com/apps".into()),
@@ -1756,14 +1758,14 @@ pub async fn slack_channels() -> Result<Value, String> {
 
 /// 매니페스트 글(복사용).
 #[tauri::command]
-pub fn slack_manifest(json: bool) -> String {
-    manifest_text(json)
+pub fn slack_manifest(json: bool, name: Option<String>) -> String {
+    manifest_text(json, name.as_deref().unwrap_or(""))
 }
 
 /// 브라우저로 연다: `create`(슬랙 앱 만들기)·`tokens`(내 슬랙 앱)·세션 열쇠(그 스레드). 주소는 여기서만 만든다.
 #[tauri::command]
-pub fn slack_open(app: AppHandle, what: String) -> Result<(), String> {
-    crate::open_link(&link_url(&rt(&app), &what).ok_or("not_found")?)
+pub fn slack_open(app: AppHandle, what: String, name: Option<String>) -> Result<(), String> {
+    crate::open_link(&link_url(&rt(&app), &what, name.as_deref().unwrap_or("")).ok_or("not_found")?)
 }
 
 /// 대화에 슬랙 스레드를 열어 잇는다(`channel` 이 비면 주인과의 DM, `name` = 게시 이름에 쓸 고양이 이름).
@@ -2088,8 +2090,9 @@ mod tests {
 
     #[test]
     fn manifest_has_both_forms() {
-        let y = manifest_text(false);
+        let y = manifest_text(false, "");
         assert!(y.contains("socket_mode_enabled: true\n") && y.contains("      - chat:write.customize\n") && y.contains("      - files:read\n") && y.contains("      - files:write\n") && y.contains("  interactivity:\n    is_enabled: true\n"));
-        assert_eq!(serde_json::from_str::<Value>(&manifest_text(true)).unwrap(), manifest());
+        assert_eq!(serde_json::from_str::<Value>(&manifest_text(true, "")).unwrap(), manifest(""));
+        assert_eq!(manifest(" 춘기 고양이 ")["features"]["bot_user"]["display_name"], "춘기 고양이", "사람마다 다른 봇 이름");
     }
 }

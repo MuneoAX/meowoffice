@@ -175,6 +175,8 @@ I18N.add('ko', {
   "slack.create.title": "1. 슬랙 앱 만들기",
   "slack.create.desc": "브라우저가 열리면 워크스페이스를 고르고 [Create] 를 누른 뒤 워크스페이스에 설치하세요. 필요한 권한은 이미 채워져 있어요.",
   "slack.create.btn": "슬랙 앱 만들기",
+  "slack.create.name": "봇 이름 (예: 춘기네 고양이)",
+  "slack.create.name_note": "같은 슬랙에 여러 명이 각자 앱을 만들면 @멘션할 때 헷갈리지 않게 사람마다 다른 이름을 써 주세요. 비우면 Meowffice.",
   "slack.create.paste": "설정이 채워지지 않았으면 매니페스트를 복사해 편집기에 붙여 넣으세요.",
   "slack.copy.yaml": "YAML 복사",
   "slack.copy.json": "JSON 복사",

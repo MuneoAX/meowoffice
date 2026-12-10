@@ -175,6 +175,8 @@ I18N.add('ja', {
   "slack.create.title": "1. Slack アプリを作る",
   "slack.create.desc": "ブラウザーが開いたらワークスペースを選んで [Create] を押し、ワークスペースにインストールしてください。必要な権限は入力済みです。",
   "slack.create.btn": "Slack アプリを作る",
+  "slack.create.name": "ボット名（例: たろうのネコ）",
+  "slack.create.name_note": "同じ Slack で何人もそれぞれアプリを作るときは、@メンションで迷わないよう人ごとに違う名前にしてください。空欄なら Meowffice。",
   "slack.create.paste": "設定が入力されていなければ、マニフェストをコピーしてエディターに貼り付けてください。",
   "slack.copy.yaml": "YAML をコピー",
   "slack.copy.json": "JSON をコピー",

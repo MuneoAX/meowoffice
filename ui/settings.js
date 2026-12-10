@@ -1087,6 +1087,7 @@ const MeowSettings = (() => {
       let html;
       if (!st.tokens || slackEdit) {
         html = `<div class="set-card">${pill}${row("plug", t("slack.create.title"), t("slack.create.desc"), btn("create", t("slack.create.btn"), "btn-primary"))}
+            <div class="slack-form"><input class="input" id="in-slack-name" maxlength="35" autocomplete="off" spellcheck="false" placeholder="${escapeHtml(t("slack.create.name"))}" /><small>${escapeHtml(t("slack.create.name_note"))}</small></div>
             <div class="slack-sub"><small>${escapeHtml(t("slack.create.paste"))}</small><span class="slack-btns">${btn("yaml", t("slack.copy.yaml"))}${btn("json", t("slack.copy.json"))}</span></div></div>
           <div class="set-card">${row("key", t("slack.tokens.title"), t("slack.tokens.desc"), btn("tokens", t("slack.tokens.open")))}
             <div class="slack-form">
@@ -1107,9 +1108,9 @@ const MeowSettings = (() => {
         // 주인을 아직 안 정했으면 연결되는 대로 코드를 받아 둔다(누를 단추가 없게)
         if (invoke && live && !st.owner && !st.pair) invoke("slack_pair").catch(() => {});
       }
-      const keep = ["in-slack-bot", "in-slack-app"].map((id) => ($(id) ? $(id).value : "")); // 다시 그려도 쓰던 글은 남긴다
+      const keep = ["in-slack-bot", "in-slack-app", "in-slack-name"].map((id) => ($(id) ? $(id).value : "")); // 다시 그려도 쓰던 글은 남긴다
       $("slack-body").innerHTML = html;
-      ["in-slack-bot", "in-slack-app"].forEach((id, i) => { if ($(id)) $(id).value = keep[i]; });
+      ["in-slack-bot", "in-slack-app", "in-slack-name"].forEach((id, i) => { if ($(id)) $(id).value = keep[i]; });
     }
     /**
      * 연결 사정을 다시 읽어 그린다.
@@ -1130,8 +1131,9 @@ const MeowSettings = (() => {
       if (!b || !invoke) return;
       const act = b.dataset.slack;
       try {
-        if (act === "create" || act === "tokens") await invoke("slack_open", { what: act });
-        else if (act === "yaml" || act === "json") { await navigator.clipboard.writeText(await invoke("slack_manifest", { json: act === "json" })); toast(t("slack.copied")); }
+        const botName = $("in-slack-name") ? $("in-slack-name").value.trim() : ""; // 한 워크스페이스에 여럿이 각자 앱을 만들 때 멘션이 겹치지 않게
+        if (act === "create" || act === "tokens") await invoke("slack_open", { what: act, name: botName });
+        else if (act === "yaml" || act === "json") { await navigator.clipboard.writeText(await invoke("slack_manifest", { json: act === "json", name: botName })); toast(t("slack.copied")); }
         else if (act === "connect" || act === "pair") await invoke(act === "pair" ? "slack_pair" : "slack_connect");
         else if (act === "edit" || act === "cancel") { slackEdit = act === "edit"; slackMsg = ""; paintSlack(); }
         else if (act === "disconnect") { if (await confirmRisk(t("slack.disconnect.title"), t("slack.disconnect.body"), t("slack.disconnect"))) await invoke("slack_disconnect"); }
