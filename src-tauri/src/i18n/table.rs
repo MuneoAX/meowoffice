@@ -227,6 +227,9 @@ pub const TABLE: &[(&str, &str, &str, &str)] = &[
     ("slack.post.file_scope", "파일을 받으려면 슬랙 앱에 files:read 권한을 넣고 앱을 다시 설치해 달라냥.", "To receive files, add the files:read scope to the Slack app and reinstall it, meow~", "ファイルを受け取るには、Slack アプリに files:read 権限を追加して再インストールしてほしいにゃ。"),
     ("slack.post.file_failed", "첨부 파일을 받지 못했다냥. 글만 넘길게냥.", "I couldn't get the attached file, meow~ I'll pass on just the message.", "添付ファイルを受け取れなかったにゃ。メッセージだけ渡すにゃ。"),
     ("slack.files.line", "첨부 파일: {path}", "Attached file: {path}", "添付ファイル: {path}"),
+    ("slack.post.upload_scope", "파일을 올리려면 슬랙 앱에 files:write 권한을 넣고 다시 설치해 달라냥.", "To upload files, add the files:write scope to the Slack app and reinstall it, meow~", "ファイルを送るには、Slack アプリに files:write 権限を追加して再インストールしてほしいにゃ。"),
+    ("slack.post.upload_failed", "만든 파일을 올리지 못한 게 있다냥.", "I couldn't upload some of the files I made, meow~", "作ったファイルの一部を送れなかったにゃ。"),
+    ("slack.post.upload_more", "만든 파일이 {n}개 더 있다냥(작업 폴더에서 봐 달라냥).", "There are {n} more files I made, meow~ (see the work folder)", "作ったファイルがあと {n} 個あるにゃ（作業フォルダで見てほしいにゃ）。"),
     ("slack.post.paired", "연결됐다냥! 이제 이 계정을 세션 주인으로 알아볼게냥.", "Connected, meow~ I'll recognize this account as the session owner.", "接続したにゃ！このアカウントをセッションの所有者として覚えるにゃ。"),
     ("skill.reply_lang", "답은 한국어로 쓰세요. 위 스킬의 양식이 영어여도 제목·머리글·표 머리·상태 이름까지 모두 한국어로 옮겨 쓰세요.", "Write your answer in English, including titles, headings, table headers and status labels.", "回答は日本語で書いてください。上のスキルの書式が英語でも、タイトル・見出し・表の見出し・状態名まですべて日本語に訳してください。"),
 ];

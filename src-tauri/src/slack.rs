@@ -16,7 +16,8 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
 use tauri::{AppHandle, Emitter, Manager};
 
 /// 상태 메시지를 고쳐 쓰는 최소 간격.
@@ -31,6 +32,10 @@ const OUT_MAX: usize = 200;
 const SILENT: Duration = Duration::from_secs(60);
 /// 첨부 파일 하나의 상한.
 const FILE_MAX: u64 = 20 * 1024 * 1024;
+/// 한 턴에 올리는 만든 파일 수.
+const UP_MAX: usize = 5;
+/// 만든 파일을 찾을 때 훑는 항목 수 상한.
+const SCAN_MAX: usize = 20_000;
 /// 이 말이 들어 있으면 채널의 앞 대화를 읽어 붙인다(`history`).
 const ABOVE: &[&str] = &["위 대화", "앞 대화", "윗 대화", "above", "上の会話", "前の会話"];
 
@@ -74,6 +79,8 @@ pub struct Live {
     pub guest: bool,
     /// 지금 보내는 묶음에 주인이 아닌 사람의 글이 있음 — `chat_send` 가 턴을 시작하며 `Session::guest` 로 가져간다.
     pub guest_send: bool,
+    /// 이번 턴의 시작 시각(파일 생성 시각과 비교 — `uploads`).
+    since: Option<SystemTime>,
 }
 
 /// 슬랙으로 보낼 것 하나.
@@ -89,6 +96,8 @@ pub enum Out {
     Done { channel: String, permit: String, text: String },
     /// 그 사람에게만 보이는 글.
     Whisper { channel: String, thread_ts: String, user: String, text: String },
+    /// 턴 동안 `dir` 안에 새로 생긴 파일(생성 시각 ≥ `since`)을 올린다. 훑기는 보내기 스레드가 한다(세션 잠금 밖).
+    Files { channel: String, thread_ts: String, name: String, dir: PathBuf, since: SystemTime },
 }
 
 /// 상태 메시지의 단계(5.5).
@@ -251,6 +260,51 @@ pub fn outs(l: &Link, v: &mut Live, ev: &AgentEvent, now: Instant) -> Vec<Out> {
         }
         _ => vec![],
     }
+}
+
+/// 턴이 끝나면 그 턴에 작업 폴더에 새로 생긴 파일을 올리는 일 하나(성공·실패·중단 모두). 턴 시작은 사용자 글에서 잡는다.
+pub fn uploads(l: &Link, v: &mut Live, dir: &Path, ev: &AgentEvent) -> Option<Out> {
+    match ev {
+        AgentEvent::UserMessage { .. } => {
+            v.since = Some(SystemTime::now());
+            None
+        }
+        AgentEvent::TurnEnd { .. } => Some(Out::Files { channel: l.channel.clone(), thread_ts: l.thread_ts.clone(), name: l.name.clone(), dir: dir.to_path_buf(), since: v.since.take()? }),
+        _ => None,
+    }
+}
+
+/// `dir` 안에서 생성 시각이 `since` 이후인 파일을 찾는다: 최근 `UP_MAX` 개와 나머지 개수.
+/// 건너뜀: 점으로 시작하는 것(숨김 폴더·`.env` 같은 파일), `node_modules`·`target`·`slack-files`(받은 첨부), 심볼릭 링크, 깊이 6 아래.
+/// shortcut: 생성 시각만 본다 — 임시 파일을 만들어 바꿔 끼우는 식으로 고친 파일(macOS 일부 도구)은 새 파일로 보인다. 문제가 되면 턴 시작 때 목록을 떠 둔다.
+pub fn new_files(dir: &Path, since: SystemTime) -> (Vec<PathBuf>, usize) {
+    let (mut found, mut seen, mut stack) = (Vec::new(), 0, vec![(dir.to_path_buf(), 0)]);
+    'walk: while let Some((d, depth)) = stack.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            seen += 1;
+            if seen > SCAN_MAX {
+                log::debug!("슬랙 만든 파일 찾기: {SCAN_MAX}개를 넘어 멈춤");
+                break 'walk;
+            }
+            let n = e.file_name();
+            let n = n.to_string_lossy();
+            if n.starts_with('.') || ["node_modules", "target", "slack-files"].contains(&n.as_ref()) {
+                continue;
+            }
+            match e.file_type() {
+                Ok(t) if t.is_dir() && depth < 6 => stack.push((e.path(), depth + 1)),
+                Ok(t) if t.is_file() => {
+                    if let Some(c) = e.metadata().and_then(|m| m.created()).ok().filter(|c| *c >= since) {
+                        found.push((c, e.path()));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    found.sort_by_key(|f| std::cmp::Reverse(f.0));
+    let more = found.len().saturating_sub(UP_MAX);
+    (found.into_iter().take(UP_MAX).map(|f| f.1).collect(), more)
 }
 
 /// 결재 본문 상한(전체는 데스크톱 카드에서 본다).
@@ -717,6 +771,7 @@ fn run_sender() {
                 }
                 api(&tok, "chat.postEphemeral", &form).map(|_| ())
             }
+            Out::Files { channel, thread_ts, name, dir, since } => upload(&tok, channel, thread_ts, name, dir, *since),
         };
         let pause = match r {
             Ok(()) => {
@@ -1025,7 +1080,7 @@ fn manifest() -> Value {
             "app_home": { "messages_tab_enabled": true, "messages_tab_read_only_enabled": false },
             "bot_user": { "display_name": "Meowffice", "always_online": true } // 소켓 모드 봇은 이걸 켜야 슬랙에 온라인으로 보인다
         },
-        "oauth_config": { "scopes": { "bot": ["chat:write", "chat:write.customize", "im:history", "im:write", "app_mentions:read", "channels:history", "groups:history", "channels:read", "groups:read", "users:read", "files:read"] } },
+        "oauth_config": { "scopes": { "bot": ["chat:write", "chat:write.customize", "im:history", "im:write", "app_mentions:read", "channels:history", "groups:history", "channels:read", "groups:read", "users:read", "files:read", "files:write"] } },
         "settings": {
             "event_subscriptions": { "bot_events": ["app_mention", "message.im", "message.channels", "message.groups"] },
             "interactivity": { "is_enabled": true },
@@ -1273,17 +1328,85 @@ fn attach(rt: &Arc<Runner>, key: &str, ev: &Value, owner: &str) -> Value {
     ev
 }
 
-/// 파일 하나를 봇 토큰으로 내려받아 `dir` 에 쓴다. 반환: (작업 폴더 기준 상대 경로, 바이트). 실패 코드: `no_scope`·`too_big`·`no_url`·`http`·`net`·`write`.
-fn download(tok: &str, f: &Value, dir: &std::path::Path) -> Result<(String, u64), &'static str> {
+/// 파일을 주고받는 HTTP(큰 본문이라 제한 시간이 길다).
+fn file_agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
-    let agent = AGENT.get_or_init(|| {
+    AGENT.get_or_init(|| {
         ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(120)))
             .http_status_as_error(false)
             .redirect_auth_headers(ureq::config::RedirectAuthHeaders::SameHost)
             .build()
             .into()
-    });
+    })
+}
+
+/// 파일 하나를 올려 둔다(새 업로드 API 의 앞 두 단계: 주소 받기 → 바이트 보내기). 반환: (파일 id, 바이트). 게시는 `upload` 가 한 번에.
+fn put(tok: &str, p: &Path) -> Result<(String, u64), ApiErr> {
+    let len = std::fs::metadata(p).map_err(|_| ApiErr::Other("read".into()))?.len();
+    if len > FILE_MAX {
+        return Err(ApiErr::Other("too_big".into()));
+    }
+    let body = std::fs::read(p).map_err(|_| ApiErr::Other("read".into()))?;
+    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let v = api(tok, "files.getUploadURLExternal", &[("filename", &name), ("length", &body.len().to_string())])?;
+    let (Some(url), Some(id)) = (v["upload_url"].as_str().filter(|u| u.starts_with("https://")), v["file_id"].as_str()) else { return Err(ApiErr::Other("no_url".into())) };
+    match file_agent().post(url).send(&body[..]) {
+        Ok(r) if r.status().is_success() => Ok((id.to_string(), body.len() as u64)),
+        Ok(r) => Err(ApiErr::Other(format!("http_{}", r.status().as_u16()))),
+        Err(_) => Err(ApiErr::Net),
+    }
+}
+
+/// 턴 동안 만든 파일을 그 스레드(채널 모드면 채널 본문)에 한 글로 올린다. 네트워크·인증·한도 오류는 그대로 돌려 보내기 스레드가 다시 하게 한다
+/// (게시는 마지막 한 번이라 다시 해도 두 번 올라가지 않는다). 그 밖의 실패는 안내 한 줄(권한 없음은 따로)만 남기고 끝낸다.
+fn upload(tok: &str, channel: &str, thread_ts: &str, name: &str, dir: &Path, since: SystemTime) -> Result<(), ApiErr> {
+    let (files, more) = new_files(dir, since);
+    if files.is_empty() {
+        return Ok(());
+    }
+    let (mut ids, mut bytes, mut fails) = (Vec::new(), 0, Vec::new());
+    for p in &files {
+        match put(tok, p) {
+            Ok((id, n)) => {
+                ids.push(json!({ "id": id, "title": p.file_name().map(|n| n.to_string_lossy()).unwrap_or_default() }));
+                bytes += n;
+            }
+            Err(ApiErr::Other(e)) => {
+                let stop = e == "missing_scope";
+                fails.push(e);
+                if stop {
+                    break;
+                }
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    if !ids.is_empty() {
+        let (list, more_line) = (Value::Array(ids.clone()).to_string(), i18n::tf("slack.post.upload_more", &[("n", &more.to_string())]));
+        let mut form = vec![("files", list.as_str()), ("channel_id", channel)];
+        if !thread_ts.is_empty() {
+            form.push(("thread_ts", thread_ts));
+        }
+        if more > 0 {
+            form.push(("initial_comment", &more_line));
+        }
+        match api(tok, "files.completeUploadExternal", &form) {
+            Err(ApiErr::Other(e)) => fails.push(e),
+            r => r.map(|_| ())?,
+        }
+    }
+    log::debug!("슬랙 만든 파일 올리기: {}개 골라 {}개 올림, {bytes}바이트, 더 있음 {more}, 실패 {fails:?}", files.len(), ids.len());
+    if !fails.is_empty() {
+        let key = if fails.iter().any(|e| e == "missing_scope") { "slack.post.upload_scope" } else { "slack.post.upload_failed" };
+        let _ = post(tok, channel, thread_ts, name, i18n::t(key), false, "");
+    }
+    Ok(())
+}
+
+/// 파일 하나를 봇 토큰으로 내려받아 `dir` 에 쓴다. 반환: (작업 폴더 기준 상대 경로, 바이트). 실패 코드: `no_scope`·`too_big`·`no_url`·`http`·`net`·`write`.
+fn download(tok: &str, f: &Value, dir: &std::path::Path) -> Result<(String, u64), &'static str> {
+    let agent = file_agent();
     let url = f["url_private_download"].as_str().filter(|u| u.starts_with("https://")).ok_or("no_url")?;
     if f["size"].as_u64().unwrap_or(0) > FILE_MAX {
         return Err("too_big");
@@ -1766,6 +1889,39 @@ mod tests {
         assert_eq!(attach_lines(&[]), "");
     }
 
+    /// 만든 파일 올리기: 턴 시작(사용자 글)~끝 사이 새로 생긴 파일만, 숨김·node_modules·받은 첨부는 빼고, 최근 5개 + 나머지 개수.
+    #[test]
+    fn made_files() {
+        let dir = std::env::temp_dir().join(format!("meow-up-{}", config::new_token()));
+        let w = |p: &str| {
+            let p = dir.join(p);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "x").unwrap();
+        };
+        w("old.txt");
+        std::thread::sleep(Duration::from_millis(50));
+        let (l, mut v) = (link(), Live::default());
+        let end = AgentEvent::TurnEnd { turn: "t".into(), outcome: Outcome::Failed, error: None };
+        assert!(uploads(&l, &mut v, &dir, &end).is_none(), "턴 시작을 못 봤으면 올리지 않는다");
+        assert!(uploads(&l, &mut v, &dir, &AgentEvent::UserMessage { id: "u".into(), text: "x".into() }).is_none());
+        let since = v.since.unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        for p in [".env", ".git/a", "node_modules/a", "slack-files/a", "a/b/c/d/e/f/g/deep.txt"] {
+            w(p);
+        }
+        for i in 0..6 {
+            w(&format!("sub/n{i}.txt"));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let o = uploads(&l, &mut v, &dir, &end);
+        assert!(matches!(&o, Some(Out::Files { thread_ts, since: s, .. }) if thread_ts == "100.000100" && *s == since), "실패한 턴도 올린다");
+        assert!(uploads(&l, &mut v, &dir, &end).is_none(), "한 턴에 한 번");
+        let (files, more) = new_files(&dir, since);
+        let names: Vec<_> = files.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        assert_eq!((names, more), (vec!["n5.txt".to_string(), "n4.txt".into(), "n3.txt".into(), "n2.txt".into(), "n1.txt".into()], 1));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn envelopes() {
         assert_eq!(envelope(r#"{"type":"hello","num_connections":2}"#), Env::Hello { connections: 2 });
@@ -1851,7 +2007,7 @@ mod tests {
     #[test]
     fn manifest_has_both_forms() {
         let y = manifest_text(false);
-        assert!(y.contains("socket_mode_enabled: true\n") && y.contains("      - chat:write.customize\n") && y.contains("      - files:read\n") && y.contains("  interactivity:\n    is_enabled: true\n"));
+        assert!(y.contains("socket_mode_enabled: true\n") && y.contains("      - chat:write.customize\n") && y.contains("      - files:read\n") && y.contains("      - files:write\n") && y.contains("  interactivity:\n    is_enabled: true\n"));
         assert_eq!(serde_json::from_str::<Value>(&manifest_text(true)).unwrap(), manifest());
     }
 }

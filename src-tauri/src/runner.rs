@@ -1212,6 +1212,7 @@ impl Runner {
         }
         if let Some(l) = &s.slack {
             slack::outs(l, &mut s.slack_live, &ev, Instant::now()).into_iter().for_each(slack::enqueue);
+            slack::uploads(l, &mut s.slack_live, &s.cwd, &ev).into_iter().for_each(slack::enqueue); // 답 글 뒤에
         }
         let payload = json!({ "key": s.key, "ev": ev });
         let seq = s.push(ev);
