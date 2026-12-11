@@ -1180,7 +1180,8 @@ const OfficeChat = (() => {
           sl.appendChild(b);
         }
         card.appendChild(sl);
-        if (st.slack === 'dm') card.appendChild(el('div', slackSt.owner ? 'chat-svc-n' : 'chat-ban warn', tr(slackSt.owner ? 'chat.new.slack_note' : 'chat.new.slack_noowner')));
+        if (!slackSt.owner) card.appendChild(el('div', 'chat-ban warn', tr('chat.new.slack_noowner')));
+        else if (st.slack === 'dm') card.appendChild(el('div', 'chat-svc-n', tr('chat.new.slack_note')));
         if (st.slack === 'ch' && st.chans && st.chans.length) {
           const sel = el('select', 'chat-ta chat-in');
           for (const c of st.chans) { const op = el('option', '', '#' + c.name); op.value = c.id; sel.appendChild(op); }
@@ -1228,7 +1229,7 @@ const OfficeChat = (() => {
         if (full && !st.name.trim()) return fail('resident.name_needed');
         if (full && st.skill === 'custom' && new TextEncoder().encode(st.custom.trim()).length > CUSTOM_MAX) return fail('resident.err.skill_long');
         // 슬랙 스레드를 열 곳: '' = 주인과의 DM, 채널 id, undefined = 연동 안 함
-        if (slackOk && st.slack === 'dm' && !slackSt.owner) return fail('chat.new.slack_noowner');
+        if (slackOk && st.slack !== 'off' && !slackSt.owner) return fail('chat.new.slack_noowner'); // 주인 확인 전에는 DM·채널 모두 잇지 않는다
         if (slackOk && st.slack === 'ch' && !st.slackCh) return fail('chat.new.slack_nochan');
         const slackTo = !slackOk || st.slack === 'off' ? undefined : st.slack === 'dm' ? '' : st.slackCh;
         st.busy = true; go.disabled = true;
@@ -1243,7 +1244,7 @@ const OfficeChat = (() => {
           // 세션을 만든 뒤 스레드를 연다(서비스와 무관하게 같은 길). 실패해도 대화는 데스크톱에서 그대로 쓴다
           if (r && r.key && slackTo !== undefined) o.invoke('chat_slack_link', { key: r.key, channel: slackTo, name: full ? st.name.trim() : (o.nameOf ? o.nameOf(r.key) : '') }).then(
             () => { o.toast(tr('chat.slack.linked')); if (o.onChanged) o.onChanged(r.key); const s = S.get(r.key); if (s && s.loaded) recheck(s); },
-            (e) => { bad('slack', e); o.toast(tr('chat.slack.link_fail')); });
+            (e) => { bad('slack', e); o.toast(tr(String(e) === 'slack_channel_taken' ? 'chat.slack.channel_taken' : String(e) === 'slack_no_owner' ? 'chat.new.slack_noowner' : 'chat.slack.link_fail')); });
         } catch (e) {
           bad('new', e); st.busy = false; go.disabled = false;
           const k = kindOf(e);

@@ -455,7 +455,7 @@ pub fn call(ev: &Value, owner: &str, bot: &str) -> Call {
     match (s("type"), s("channel").starts_with('D')) {
         ("message", true) if !is_guest(ev, owner) => Call::Dm,
         ("message", true) => Call::NotOwner,
-        ("message", false) if !bot.is_empty() && s("text").contains(&format!("<@{bot}>")) => Call::Channel,
+        ("message", false) if !bot.is_empty() && !owner.is_empty() && s("text").contains(&format!("<@{bot}>")) => Call::Channel, // 주인 확인 전에는 부르기를 받지 않는다
         _ => Call::Ignore,
     }
 }
@@ -1211,12 +1211,19 @@ pub fn link(rt: &Arc<Runner>, key: &str, channel: &str, name: &str) -> Result<()
         ApiErr::Other(c) => c,
         e => format!("{e:?}").to_lowercase(),
     };
+    // 주인 확인 전에는 어디에도 잇지 않는다(결재·DM 이 주인 기준이라, 주인 없이 이으면 아무도 결재할 수 없는 대화가 된다)
+    let owner = status().owner;
+    log::debug!("슬랙 잇기: 채널 {} · 주인 정함 {}", !channel.is_empty(), !owner.is_empty());
+    if owner.is_empty() {
+        return Err("slack_no_owner".into());
+    }
+    // 채널 하나에 고양이 하나: 이미 그 채널에서 대화 중인 고양이가 있으면 막는다(둘이면 누가 받을지 헷갈린다)
+    if !channel.is_empty() && rt.slack_find(channel, "").is_some_and(|k| k != key) {
+        log::debug!("슬랙 잇기: 그 채널에 이미 다른 고양이 → 막음");
+        return Err("slack_channel_taken".into());
+    }
     // DM: 주인과의 DM 채널을 연다(이미 있으면 그 채널). 사용자 id 로 바로 올리면 돌아온 채널 id 로는 스레드를 읽고 쓸 수 없었다(실측)
     let target = if channel.is_empty() {
-        let owner = status().owner;
-        if owner.is_empty() {
-            return Err("slack_no_owner".into());
-        }
         api(&tok, "conversations.open", &[("users", &owner)]).map_err(code)?["channel"]["id"].as_str().unwrap_or("").to_string()
     } else {
         channel.to_string()
@@ -1227,7 +1234,9 @@ pub fn link(rt: &Arc<Runner>, key: &str, channel: &str, name: &str) -> Result<()
         (s.service.provider(), crate::runner::project_of(&s.cwd)) // 폴더는 마지막 이름만(전체 경로에는 사용자 이름이 들어간다)
     };
     let name: String = name.trim().chars().take(40).collect();
-    let text = i18n::tf("slack.post.hello", &[("name", &name), ("svc", svc), ("folder", &folder)]);
+    // 채널은 채널 모드(스레드에 묶이지 않음): 인사 글도 "멘션하거나 이 글에 답글" 로 안내
+    let bot = format!("<@{}>", hub().st.lock().unwrap().bot_user);
+    let text = if channel.is_empty() { i18n::tf("slack.post.hello", &[("name", &name), ("svc", svc), ("folder", &folder)]) } else { i18n::tf("slack.post.hello_ch", &[("name", &name), ("svc", svc), ("folder", &folder), ("bot", &bot)]) };
     let (channel, ts) = post(&tok, &target, "", &name, &text, false, "").map_err(code)?;
     log::debug!("슬랙 스레드 열림: DM {}", channel.starts_with('D'));
     if let Some(s) = rt.sessions.lock().unwrap().get_mut(key) {
@@ -1308,7 +1317,11 @@ fn inbound(rt: &Arc<Runner>, ev: &Value) {
         Call::NotOwner => return enqueue(Out::Say { channel: s("channel").into(), thread_ts: String::new(), name: String::new(), text: i18n::t("slack.post.dm_owner_only").into(), md: false }),
         Call::Ignore => return,
     }
-    let Some(key) = rt.slack_find(s("channel"), s("thread_ts")) else {
+    // 채널 대화(채널 모드)는 스레드에 묶이지 않는다: 봇 글에 단 답글도 그 채널 대화로 받는다(출근 인사에 답글을 다는 게 자연스럽다)
+    let bot = hub().st.lock().unwrap().bot_user.clone();
+    let to_bot = !bot.is_empty() && s("parent_user_id") == bot && !s("channel").starts_with('D');
+    let found = rt.slack_find(s("channel"), s("thread_ts")).or_else(|| to_bot.then(|| rt.slack_find(s("channel"), "")).flatten());
+    let Some(key) = found else {
         log::debug!("슬랙 글 버림: 이 PC 세션의 스레드가 아님");
         return;
     };
@@ -1985,6 +1998,7 @@ mod tests {
         assert_eq!(ev(json!({ "type": "app_mention", "channel": "C1", "user": "U2", "text": "<@B9> 안녕" })), Call::Ignore, "같은 글이 app_mention 으로도 옴 — 한 번만");
         assert_eq!(ev(json!({ "type": "message", "channel": "C1", "user": "U2", "text": "<@B9> 안녕", "thread_ts": "1.1" })), Call::Thread, "스레드 안 멘션은 스레드 답글로");
         assert_eq!(call(&json!({ "type": "message", "channel": "C1", "user": "U2", "text": "<@B9> 안녕" }), "U1", ""), Call::Ignore, "봇 id 를 아직 모름");
+        assert_eq!(call(&json!({ "type": "message", "channel": "C1", "user": "U2", "text": "<@B9> 안녕" }), "", "B9"), Call::Ignore, "주인 확인 전");
         assert_eq!(ev(json!({ "type": "message", "channel": "C1", "user": "U2", "thread_ts": "1.1" })), Call::Thread);
         assert_eq!(strip_mention("<@B9> 빌드해 줘 <@U2>", "B9"), "빌드해 줘 <@U2>");
     }

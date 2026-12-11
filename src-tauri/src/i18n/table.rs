@@ -198,6 +198,13 @@ pub const TABLE: &[(&str, &str, &str, &str)] = &[
     ("sched.why.other", "오류", "error", "エラー"),
     ("slack.auth.title", "슬랙 연결이 끊겼어요", "Slack is disconnected", "Slack との接続が切れました"),
     ("slack.auth.message", "토큰이 폐기됐거나 Socket Mode 가 꺼져 있어요. 설정 › 연동 › Slack 에서 토큰을 다시 넣어 주세요.", "The token was revoked or Socket Mode is off. Enter the tokens again in Settings › Integrations › Slack.", "トークンが無効になったか、Socket Mode がオフです。設定 › 連携 › Slack でトークンを入れ直してください。"),
+    ("slack.post.hello_ch", "🐱 {name} ({svc}) 출근했다냥!
+폴더: {folder}
+이 채널에서 {bot} 으로 부르거나 이 글에 답글을 달면 내가 받을게냥.", "🐱 {name} ({svc}) is at work, meow~
+Folder: {folder}
+Mention {bot} in this channel or reply to this message and I'll pick it up, meow~", "🐱 {name}（{svc}）出勤したにゃ！
+フォルダー: {folder}
+このチャンネルで {bot} とメンションするか、この投稿に返信すると受け取るにゃ。"),
     ("slack.post.hello", "🐱 {name} ({svc}) 출근했다냥!\n폴더: {folder}\n이 스레드에 답글을 달면 내가 받을게냥.", "🐱 {name} ({svc}) is at work, meow~\nFolder: {folder}\nReply in this thread and I'll pick it up, meow~", "🐱 {name}（{svc}）出勤したにゃ！\nフォルダー: {folder}\nこのスレッドに返信すると受け取るにゃ。"),
     ("slack.post.working", "⏳ 일하는 중이다냥", "⏳ Working on it, meow~", "⏳ 作業中だにゃ"),
     ("slack.post.working_n", "⏳ 일하는 중이다냥 · 도구 {n}번", "⏳ Working on it, meow~ · {n} tool calls", "⏳ 作業中だにゃ · ツール {n} 回"),
