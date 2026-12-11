@@ -657,7 +657,7 @@ function updateBoss(){
       if (a.t % 25 === 1){
         for (let i=-1;i<=1;i++)
           ebullets.push({ x:b.x + i*24, y:b.y + 16*b.sc, vx:i*0.6, vy:1.3, r:6, col:'#ff7af0',
-                          yarn:true, home:0.05 + lv*0.002, life:260 });
+                          yarn:true, home:Math.min(0.06, 0.045 + lv*0.0015), steer:80, life:260 }); // 27스테이지(원숭이 보스)에서 피할 수 없던 것: 휘는 힘에 상한, 80프레임만 쫓는다
         SFX.meow();
       }
       if (a.t >= 105) endAct();
@@ -904,9 +904,11 @@ function updateEnemies(){
 
 function updateEBullets(){
   for (const b of ebullets){
-    if (b.home && player && player.alive){        // 추적탄: 플레이어 쪽으로 서서히 휘어짐
+    // 추적탄: 처음 잠깐만, 플레이어보다 충분히 위에 있을 때만 휘어진다 → 마지막엔 곧게 날아와 옆으로 비키면 피할 수 있다
+    if (b.home && b.steer > 0 && player && player.alive && player.y - b.y > 70){
       const dx = player.x - b.x, dy = player.y - b.y, d = Math.hypot(dx, dy) || 1;
-      b.vx += (dx/d*2.8 - b.vx)*b.home; b.vy += (dy/d*2.8 - b.vy)*b.home;
+      b.vx += (dx/d*2.6 - b.vx)*b.home; b.vy += (dy/d*2.6 - b.vy)*b.home;
+      b.steer--;
     }
     b.x += b.vx; b.y += b.vy;
     if (b.life) b.life--;
