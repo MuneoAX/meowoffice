@@ -1211,6 +1211,11 @@ fn apply_health(app: &AppHandle) {
 ///
 /// # 참조
 /// `alerts::Alerts::add_local`, `alerts_changed`. `apply_health`·`poll_provider_health` 에서 호출.
+/// 연결 상태 카드의 서비스(카드 왼쪽 위 로고). 카드 id 의 앞말로 정한다 — 없으면 모든 카드가 Claude 로고로 보였다(오류 제보 QW9K).
+fn card_provider(id: &str) -> &'static str {
+    ["chatgpt", "antigravity", "gemini"].into_iter().find(|p| id.starts_with(p)).unwrap_or("claude")
+}
+
 fn apply_health_card(app: &AppHandle, id: &str, name: &str, page: &str, issue: Option<health::Issue>) {
     let state = app.state::<AppState>();
     let now = Utc::now();
@@ -1229,6 +1234,7 @@ fn apply_health_card(app: &AppHandle, id: &str, name: &str, page: &str, issue: O
                         message: i.detail,
                         state: "status".into(),
                         env: "status".into(),
+                        provider: card_provider(id),
                         url: i.url,
                         updated_at: now.to_rfc3339_opts(SecondsFormat::Secs, true),
                         ..Default::default()
@@ -1244,6 +1250,7 @@ fn apply_health_card(app: &AppHandle, id: &str, name: &str, page: &str, issue: O
                     message: i18n::t("health.recovered.message").into(),
                     state: "recovered".into(),
                     env: "status".into(),
+                    provider: card_provider(id),
                     url: page.into(),
                     updated_at: now.to_rfc3339_opts(SecondsFormat::Secs, true),
                     ..Default::default()
@@ -4633,6 +4640,11 @@ fn plain_notes(md: &str) -> String {
 #[cfg(test)]
 mod progress_tests {
     use super::*;
+
+    #[test]
+    fn health_card_logo() {
+        assert_eq!([card_provider("claude-status"), card_provider("chatgpt-status"), card_provider("chatgpt-status-web"), card_provider("antigravity-status"), card_provider("gemini-status")], ["claude", "chatgpt", "chatgpt", "antigravity", "gemini"]);
+    }
 
     /// 산 옷은 합쳐지고(옛 값이 늦게 와도 남는다) 차림은 새 값으로 바뀌며(벗기기), 옷 없는 옛 기록은 옷장을 건드리지 않는지 확인한다.
     #[test]
