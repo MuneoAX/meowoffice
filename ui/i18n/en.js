@@ -49,6 +49,8 @@ I18N.add('en', {
   'room.laundry.use': 'Wash · dry',
   'room.nap': 'Nap room',
   'room.nap.use': 'Naps',
+  'room.restroom': 'Restroom',
+  'room.restroom.use': 'Litter break · wash paws',
   'weather.fog': 'Fog',
   'weather.drizzle': 'Drizzle',
   'weather.rain': 'Rain',

@@ -78,6 +78,7 @@ I18N.add('ja', {
   "status.doing.fish": "釣り",
   "status.doing.meeting": "会議",
   "status.doing.read": "読書",
+  "status.doing.restroom": "お手洗いへ",
   "status.doing.rest": "休憩",
   "status.doing.skate": "スケート",
   "status.doing.walk": "散歩",

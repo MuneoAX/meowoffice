@@ -51,6 +51,8 @@ I18N.add('ko', {
   'room.laundry.use': '빨래 · 건조',
   'room.nap': '수면실',
   'room.nap.use': '낮잠',
+  'room.restroom': '화장실',
+  'room.restroom.use': '볼일 · 손 씻기',
   'weather.fog': '안개',
   'weather.drizzle': '이슬비',
   'weather.rain': '비',

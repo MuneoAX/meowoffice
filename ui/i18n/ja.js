@@ -51,6 +51,8 @@ I18N.add('ja', {
   'room.laundry.use': '洗濯・乾燥',
   'room.nap': '仮眠室',
   'room.nap.use': 'お昼寝',
+  'room.restroom': 'お手洗い',
+  'room.restroom.use': 'ひと休み・手洗い',
   'weather.fog': '霧',
   'weather.drizzle': '霧雨',
   'weather.rain': '雨',

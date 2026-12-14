@@ -356,7 +356,7 @@ const OfficeDay = (() => {
     // 벽 위 띠 조명 (높은 벽 안쪽 위 끝)
     const coveMat = new BABYLON.StandardMaterial('coveMat', scene);
     coveMat.disableLighting = true; coveMat.emissiveColor = hex('#ffcf8f');
-    const COVES = [[22, 2.62, 27.72, 43.6, 0.05], [31.72, 2.62, 9.1, 0.05, 17.8], [43.72, 2.62, 23, 0.05, 9.6]]; // 북쪽 벽(별관 끝까지) · 동쪽 벽(z 0~18) · 별관 동쪽 벽
+    const COVES = [[24, 2.62, 27.72, 47.6, 0.05], [31.72, 2.62, 9.1, 0.05, 17.8], [47.72, 2.62, 23, 0.05, 9.6]]; // 북쪽 벽(별관 끝까지) · 동쪽 벽(z 0~18) · 별관 동쪽 벽
     const coves = COVES.map(([x, y, z, w, d]) => {
       const m = BABYLON.MeshBuilder.CreateBox('cove', { width: w, height: 0.05, depth: d }, scene);
       m.position.set(x, y, z); m.material = coveMat; m.isPickable = false;

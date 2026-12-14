@@ -644,6 +644,18 @@ const OfficeDemo = (() => {
       ['rest', 1, (a) => { const s = free('sofa'); if (!s.length) return false; goTo(a, pick(s), rnd(16, 30)); return true; }],
       // 별관 들르기: 탈의실 사물함·거울 앞이나 세탁기 앞에 잠깐 선다 (옷장 기능이 붙으면 여기서 옷을 갈아입는다)
       ['dress', 0.5, (a) => { const s = free('dress').concat(free('laundry')); if (!s.length) return false; goTo(a, pick(s), rnd(8, 14)); return true; }],
+      // 화장실: 빈 칸 변기에 잠깐 앉았다가 세면대 앞에서 손을 씻고(자리의 act 'type' = 손 비비기) 나온다. 세면대가 다 찼으면 그냥 다음 일과로
+      ['restroom', 0.3, (a) => {
+        const s = free('toilet');
+        if (!s.length) return false;
+        const stall = pick(s);
+        goTo(a, stall, Infinity, () => timer(rnd(5, 8), () => {
+          if (a.what !== 'restroom' || a.at !== stall) return;
+          const w = free('wash');
+          if (w.length) goTo(a, pick(w), rnd(4, 6)); else a.until = 0;
+        }));
+        return true;
+      }],
       // 오락 한 판: 라운지 오락기 앞 둥근 의자(1P·2P)에 앉아 조이스틱을 두드린다 (자리의 act 'type' = 타자 동작). 동료를 부르지 않는다 — 저마다 쉬러 와서 빈 자리에 앉으니 하나일 때도 둘일 때도 있다
       ['arcade', 0.6, (a) => { const s = free('arcade'); if (!s.length) return false; goTo(a, pick(s), rnd(14, 24)); return true; }],
       /**

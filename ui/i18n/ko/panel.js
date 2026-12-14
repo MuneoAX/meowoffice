@@ -78,6 +78,7 @@ I18N.add('ko', {
   "status.doing.fish": "낚시",
   "status.doing.meeting": "회의",
   "status.doing.read": "책 읽기",
+  "status.doing.restroom": "화장실 다녀오는 중",
   "status.doing.rest": "휴식",
   "status.doing.skate": "스케이트",
   "status.doing.walk": "산책",
