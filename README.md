@@ -142,7 +142,7 @@ Please report bugs and ideas in [Issues](https://github.com/MuneoAX/meowoffice/i
 
 ## License
 
-- Code: [MIT](LICENSE) © 2026 Muneo AI Co., Ltd.
+- Code: [MIT](LICENSE) © 2026 [Muneo AI Co., Ltd.](https://muneo.co.kr/)
 - 3D models, sounds, and other third-party assets: each source's license (mostly CC0) — [assets/licenses/](assets/licenses/)
 - Cat 3D models (v2): built from our own concept art by `scripts/build-cat-v2.mjs`, which generates the mesh, skeleton and coat patterns from formulas, then checked in Blender
 - Special thanks: cat character design — [@yoonbang.ai](https://www.threads.com/@yoonbang.ai)

@@ -142,7 +142,7 @@ npm run build                      # 설치 파일 (src-tauri/target/release/bun
 
 ## 라이선스
 
-- 코드: [MIT](LICENSE) © 2026 Muneo AI Co., Ltd. (주식회사 문어AI)
+- 코드: [MIT](LICENSE) © 2026 [Muneo AI Co., Ltd.](https://muneo.co.kr/) (주식회사 문어AI)
 - 3D 모델·소리 등 외부 자산: 각 출처의 라이선스(대부분 CC0) — [assets/licenses/](assets/licenses/)
 - 고양이 3D 모델(v2): 자체 시안을 바탕으로 `scripts/build-cat-v2.mjs` 가 메시·뼈대·무늬를 식으로 만들고 Blender 로 검수함
 - Special thanks: 고양이 캐릭터 디자인 — [@yoonbang.ai](https://www.threads.com/@yoonbang.ai)

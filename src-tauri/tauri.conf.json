@@ -53,7 +53,7 @@
     ],
     "category": "Utility",
     "publisher": "muneo",
-    "copyright": "© 2026 Muneo AI Co., Ltd. (주식회사 문어AI)",
+    "copyright": "© 2026 Muneo AI Co., Ltd. (주식회사 문어AI) https://muneo.co.kr/",
     "windows": {
       "nsis": { "installerHooks": "./installer-hooks.nsh" },
       "wix": { "language": "ko-KR", "upgradeCode": "29b5d8b0-097c-50ab-a28e-e47e6ccd5d78" }

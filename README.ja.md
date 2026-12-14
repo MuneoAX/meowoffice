@@ -141,7 +141,7 @@ npm run build                      # インストーラー (src-tauri/target/rel
 
 ## ライセンス
 
-- コード: [MIT](LICENSE) © 2026 Muneo AI Co., Ltd.
+- コード: [MIT](LICENSE) © 2026 [Muneo AI Co., Ltd.](https://muneo.co.kr/)
 - 3D モデル、サウンドなどのサードパーティ素材: 各提供元のライセンス (ほとんどが CC0) — [assets/licenses/](assets/licenses/)
 - ネコの 3D モデル (v2): オリジナルのコンセプトアートをもとに `scripts/build-cat-v2.mjs` がメッシュ・骨格・柄を数式で生成し、Blender で検品
 - Special thanks: ネコのキャラクターデザイン — [@yoonbang.ai](https://www.threads.com/@yoonbang.ai)
