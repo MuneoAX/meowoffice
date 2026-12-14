@@ -1,28 +1,19 @@
-MIT License
-
+Meowffice
 Copyright (c) 2026 Muneo AI Co., Ltd. (https://muneo.co.kr/)
+All rights reserved.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+누구나 개인적인 용도로 Meowffice 를 무료로 내려받아 사용할 수 있습니다.
+그 밖의 사용(다시 배포, 고쳐서 배포, 판매나 서비스에 포함하는 등 상업적 이용)은
+주식회사 문어AI(Muneo AI Co., Ltd.)의 서면 허락이 필요합니다.
+이 소프트웨어는 "있는 그대로" 제공되며, 어떠한 보증도 하지 않습니다.
+사용으로 생긴 손해에 대해 저작권자는 책임지지 않습니다.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+Anyone may download and use Meowffice free of charge for personal use.
+Any other use (redistribution, distributing modified versions, or commercial use
+such as selling it or including it in a product or service) requires written
+permission from Muneo AI Co., Ltd.
+The software is provided "as is", without warranty of any kind.
+In no event shall the copyright holder be liable for any damages arising from its use.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
----
-
-This license covers the source code only. Third-party assets keep their own
-licenses (see assets/licenses/), bundled Babylon.js is Apache-2.0
-(ui/vendor/babylon/license.md), and product names and logos of other
-companies are their trademarks (see NOTICE.md).
+Third-party assets and libraries included in this repository keep their own licenses
+(see assets/licenses/ and ui/vendor/babylon/license.md).
