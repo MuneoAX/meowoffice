@@ -1347,6 +1347,23 @@ fn sessions_from_rows(rows: Vec<Row>, now: DateTime<Utc>, running: bool, dir: &P
     out
 }
 
+/// hub 없이 도는 agy(CLI·헤드리스)의 "응답 중" 판정 기준: 대화 파일이 이 안에 쓰였으면 일하는 중.
+const WRITE_BUSY: Duration = Duration::from_secs(90);
+
+/// 대화 `id` 의 마지막 쓰기 시각: conversations/<id>.db(-wal·.pb)·brain/<id> 폴더 중 가장 늦은 것(턴 중에는 -wal 만 자람, 실측). `agy usage` 가 건드린 시각은 빼고(`activity_time`).
+fn last_written(dir: &Path, id: &str) -> Option<SystemTime> {
+    let conv = dir.join("conversations");
+    [conv.join(format!("{id}.db")), conv.join(format!("{id}.db-wal")), conv.join(format!("{id}.pb")), dir.join("brain").join(id)]
+        .iter()
+        .filter_map(|p| activity_time(p, std::fs::metadata(p).ok()?.modified().ok()?))
+        .max()
+}
+
+/// 마지막 쓰기가 `WRITE_BUSY` 안이면 응답 중 — 멈추면 저절로 쉼으로 돌아간다(남은 상태값이 아니라 파일 시각 기준).
+fn recently_written(written: Option<SystemTime>, now: SystemTime) -> bool {
+    written.is_some_and(|t| now.duration_since(t).map_or(true, |d| d <= WRITE_BUSY))
+}
+
 /// 텍스트에서 비지 않은 첫 줄을 80자까지 뽑는다.
 ///
 /// # 인자
@@ -1939,9 +1956,24 @@ pub fn snapshot(viewing: bool) -> Snapshot {
     for d in dir.parent().map(existing_dirs).unwrap_or_default() {
         // hub(언어 서버)는 IDE 폴더(dir) 것 — CLI 폴더의 "응답 중" 신호는 agy 가 죽어도 남을 수 있어 hub 없이는 믿지 않는다(쉼으로 보고 IDLE_MINUTES 뒤 퇴근)
         let running = remote.running && d == dir;
-        let mut found = read_rows(&d.join("conversation_summaries.db")).map(|rows| sessions_from_rows(rows, now, running, &d)).unwrap_or_default();
-        if found.is_empty() {
-            found = sessions_from_files(&d, now);
+        let rows = read_rows(&d.join("conversation_summaries.db")).unwrap_or_default();
+        let children: std::collections::HashSet<String> = rows.iter().filter(|r| !r.parent.is_empty()).map(|r| r.id.clone()).collect();
+        let mut found = sessions_from_rows(rows, now, running, &d);
+        // 새 대화의 DB 줄은 처음에 수정 시각이 비어(0001년) 목록에서 빠진다(실측) — 그동안은 대화 파일로 보인다. 이미 잡힌 id·하위 대화는 빼고 더한다
+        let fresh: Vec<PSession> = sessions_from_files(&d, now).into_iter().filter(|s| !children.contains(&s.id) && !found.iter().any(|x| x.id == s.id)).collect();
+        log::debug!("agy 대화 목록에 아직 없는 대화 파일: {}개", fresh.len());
+        found.extend(fresh);
+        if !running {
+            for s in &mut found {
+                let written = last_written(&d, &s.id);
+                let busy = recently_written(written, SystemTime::now());
+                if busy || !s.status.is_empty() {
+                    log::debug!("agy 대화 파일 시각 판정 {}: {}초 전 → {}", s.id.get(..8).unwrap_or(&s.id), written.and_then(|t| t.elapsed().ok()).map_or(-1, |e| e.as_secs() as i64), if busy { "응답 중" } else { "쉼" });
+                }
+                if busy {
+                    s.status = "busy".into();
+                }
+            }
         }
         let name = d.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         log::debug!("agy 세션 폴더 {name}: 최근 {}개, 진행 중 {}개 (hub 신호 반영 {running})", found.len(), found.iter().filter(|s| !s.status.is_empty()).count());
@@ -1980,6 +2012,16 @@ mod tests {
         std::fs::create_dir_all(g.join("antigravity")).unwrap();
         assert_eq!(existing_dirs(&g), vec![g.join("antigravity"), g.join("antigravity-cli")]);
         let _ = std::fs::remove_dir_all(&g);
+    }
+
+    /// hub 없는 agy: 대화 파일이 90초 안에 쓰였으면 응답 중, 그보다 오래됐거나 모르면 쉼.
+    #[test]
+    fn recently_written_window() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1000);
+        assert!(recently_written(Some(now - Duration::from_secs(90)), now));
+        assert!(!recently_written(Some(now - Duration::from_secs(91)), now));
+        assert!(recently_written(Some(now + Duration::from_secs(1)), now), "시계가 살짝 앞선 파일도 방금 쓴 것");
+        assert!(!recently_written(None, now));
     }
 
     #[test]
