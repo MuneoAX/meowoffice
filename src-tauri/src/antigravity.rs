@@ -57,7 +57,13 @@ const DATA_DIRS: [&str; 2] = ["antigravity", "antigravity-cli"];
 /// `token_report`·`last_image`·`probe_health`·`snapshot` 이 호출.
 fn data_dir() -> Option<PathBuf> {
     let g = directories::BaseDirs::new()?.home_dir().join(".gemini");
-    Some(DATA_DIRS.iter().map(|n| g.join(n)).find(|d| d.is_dir()).unwrap_or_else(|| g.join(DATA_DIRS[0])))
+    Some(existing_dirs(&g).into_iter().next().unwrap_or_else(|| g.join(DATA_DIRS[0])))
+}
+
+/// `g`(~/.gemini) 아래 있는 `DATA_DIRS` 폴더 전부(후보 순서대로).
+/// IDE 와 CLI 가 같이 깔려 있으면 다른 에이전트가 헤드리스로 부른 `agy -p` 대화는 CLI 폴더에만 남으므로 세션은 둘 다 읽는다.
+fn existing_dirs(g: &Path) -> Vec<PathBuf> {
+    DATA_DIRS.iter().map(|n| g.join(n)).filter(|d| d.is_dir()).collect()
 }
 
 /// 설치 폴더 이름 후보: 새 앱 "Antigravity IDE" → 예전 앱 "Antigravity".
@@ -1232,12 +1238,12 @@ fn read_rows(db: &Path) -> Option<Vec<Row>> {
     let mut wal = db.as_os_str().to_owned();
     wal.push("-wal");
     let key = (stamp(db), stamp(Path::new(&wal)));
-    /// 대화 목록 캐시 형태: ((DB 파일 상태, WAL 파일 상태), 읽은 결과). 상태는 (수정 시각, 크기).
-    type RowsCache = Option<((Option<(std::time::SystemTime, u64)>, Option<(std::time::SystemTime, u64)>), Option<Vec<Row>>)>;
+    /// 대화 목록 캐시 형태: DB 경로 → ((DB 파일 상태, WAL 파일 상태), 읽은 결과). 상태는 (수정 시각, 크기). IDE·CLI 폴더를 번갈아 읽어도 서로 지우지 않게 경로별.
+    type RowsCache = Option<HashMap<PathBuf, ((Option<(SystemTime, u64)>, Option<(SystemTime, u64)>), Option<Vec<Row>>)>>;
     /// `read_rows` 의 캐시 (`Mutex` 로 보호).
     static ROWS: Mutex<RowsCache> = Mutex::new(None);
     if let Ok(g) = ROWS.lock() {
-        if let Some((k, rows)) = g.as_ref() {
+        if let Some((k, rows)) = g.as_ref().and_then(|m| m.get(db)) {
             if *k == key && key.0.is_some() {
                 return rows.clone();
             }
@@ -1245,7 +1251,7 @@ fn read_rows(db: &Path) -> Option<Vec<Row>> {
     }
     let rows = read_rows_uncached(db);
     if let Ok(mut g) = ROWS.lock() {
-        *g = Some((key, rows.clone()));
+        g.get_or_insert_with(HashMap::new).insert(db.to_path_buf(), (key, rows.clone()));
     }
     rows
 }
@@ -1852,7 +1858,8 @@ pub fn last_image(id: &str) -> Option<String> {
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return None;
     }
-    let media = data_dir()?.join("brain").join(id).join(".system_generated").join("logs").join("media");
+    let g = data_dir()?.parent()?.to_path_buf();
+    let media = existing_dirs(&g).into_iter().map(|d| d.join("brain").join(id).join(".system_generated").join("logs").join("media")).find(|m| m.is_dir())?;
     let (path, mt) = std::fs::read_dir(&media)
         .ok()?
         .flatten()
@@ -1885,7 +1892,7 @@ pub fn last_image(id: &str) -> Option<String> {
 /// Antigravity 의 현재 상태를 `Snapshot` 으로 모은다.
 ///
 /// 데이터 폴더나 설치 폴더가 있으면 installed 로 본다. 로그인은 서버가 확인했거나(서버가 부정하지 않았다면) 자격 증명 항목이 있으면 true 로 판정하고, 계정은 서버 값 → 마지막 로그인 계정 순이다.
-/// 요금제·한도·인증 만료(signed_out)는 `fetch_remote` 결과를 쓰고, hub(IDE)가 없으면 `cli_fill`(`agy usage --json`)로 채운다. 세션은 대화 DB(`sessions_from_rows`)에서, 비면 파일(`sessions_from_files`)에서 만들어 최근순으로 정렬한다. 비밀값은 결과에 넣지 않는다.
+/// 요금제·한도·인증 만료(signed_out)는 `fetch_remote` 결과를 쓰고, hub(IDE)가 없으면 `cli_fill`(`agy usage --json`)로 채운다. 세션은 있는 데이터 폴더 전부(IDE·CLI, `existing_dirs`)의 대화 DB(`sessions_from_rows`)에서, 비면 파일(`sessions_from_files`)에서 만들어 같은 id 는 한 번만 넣고 최근순으로 정렬한다. 비밀값은 결과에 넣지 않는다.
 ///
 /// # 인자
 /// - `viewing`: 사용량을 보는 화면(오피스 창)이 보이는지 — 참일 때만 캐시가 없으면 무거운 `agy usage` 를 실행한다
@@ -1928,11 +1935,21 @@ pub fn snapshot(viewing: bool) -> Snapshot {
     s.app_closed = !remote.running && s.limits.is_empty();
     s.error =if !s.logged_in && !remote.running { msg_not_logged_in().into() } else { remote.error.clone() };
 
-    let mut sessions = read_rows(&dir.join("conversation_summaries.db"))
-        .map(|rows| sessions_from_rows(rows, now, remote.running, &dir))
-        .unwrap_or_default();
-    if sessions.is_empty() {
-        sessions = sessions_from_files(&dir, now);
+    let mut sessions: Vec<PSession> = vec![];
+    for d in dir.parent().map(existing_dirs).unwrap_or_default() {
+        // hub(언어 서버)는 IDE 폴더(dir) 것 — CLI 폴더의 "응답 중" 신호는 agy 가 죽어도 남을 수 있어 hub 없이는 믿지 않는다(쉼으로 보고 IDLE_MINUTES 뒤 퇴근)
+        let running = remote.running && d == dir;
+        let mut found = read_rows(&d.join("conversation_summaries.db")).map(|rows| sessions_from_rows(rows, now, running, &d)).unwrap_or_default();
+        if found.is_empty() {
+            found = sessions_from_files(&d, now);
+        }
+        let name = d.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        log::debug!("agy 세션 폴더 {name}: 최근 {}개, 진행 중 {}개 (hub 신호 반영 {running})", found.len(), found.iter().filter(|s| !s.status.is_empty()).count());
+        for s in found {
+            if !sessions.iter().any(|x| x.id == s.id) {
+                sessions.push(s);
+            }
+        }
     }
     sessions.sort_by(|a, b| b.last_at.cmp(&a.last_at));
     s.sessions = sessions;
@@ -1951,6 +1968,18 @@ mod tests {
         assert_eq!(keychain_login(Some(44)), Some(false)); // 항목 없음 = 로그인 안 됨
         assert_eq!(keychain_login(Some(1)), None); // 다른 오류
         assert_eq!(keychain_login(None), None); // 실행 실패·신호로 끝남
+    }
+
+    /// IDE·CLI 폴더가 같이 있으면 둘 다(IDE 먼저) — 헤드리스 agy 대화(CLI 폴더)도 고양이가 된다.
+    #[test]
+    fn existing_dirs_both() {
+        let g = std::env::temp_dir().join(format!("meowffice-agy-dirs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&g);
+        std::fs::create_dir_all(g.join("antigravity-cli")).unwrap();
+        assert_eq!(existing_dirs(&g), vec![g.join("antigravity-cli")]);
+        std::fs::create_dir_all(g.join("antigravity")).unwrap();
+        assert_eq!(existing_dirs(&g), vec![g.join("antigravity"), g.join("antigravity-cli")]);
+        let _ = std::fs::remove_dir_all(&g);
     }
 
     #[test]
