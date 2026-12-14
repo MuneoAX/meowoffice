@@ -1,7 +1,7 @@
 ---
 name: meow-svg-diagram
 description: "Draw flowcharts, structure diagrams, org charts, timelines and comparison tables as a single self-contained SVG code block. Use when the user asks for a diagram, chart of a process, structure or schedule, or any picture that explains how things relate."
-license: MIT
+license: Complete terms in LICENSE.txt
 metadata:
   source: "Meowffice (this repository, written for the app)"
   version: "1"
