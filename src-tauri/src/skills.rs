@@ -117,7 +117,7 @@ mod tests {
                 assert!(["name", "description", "license", "metadata"].contains(&k), "{id}: {k}");
             }
             assert!(fm.contains(&format!("name: meow-{id}")), "{id} 이름");
-            assert!(fm.contains("license: MIT") || fm.contains("license: Apache-2.0"), "{id} 라이선스");
+            assert!(fm.contains("license: MIT") || fm.contains("license: Apache-2.0") || fm.contains("license: Complete terms in LICENSE.txt"), "{id} 라이선스"); // 우리 스킬은 개인 무료 사용 허락(LICENSE.txt)
             let b = body(&raw);
             assert!(!b.is_empty() && !b.starts_with("---"));
             assert!(!b.lines().any(|l| l.trim_start().starts_with("!`")), "{id}: 로드 때 실행 줄");

@@ -174,7 +174,64 @@ static RENEW: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
 /// # 참조
 /// `renewed`, `cli_auth_status`. `fetch_plan`·`fetch_cloud_sessions` 가 호출.
 fn cred(claude_dir: &Path) -> Result<Cred, ApiError> {
-    renewed(claude_dir, &RENEW, cli_auth_status)
+    renewed(claude_dir, &RENEW, || {
+        let ok = cli_auth_status();
+        // `claude auth status` 는 로그인 여부만 보고 토큰을 새로 받지 않는다(오류 제보 QW9K: 0.3초 만에 "로그인됨" 인데 계속 만료).
+        // CLI 가 로그인됨이라는데 여전히 만료면, CLI 와 같은 갱신 요청으로 토큰을 새로 받아 자격증명 파일에 적는다.
+        if ok && matches!(read_cred(claude_dir), Err(ApiError::Expired)) {
+            refresh_file(claude_dir);
+        }
+        ok
+    })
+}
+
+/// 갱신 토큰을 받는 주소와 Claude Code 의 OAuth 클라이언트 id(CLI 가 쓰는 공개 값).
+const TOKEN_URL: &str = "https://console.anthropic.com/v1/oauth/token";
+const CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
+
+/// 자격증명 JSON(`claudeAiOauth`)에 갱신 응답을 적는다(순수). 새 갱신 토큰이 없으면 예전 것을 둔다.
+/// 응답에 액세스 토큰이 없으면 false(아무것도 바꾸지 않음).
+fn apply_refresh(file: &mut Value, resp: &Value, now_ms: i64) -> bool {
+    let (Some(access), Some(o)) = (resp["access_token"].as_str().filter(|t| !t.is_empty()), file.get_mut("claudeAiOauth").and_then(Value::as_object_mut)) else {
+        return false;
+    };
+    o.insert("accessToken".into(), access.into());
+    if let Some(rt) = resp["refresh_token"].as_str().filter(|t| !t.is_empty()) {
+        o.insert("refreshToken".into(), rt.into());
+    }
+    o.insert("expiresAt".into(), (now_ms + resp["expires_in"].as_i64().unwrap_or(3600) * 1000).into());
+    true
+}
+
+/// 자격증명 파일의 갱신 토큰으로 새 액세스 토큰을 받아 같은 파일에 적는다(임시 파일 → 이름 바꾸기). 키체인(macOS)은 건드리지 않는다.
+/// 토큰·응답 본문은 로그에 남기지 않는다.
+fn refresh_file(claude_dir: &Path) -> bool {
+    let path = claude_dir.join(".credentials.json");
+    let Some(mut file) = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else {
+        log::debug!("로그인 직접 갱신: 자격증명 파일 없음 → 건너뜀");
+        return false;
+    };
+    let Some(rt) = file["claudeAiOauth"]["refreshToken"].as_str().filter(|t| !t.is_empty()).map(str::to_string) else {
+        log::debug!("로그인 직접 갱신: 갱신 토큰 없음 → 건너뜀");
+        return false;
+    };
+    let body = serde_json::json!({ "grant_type": "refresh_token", "refresh_token": rt, "client_id": CLIENT_ID });
+    let resp = http_agent().post(TOKEN_URL).header("user-agent", USER_AGENT).send_json(&body);
+    let (code, json) = match resp {
+        Ok(mut r) => (r.status().as_u16(), r.body_mut().read_to_string().ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).unwrap_or(Value::Null)),
+        Err(e) => {
+            log::debug!("로그인 직접 갱신: 전송 실패 ({})", e.to_string().chars().take(60).collect::<String>());
+            return false;
+        }
+    };
+    if code >= 400 || !apply_refresh(&mut file, &json, Utc::now().timestamp_millis()) {
+        log::debug!("로그인 직접 갱신: 응답 {code} → 실패");
+        return false;
+    }
+    let tmp = path.with_extension("json.meowffice-tmp");
+    let ok = std::fs::write(&tmp, serde_json::to_string(&file).unwrap_or_default()).and_then(|_| std::fs::rename(&tmp, &path)).is_ok();
+    log::info!("로그인 직접 갱신: 응답 {code} · 파일 저장 {ok}");
+    ok
 }
 
 /// `cred` 의 본체 — 시도 기록(`slot`)과 CLI 실행(`run`)을 받아 시험할 수 있게 나눴다.
@@ -1141,6 +1198,19 @@ mod tests {
     #[ignore]
     fn live_auth_status() {
         println!("CLI 로그인됨: {}", cli_auth_status());
+    }
+
+    #[test]
+    fn refresh_apply() {
+        let mut f = serde_json::json!({ "claudeAiOauth": { "accessToken": "old", "refreshToken": "r0", "expiresAt": 1, "subscriptionType": "max" }, "other": 1 });
+        assert!(!apply_refresh(&mut f, &serde_json::json!({ "error": "invalid_grant" }), 1000), "토큰 없는 응답은 그대로");
+        assert_eq!(f["claudeAiOauth"]["accessToken"], "old");
+        assert!(apply_refresh(&mut f, &serde_json::json!({ "access_token": "new", "refresh_token": "r1", "expires_in": 60 }), 1000));
+        let o = &f["claudeAiOauth"];
+        assert_eq!((o["accessToken"].as_str(), o["refreshToken"].as_str(), o["expiresAt"].as_i64(), o["subscriptionType"].as_str()), (Some("new"), Some("r1"), Some(61_000), Some("max")));
+        assert!(apply_refresh(&mut f, &serde_json::json!({ "access_token": "n2" }), 0));
+        assert_eq!(f["claudeAiOauth"]["refreshToken"], "r1", "새 갱신 토큰이 없으면 예전 것");
+        assert_eq!(f["other"], 1, "다른 항목은 그대로");
     }
 
     #[test]
