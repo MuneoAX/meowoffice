@@ -259,7 +259,14 @@ fn renewed(claude_dir: &Path, slot: &Mutex<Option<(Instant, bool)>>, run: impl F
         Err(ApiError::Expired) if cli_ok => Err(ApiError::Network(i18n::t("api.err.renew").into())),
         r => r,
     };
-    log::debug!("로그인 갱신: 사유 {} · 이번에 CLI 실행 {due} · CLI 로그인됨 {cli_ok} → {}", why.kind(), res.as_ref().err().map_or("정상", |e| e.kind()));
+    // 30초마다 같은 줄이 쌓이지 않게(제보 로그에 하루 600줄 넘게): CLI 를 돌렸거나 결과가 바뀐 때만 남긴다
+    static LAST: Mutex<String> = Mutex::new(String::new());
+    let line = format!("사유 {} · CLI 로그인됨 {cli_ok} → {}", why.kind(), res.as_ref().err().map_or("정상", |e| e.kind()));
+    let mut last_line = LAST.lock().unwrap();
+    if due || *last_line != line {
+        log::debug!("로그인 갱신: {line} (이번에 CLI 실행 {due})");
+        *last_line = line;
+    }
     res
 }
 

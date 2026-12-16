@@ -6,7 +6,7 @@ I18N.add('en', {
   "common.origin.local": "Local",
   "common.origin.bridge": "Remote control",
   "common.origin.cloud": "Cloud",
-  "common.src.status": "Claude status",
+  "common.src.status": "{svc} status",
   "common.badge.agent": "Agent",
   "common.project.title": "Project: {name}",
   "common.ago.now": "Just now",

@@ -99,7 +99,9 @@ const ORIGIN_BADGES = {
   bridge: { get label() { return t("common.origin.bridge"); }, cls: "tag-remote" },
   cloud: { get label() { return t("common.origin.cloud"); }, cls: "tag-cloud" },
 };
-const APP_SOURCES = { update: "Meowffice", get status() { return t("common.src.status"); } };
+const APP_SOURCES = { update: "Meowffice" };
+/** 연결 상태 카드(env "status")의 서비스 이름 — 카드의 provider 로(없으면 Claude). 모두 "Claude 상태"로 보이던 것(오류 제보 VTWW) */
+const STATUS_SVC = { claude: "Claude", chatgpt: "ChatGPT", antigravity: "Antigravity", gemini: "Gemini" };
 const AGENT_BADGE = { get label() { return t("common.badge.agent"); }, cls: "tag-agent" };
 
 /**
@@ -109,7 +111,7 @@ const AGENT_BADGE = { get label() { return t("common.badge.agent"); }, cls: "tag
  * @returns {string} 출처 이름
  * @see ORIGIN_BADGES, APP_SOURCES
  */
-const sourceName = (a) => ORIGIN_BADGES[a.env]?.label || APP_SOURCES[a.env] || a.env || "";
+const sourceName = (a) => ORIGIN_BADGES[a.env]?.label || (a.env === "status" ? t("common.src.status", { svc: STATUS_SVC[a.provider] || "Claude" }) : APP_SOURCES[a.env]) || a.env || "";
 
 /**
  * 프로젝트 이름 뱃지 HTML.

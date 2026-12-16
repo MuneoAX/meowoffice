@@ -1226,7 +1226,7 @@ fn apply_health_card(app: &AppHandle, id: &str, name: &str, page: &str, issue: O
             Some(i) => {
                 let key = format!("{id}@{}", i.key);
                 alerts.find(&key).is_none() && {
-                    log::warn!("연결 상태 문제: {} — {}", i.title, i.detail);
+                    log::warn!("연결 상태 문제 [{id} · {}]: {} — {}", card_provider(id), i.title, i.detail);
                     alerts.add_local(alerts::Alert {
                         key,
                         id: id.into(),

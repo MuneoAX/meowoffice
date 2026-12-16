@@ -6,7 +6,7 @@ I18N.add('ja', {
   "common.origin.local": "ローカル",
   "common.origin.bridge": "リモート制御",
   "common.origin.cloud": "クラウド",
-  "common.src.status": "Claude ステータス",
+  "common.src.status": "{svc} ステータス",
   "common.badge.agent": "エージェント",
   "common.project.title": "プロジェクト：{name}",
   "common.ago.now": "たった今",

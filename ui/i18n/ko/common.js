@@ -6,7 +6,7 @@ I18N.add('ko', {
   "common.origin.local": "로컬",
   "common.origin.bridge": "원격 제어",
   "common.origin.cloud": "클라우드",
-  "common.src.status": "Claude 상태",
+  "common.src.status": "{svc} 상태",
   "common.badge.agent": "에이전트",
   "common.project.title": "프로젝트: {name}",
   "common.ago.now": "방금",
