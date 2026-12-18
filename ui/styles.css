@@ -602,7 +602,14 @@ label.set-row { cursor: pointer; }
 /* 알림 창: 카드만 쌓고 창 높이는 내용에 맞춤(notify_resize). 창 = 카드 영역(그림자용 투명 여백 없음 —
    투명 여백도 창이라 그 아래를 클릭할 수 없었음). 화면 가장자리와의 간격은 place() 가 띄움. */
 html[data-win="notify"], html[data-win="notify"] body { height: auto; }
-.alert-list { display: flex; flex-direction: column; gap: 8px; }
+/* 카드가 창(화면 높이까지)보다 길면 목록 안에서 스크롤(.over — notify.js fit). 알림 창의 스크롤바는 늘 보이게 굵고 진하게(앱 공통 2px 은 흰 카드 위에서 안 보여 잘린 것처럼 보였음) */
+.alert-list { display: flex; flex-direction: column; gap: 8px; max-height: 100vh; overflow: hidden; }
+.alert-list.over { overflow-y: auto; }
+.alert-list > * { flex: none; }
+html[data-win="notify"] ::-webkit-scrollbar { width: 6px; height: 6px; }
+html[data-win="notify"] ::-webkit-scrollbar-thumb { background: #94a3b8; border-radius: 3px; }
+/* 아래에 더 있으면(notify.js hints) 아래쪽을 옅게 */
+.alert-list.more, .a-cmd.more { -webkit-mask-image: linear-gradient(#000 calc(100% - 28px), transparent); mask-image: linear-gradient(#000 calc(100% - 28px), transparent); }
 .alert-card {
   background: var(--card);
   border: 1px solid #d5dce6;
@@ -652,6 +659,20 @@ html[data-win="notify"], html[data-win="notify"] body { height: auto; }
   white-space: pre-wrap; word-break: break-all; max-height: 120px; overflow-y: auto;
   -webkit-user-select: text; user-select: text;
 }
+.a-cmd.open { max-height: 360px; }
+/* 명령 상자 [더보기]/[접기] — 아코디언 칸과 같은 꺽쇠 */
+.a-more {
+  display: flex; align-items: center; gap: 4px; margin: 6px 0 0 auto; padding: 2px 4px; border: none; background: transparent;
+  font-family: inherit; font-size: 11px; font-weight: 600; color: var(--text2); cursor: pointer; border-radius: 6px;
+}
+.a-more[hidden] { display: none; }
+.a-more:hover { color: var(--accent); }
+.q-caret {
+  flex: none; width: 6px; height: 6px; margin: 0 3px 2px; border: solid currentColor; border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg); transition: transform 0.12s;
+}
+[aria-expanded="true"] > .q-caret { transform: translateY(3px) rotate(225deg); }
+.a-more:focus-visible, .q-sum:focus-visible, .a-cmd:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .btn:disabled { opacity: 0.45; cursor: default; }
 /* 질문 형식(AskUserQuestion) — 단일(radio)/복수(checkbox) 선택 + 기타 입력. */
 .q { margin-top: 9px; }
@@ -678,6 +699,26 @@ html[data-win="notify"], html[data-win="notify"] body { height: auto; }
   padding: 6px 9px; outline: none; -webkit-user-select: text; user-select: text;
 }
 .q-other:focus { border-color: var(--accent); }
+/* 질문이 둘 이상이면 아코디언: 칸 머리(칩 · 접힘=질문 한 줄+고른 답 / 펼침=선택 방식 · 꺽쇠)를 누르면 펼침 */
+.q-acc { margin-top: 6px; border: 1px solid var(--line); border-radius: 10px; }
+.a-title + .q-acc { margin-top: 9px; }
+.q-acc + .q-acc { border-top: 1px solid var(--line); padding-top: 0; }
+.q-acc.open { border-color: var(--track); }
+.q-sum {
+  display: flex; align-items: center; gap: 6px; width: 100%; min-height: 34px; padding: 6px 9px; border: none; background: transparent;
+  font-family: inherit; text-align: left; color: var(--muted); cursor: pointer; border-radius: 9px;
+}
+.q-sum:hover { background: var(--panel); }
+.q-sum .q-chip { flex: none; }
+.q-sum-text { flex: 1 1 0; min-width: 0; font-size: 12px; color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.q-ans { flex: 0 1 auto; min-width: 0; max-width: 45%; font-size: 12px; font-weight: 700; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.q-ans:empty, .q-acc:not(.open) .q-hint, .q-acc.open .q-sum-text, .q-acc.open .q-ans { display: none; }
+.q-acc.open .q-hint { flex: 1; }
+.q-panel { padding: 0 9px 9px; }
+.q-panel .q-text { margin-top: 2px; }
+/* [다음]: 바로 접히지 않는 경우(복수 선택 · 기타 입력)에만 */
+.q-next { display: none; margin: 8px 0 0 auto; padding: 5px 12px; font-size: 12px; }
+.q-acc.multi .q-next, .q-opts:has(.q-other:not([hidden])) + .q-next { display: block; }
 
 /* ── 아이콘(Lucide 마스크 .ic-*, 옛 icons.css) ─────────────────── */
 /* 아이콘 — Lucide(https://lucide.dev, ISC 라이선스) SVG 를 CSS 마스크로 사용: 색은 currentColor, 크기는 width/height. */

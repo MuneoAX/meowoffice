@@ -165,6 +165,9 @@ let permits = [];
 let draft = null;
 /** 포인터를 누르고 있는 중인지 · 그 사이 미룬 render 가 있는지 */
 let pressing = false, renderLater = false;
+// 마지막 조작이 키보드였는지(아코디언: 화살표로 고르는 중엔 접지 않고, 넘어갈 때 포커스를 옮김)
+let viaKey = false;
+document.addEventListener("keydown", () => { viaKey = true; }, true);
 /** 직전에 그린 알림·권한 목록(JSON) — 같은 목록이면 render 를 건너뛴다 */
 let alertsKey = "", permitsKey = "";
 // [자세히]만 있는 일반 상태 알림 자동 숨김(초, 0 = 끔). 마우스를 올려 둔 동안은 멈추고, 떼면 처음부터 다시.
@@ -239,7 +242,8 @@ function setAutoHide(sec) {
 }
 // 질문 카드 선택 상태(재렌더에도 유지): picks[permitId][질문 index] = { sel: [label...], other: "" }.
 const picks = {};
-const OTHER = "\u0000other";
+// U+0000 은 innerHTML 이 U+FFFD 로 바꿔 value 가 달라진다(기타를 골라도 입력칸이 안 뜨던 것) → U+0001
+const OTHER = "\u0001other";
 
 /**
  * 질문 카드의 한 질문 선택 상태를 가져오고 없으면 만든다.
@@ -260,12 +264,65 @@ const pickOf = (id, qi) => ((picks[id] ||= [])[qi] ||= { sel: [], other: "" });
 function questionAnswers(p) {
   const out = {};
   for (const [qi, q] of (p.questions || []).entries()) {
-    const { sel, other } = pickOf(p.id, qi);
-    const parts = sel.map((v) => (v === OTHER ? other.trim() : v)).filter(Boolean);
-    if (!parts.length) return null;
-    out[q.question] = parts.join(", ");
+    const a = answerOf(p.id, qi);
+    if (!a) return null;
+    out[q.question] = a;
   }
   return out;
+}
+/**
+ * 한 질문의 답 글(선택 label + 기타 입력, 복수는 ", " 로 연결). 아직 없으면 빈 문자열.
+ * @param {string} id 권한 요청 id
+ * @param {number} qi 질문 index
+ * @returns {string} 답
+ */
+function answerOf(id, qi) {
+  const { sel, other } = pickOf(id, qi);
+  return sel.map((v) => (v === OTHER ? other.trim() : v)).filter(Boolean).join(", ");
+}
+
+// 질문이 둘 이상인 카드는 아코디언: openQ[permitId] = 펼친 질문 index(-1 = 모두 접힘). 없으면 아직 답하지 않은 첫 질문.
+const openQ = {};
+/**
+ * qi 다음(끝에서 처음으로 돌아) 아직 답하지 않은 질문 index. 없으면 -1.
+ * @param {Permit} p question 형식 권한 요청
+ * @param {number} qi 기준 질문 index(-1 이면 처음부터)
+ * @returns {number} 질문 index 또는 -1
+ */
+function nextOpen(p, qi) {
+  const n = p.questions.length;
+  for (let k = 1; k <= n; k++) if ((qi + k) % n !== qi && !answerOf(p.id, (qi + k) % n)) return (qi + k) % n;
+  return -1;
+}
+/**
+ * 아코디언 카드의 펼침·접힌 칸의 답 표시를 현재 상태에 맞춘다(카드는 다시 안 그림).
+ * @param {Element} card 질문 카드 요소
+ * @param {Permit} p question 형식 권한 요청
+ * @returns {void}
+ * @see openQ, nextOpen, questionBody
+ */
+function syncAcc(card, p) {
+  const open = openQ[p.id] ?? nextOpen(p, -1);
+  for (const el of card.querySelectorAll(".q-acc")) {
+    const on = +el.dataset.q === open;
+    el.classList.toggle("open", on);
+    el.querySelector(".q-sum").setAttribute("aria-expanded", on);
+    el.querySelector(".q-panel").hidden = !on;
+    el.querySelector(".q-ans").textContent = answerOf(p.id, +el.dataset.q);
+  }
+}
+/**
+ * 아코디언 칸을 바꿔 펼친다. 키보드로 넘어왔으면 펼친 칸 머리(없으면 답변 단추)에 포커스.
+ * @param {Element} card 질문 카드 요소
+ * @param {Permit} p question 형식 권한 요청
+ * @param {number} qi 펼칠 질문 index(-1 = 모두 접기)
+ * @returns {void}
+ */
+function openAcc(card, p, qi) {
+  openQ[p.id] = qi;
+  syncAcc(card, p);
+  if (viaKey) (card.querySelector(`.q-acc[data-q="${qi}"] .q-sum`) || card.querySelector('button[data-act="allow"]')).focus();
+  fit();
 }
 
 /**
@@ -276,6 +333,7 @@ function questionAnswers(p) {
  * @see pickOf, FORMATS.question
  */
 function questionBody(p) {
+  const acc = (p.questions || []).length > 1; // 질문이 하나뿐이면 예전 모양 그대로
   return (p.questions || [])
     .map((q, qi) => {
       const { sel, other } = pickOf(p.id, qi);
@@ -285,18 +343,34 @@ function questionBody(p) {
               <input type="${type}" name="${escapeHtml(p.id)}-${qi}" value="${escapeHtml(value)}"${sel.includes(value) ? " checked" : ""} />
               <span><b>${escapeHtml(label)}</b>${desc ? `<small>${escapeHtml(desc)}</small>` : ""}</span>
             </label>`;
+      const opts = `
+          <div class="q-opts">
+            ${(q.options || []).map((o) => opt(o.label, o.label, o.description)).join("")}
+            ${opt(OTHER, t("notify.q.other"), "")}
+            <input class="q-other" placeholder="${escapeHtml(t("notify.q.other.placeholder"))}" value="${escapeHtml(other)}"${sel.includes(OTHER) ? "" : " hidden"} />
+          </div>`;
+      // 접힌 칸: 머리 칩 · 질문 한 줄 · 고른 답. 펼침·답 글은 syncAcc 가 채운다.
+      if (acc) return `
+        <div class="q q-acc${q.multiSelect ? " multi" : ""}" data-q="${qi}">
+          <button class="q-sum" data-act="q-toggle" aria-controls="qp-${escapeHtml(p.id)}-${qi}">
+            ${q.header ? `<span class="q-chip">${escapeHtml(q.header)}</span>` : ""}
+            <span class="q-hint">${escapeHtml(t(q.multiSelect ? "notify.q.multi" : "notify.q.single"))}</span>
+            <span class="q-sum-text">${escapeHtml(q.question)}</span>
+            <span class="q-ans"></span>
+            <i class="q-caret"></i>
+          </button>
+          <div class="q-panel" id="qp-${escapeHtml(p.id)}-${qi}">
+            <div class="q-text">${escapeHtml(q.question)}</div>${opts}
+            <button class="btn btn-soft q-next" data-act="q-next">${escapeHtml(t("notify.q.next"))}</button>
+          </div>
+        </div>`;
       return `
         <div class="q" data-q="${qi}">
           <div class="q-head">
             ${q.header ? `<span class="q-chip">${escapeHtml(q.header)}</span>` : ""}
             <span class="q-hint">${escapeHtml(t(q.multiSelect ? "notify.q.multi" : "notify.q.single"))}</span>
           </div>
-          <div class="q-text">${escapeHtml(q.question)}</div>
-          <div class="q-opts">
-            ${(q.options || []).map((o) => opt(o.label, o.label, o.description)).join("")}
-            ${opt(OTHER, t("notify.q.other"), "")}
-            <input class="q-other" placeholder="${escapeHtml(t("notify.q.other.placeholder"))}" value="${escapeHtml(other)}"${sel.includes(OTHER) ? "" : " hidden"} />
-          </div>
+          <div class="q-text">${escapeHtml(q.question)}</div>${opts}
         </div>`;
     })
     .join("");
@@ -308,6 +382,8 @@ function questionBody(p) {
  * @type {Object<string, CardFormat>}
  * @see formatOf, permitCard
  */
+// 명령 상자를 [더보기] 로 펼친 권한 요청 id(재렌더에도 유지).
+const wideCmd = {};
 const FORMATS = {
   tool: {
     /**
@@ -328,11 +404,11 @@ const FORMATS = {
     },
     /**
      * tool 형식 본문 HTML.
-     * detail(명령·경로·URL)이 있을 때만 이스케이프해서 코드 상자로.
+     * detail(명령·경로·URL)이 있을 때만 이스케이프해서 코드 상자로. 상자는 높이 상한 안에서 스크롤, 넘칠 때만 [더보기]/[접기](hints 가 보임).
      * @param {Permit} p 권한 요청
      * @returns {string} HTML 또는 빈 문자열
      */
-    body: (p) => (p.detail ? `<div class="a-cmd">${escapeHtml(p.detail)}</div>` : ""),
+    body: (p) => (p.detail ? `<div class="a-cmd${wideCmd[p.id] ? " open" : ""}" tabindex="0">${escapeHtml(p.detail)}</div><button class="a-more" data-act="cmd-more" aria-expanded="${!!wideCmd[p.id]}" hidden>${escapeHtml(t(wideCmd[p.id] ? "notify.btn.less" : "notify.btn.more"))}<i class="q-caret"></i></button>` : ""),
     /**
      * tool 형식은 답 모음이 없다.
      * @returns {undefined} 항상 undefined (→ 수락 단추 항상 활성)
@@ -444,6 +520,10 @@ function render() {
       </div>`;
     })
     .join("");
+  for (const p of permits) {
+    const card = p.kind === "question" && listEl.querySelector(`.alert-card[data-permit="${CSS.escape(p.id)}"]`);
+    if (card) syncAcc(card, p);
+  }
   if (focus) {
     const el = listEl.querySelector(`.alert-card[data-permit="${CSS.escape(focus.id)}"] .q[data-q="${focus.q}"] .q-other`);
     if (el) (el.focus(), el.setSelectionRange(focus.at, focus.at));
@@ -478,7 +558,7 @@ function setAlerts(list) {
  */
 function setPermits(list) {
   permits = list || [];
-  for (const id of Object.keys(picks)) if (!permits.some((p) => p.id === id)) delete picks[id];
+  for (const o of [picks, openQ, wideCmd]) for (const id of Object.keys(o)) if (!permits.some((p) => p.id === id)) delete o[id];
   const key = JSON.stringify(permits);
   if (key !== permitsKey) { permitsKey = key; render(); }
 }
@@ -490,9 +570,29 @@ function setPermits(list) {
  * @see Tauri 명령 notify_resize
  */
 function fit() {
+  // 목록의 전체 높이로 잰다(목록은 창보다 길면 안에서 스크롤). 창은 화면 높이(가장자리 여백 24px 제외)와 notify_resize 의 상한 900 까지만 — 미리보기는 지금 창 높이.
+  const need = Math.ceil(document.body.scrollHeight - listEl.clientHeight + listEl.scrollHeight);
+  const cap = invoke ? Math.min(900, screen.availHeight - 24) : innerHeight;
+  // 상한을 넘을 때만 목록 스크롤을 켠다(창이 커지는 사이·카드 등장 애니메이션에 스크롤바가 깜빡이지 않게)
+  listEl.classList.toggle("over", need > cap);
+  hints();
   if (!invoke || !(alerts.length + permits.length)) return;
-  requestAnimationFrame(() => invoke("notify_resize", { height: Math.ceil(document.body.scrollHeight) }));
+  requestAnimationFrame(() => invoke("notify_resize", { height: Math.min(need, cap) }));
 }
+/**
+ * 스크롤 힌트: 아래에 더 있는 상자(목록·명령 상자)에 more 를 붙여 아래쪽을 옅게, 넘치는 명령 상자에만 [더보기]/[접기] 를 보인다.
+ * @returns {void}
+ * @see fit
+ */
+function hints() {
+  for (const el of [listEl, ...listEl.querySelectorAll(".a-cmd")]) {
+    el.classList.toggle("more", (el !== listEl || el.classList.contains("over")) && el.scrollTop + el.clientHeight < el.scrollHeight - 1);
+    // 접힌 높이(120px)를 넘는 명령만 단추를 보임
+    if (el !== listEl) el.nextElementSibling.hidden = el.scrollHeight <= 121;
+  }
+}
+listEl.addEventListener("scroll", hints, true); // scroll 은 버블하지 않아 capture
+window.addEventListener("resize", invoke ? hints : fit);
 
 /**
  * 카드 단추 클릭 처리(이벤트 위임).
@@ -524,10 +624,17 @@ listEl.addEventListener("click", async (e) => {
     btn.textContent = t("notify.btn.copied");
     return;
   }
-  if (!invoke) return;
   if (card.dataset.permit) {
     const id = card.dataset.permit;
     const p = permits.find((x) => x.id === id);
+    // 카드 안에서만 끝나는 단추(미리보기에서도 동작): 명령 상자 펼치기, 아코디언 칸 펼치기·다음
+    if (btn.dataset.act === "cmd-more") { wideCmd[id] = !wideCmd[id]; return render(); }
+    if (btn.dataset.act.startsWith("q-")) {
+      const qi = +btn.closest(".q").dataset.q;
+      if (p) openAcc(card, p, btn.dataset.act === "q-next" ? nextOpen(p, qi) : btn.closest(".q").classList.contains("open") ? -1 : qi);
+      return;
+    }
+    if (!invoke) return;
     const allow = btn.dataset.act === "allow";
     const answers = allow && p ? formatOf(p).answers(p) : undefined;
     if (answers === null) return;
@@ -540,6 +647,7 @@ listEl.addEventListener("click", async (e) => {
     }
     return;
   }
+  if (!invoke) return;
   const key = card.dataset.key;
   if (btn.dataset.act === "install") {
     btn.disabled = true;
@@ -635,9 +743,18 @@ function onPick(e) {
     if (!other.hidden && e.target.value === OTHER && e.target.checked) other.focus();
   }
   card.querySelector('button[data-act="allow"]').disabled = formatOf(p).answers(p) === null;
+  if (qEl.classList.contains("q-acc")) {
+    // 하나 선택 질문을 마우스로 고르면 접고 다음 미답 질문으로(화살표 키는 고르는 중이라 그대로 — Enter 로 넘어감). 기타·복수 선택은 [다음] 으로.
+    if (e.type === "change" && !viaKey && e.target.type === "radio" && e.target.value !== OTHER) return openAcc(card, p, nextOpen(p, +qEl.dataset.q));
+    syncAcc(card, p);
+  }
   fit();
 }
 listEl.addEventListener("change", onPick);
+// 아코디언: 선택지·기타 입력칸에서 Enter = [다음]
+listEl.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.isComposing && e.target.matches(".q-acc .q-opts input")) (e.preventDefault(), e.target.closest(".q").querySelector(".q-next").click());
+});
 // 단순 알림 카드에 마우스 → 자동 숨김 보류(paused). 재렌더로 카드 요소가 바뀌거나 창이 움직여 mouseout 을
 // 못 받아도 멈춘 채로 남지 않게: 창 밖으로 나가면 풀고, 렌더 후 실제로 그 카드 위에 있는지 다시 확인.
 listEl.addEventListener("mouseover", (e) => {
@@ -674,7 +791,7 @@ const release = () => {
   pressing = false;
   if (renderLater) { renderLater = false; setTimeout(render); }
 };
-document.addEventListener("pointerdown", () => { pressing = true; }, true);
+document.addEventListener("pointerdown", () => { pressing = true; viaKey = false; }, true);
 document.addEventListener("pointerup", release, true);
 document.addEventListener("pointercancel", release, true);
 window.addEventListener("blur", release);
@@ -694,10 +811,12 @@ function demo() {
   const now = () => new Date().toISOString();
   setPermits([
     { id: "preview", kind: "tool", provider: "claude", project: "meowoffice", tool: "Bash", detail: "npm run build", description: t("notify.demo.perm.desc"), created_at: now() },
+    { id: "preview-long", kind: "tool", provider: "claude", project: "meowoffice", tool: "PowerShell", detail: Array.from({ length: 14 }, (_, i) => `Get-ChildItem -Path "C:\\dev\\meowffice\\src-tauri\\target\\release\\bundle" -Recurse -Filter "*.msi" | Where-Object { $_.Length -gt ${i + 1}MB } | Select-Object -First 1 FullName, Length`).join(";\n"), description: t("notify.demo.perm.desc"), created_at: now() },
     { id: "preview-q", kind: "question", provider: "claude", project: "meowoffice", tool: "AskUserQuestion", detail: "", description: "", created_at: now(),
       questions: [
         { header: t("notify.demo.q1.header"), question: t("notify.demo.q1.text"), multiSelect: false, options: [{ label: t("notify.demo.q1.o1"), description: t("notify.demo.q1.o1d") }, { label: t("notify.demo.q1.o2"), description: t("notify.demo.q1.o2d") }] },
         { header: t("notify.demo.q2.header"), question: t("notify.demo.q2.text"), multiSelect: true, options: [{ label: t("notify.demo.q2.o1") }, { label: t("notify.demo.q2.o2") }, { label: t("notify.demo.q2.o3") }] },
+        { header: t("notify.demo.q3.header"), question: t("notify.demo.q3.text"), multiSelect: false, options: [{ label: t("notify.demo.q3.o1") }, { label: t("notify.demo.q3.o2") }, { label: t("notify.demo.q3.o3") }] },
       ] },
   ]);
   setAlerts([
