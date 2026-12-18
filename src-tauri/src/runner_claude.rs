@@ -32,6 +32,8 @@ pub struct Plan {
     pub started: bool,
     /// 폴더 안 설정·MCP 를 불러도 되는지(10.3). false 면 `--setting-sources user --strict-mcp-config`
     pub trusted: bool,
+    /// 고른 모델(`--model`). None = 서비스 설정대로
+    pub model: Option<String>,
     pub turn: String,
     pub text: String,
     pub ctl: Arc<TurnCtl>,
@@ -85,6 +87,10 @@ pub fn args_for(p: &Plan, settings: &Path) -> Vec<String> {
     if let Some(m) = mode {
         a.extend(["--permission-mode".into(), m.into()]);
     }
+    if let Some(m) = &p.model {
+        a.extend(["--model".into(), m.clone()]);
+    }
+    log::debug!("claude 턴 모델 인자: {}", p.model.as_deref().unwrap_or("(없음 — 서비스 설정)"));
     a.extend(["--settings".into(), settings.to_string_lossy().to_string()]);
     if !p.trusted {
         a.extend(["--setting-sources".into(), "user".into(), "--strict-mcp-config".into()]);
@@ -520,6 +526,7 @@ mod tests {
             fork,
             started,
             trusted,
+            model: None,
             turn: "t1".into(),
             text: "hi".into(),
             ctl: TurnCtl::new(),
@@ -551,6 +558,14 @@ mod tests {
         assert_eq!(a[pos(&a, "--session-id").unwrap() + 1], "new-id");
         // 프롬프트는 인자에 없다
         assert!(!a.iter().any(|x| x == "hi"));
+    }
+
+    #[test]
+    fn args_model() {
+        let st = Path::new("s.json");
+        assert!(pos(&args_for(&plan(Mode::Ask, true, false, true), st), "--model").is_none());
+        let a = args_for(&Plan { model: Some("sonnet".into()), ..plan(Mode::Ask, true, false, true) }, st);
+        assert_eq!(a[pos(&a, "--model").unwrap() + 1], "sonnet");
     }
 
     #[test]

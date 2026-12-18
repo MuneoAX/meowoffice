@@ -42,6 +42,7 @@ const OfficeChat = (() => {
   let cur = null; // 지금 도크에 보이는 열쇠
   let tab = (() => { try { return localStorage.getItem('office.chatTab') === 'info' ? 'info' : 'chat'; } catch (e) { return 'chat'; } })();
   let curInfo = null; // 패널이 준 고양이 정보 { c, logo, chip }
+  let modelLists = {}; // 서비스 → 모델 목록 약속(다른 대화를 열 때 비운다)
   let lastInfoHtml = '';
   let uid = 0;
   let sticky = true; // 목록이 맨 아래에 붙어 있는지
@@ -639,6 +640,12 @@ const OfficeChat = (() => {
     if (cwd) { const tail = cwd.split(/[\\/]/).filter(Boolean).slice(-2).join('/'); const f = el('span', 'chat-folder', tail); f.title = tail; headEl.appendChild(f); }
     const mode = s && s.meta && s.meta.mode ? String(s.meta.mode) : '';
     if (mode && tr('chat.mode.' + mode) !== 'chat.mode.' + mode) headEl.appendChild(el('span', 'chat-chip mode', tr('chat.mode.' + mode)));
+    // 모델 고르기는 머리 줄이 좁아 탭 줄 오른쪽에 둔다. 고르는 중(포커스)에는 다시 만들지 않는다 — 펼친 목록이 답변 조각마다 닫힌다(blur 때 다시 그림)
+    const old = tabsEl.querySelector('.chat-model');
+    if (!old || document.activeElement !== old) {
+      if (old) old.remove();
+      if (s && s.loaded && s.meta && !s.noBackend && ['claude', 'codex', 'antigravity'].includes(svcOf(cur))) tabsEl.appendChild(modelSel(s, svcOf(cur)));
+    }
     const sp = el('span', 'chat-sp'); headEl.appendChild(sp);
     if (capable(cur) && svcOf(cur) !== 'cloud') {
       const more = el('button', 'chat-ib', '⋯'); more.type = 'button'; more.setAttribute('aria-label', 'menu');
@@ -652,6 +659,30 @@ const OfficeChat = (() => {
     const x = el('button', 'chat-ib chat-x', '×'); x.type = 'button';
     x.addEventListener('click', () => { if (o.onClose) o.onClose(); hide(); });
     headEl.appendChild(x);
+  }
+  /**
+   * 탭 줄 오른쪽의 모델 고르기 칩. 목록(`chat_models`)은 서비스별로 한 번 받아 두고 다른 대화를 열 때 다시 받는다. 목록도 고른 모델도 없으면 숨긴다.
+   * @param {Object} s 세션 모델
+   * @param {string} svc 서비스
+   * @returns {HTMLSelectElement}
+   */
+  function modelSel(s, svc) {
+    const sel = el('select', 'chat-chip mode chat-model'); sel.title = tr('chat.model.title'); sel.setAttribute('aria-label', sel.title);
+    const fill = (list) => {
+      const on = s.meta.model || '';
+      const rows = on && !list.some((m) => m.id === on) ? [{ id: on, name: on }, ...list] : list;
+      sel.replaceChildren(...[{ id: '', name: tr('chat.model.default') }, ...rows].map((m) => { const op = el('option', null, m.name); op.value = m.id; return op; }));
+      sel.value = on; sel.hidden = !rows.length;
+    };
+    fill([]);
+    (modelLists[svc] = modelLists[svc] || o.invoke('chat_models', { service: svc }).catch((e) => { bad('models', e); return []; })).then(fill);
+    sel.addEventListener('change', async () => {
+      const m = sel.value || null; sel.blur();
+      try { const busy = await o.invoke('chat_set_model', { key: s.key, model: m }); s.meta.model = m; if (busy) o.toast(tr('chat.model.next')); } catch (e) { bad('model', e); o.toast(tr('chat.model.fail')); }
+      if (s.key === cur) paintHead();
+    });
+    sel.addEventListener('blur', () => { if (s.key === cur) paintHead(); });
+    return sel;
   }
   /**
    * 안내 띠: 보기만 사유·단추, 오류, 과금·Codex 안내(닫을 수 있음).
@@ -885,7 +916,7 @@ const OfficeChat = (() => {
     if (!o || !key) return;
     closeExtra();
     const same = cur === key && !dock.hidden;
-    if (!same) { saveDraft(); cur = key; lastInfoHtml = ''; if (!curInfo || curInfo.c.id !== key) curInfo = null; infoEl.replaceChildren(); }
+    if (!same) { saveDraft(); cur = key; modelLists = {}; lastInfoHtml = ''; if (!curInfo || curInfo.c.id !== key) curInfo = null; infoEl.replaceChildren(); }
     dock.hidden = false;
     for (const b of tabsEl.querySelectorAll('button')) { b.disabled = b.dataset.tab === 'chat' && !capable(key); if (b.dataset.tab === 'jobs') b.hidden = !isRes(key); }
     setDockVar(true);

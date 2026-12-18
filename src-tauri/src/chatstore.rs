@@ -44,6 +44,12 @@ pub struct SavedChat {
     pub cwd: String,
     #[serde(default)]
     pub mode: Mode,
+    /// 대화창에서 고른 모델(None = 서비스 설정대로).
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Codex: 모델을 기본값으로 되돌려 달라고 함(다음 턴에 한 번 적용 — `Session::model_reset`).
+    #[serde(default)]
+    pub model_reset: bool,
     #[serde(default)]
     pub title: String,
     /// Claude: 이 폴더의 설정·MCP 를 불러도 되는지.
@@ -415,6 +421,8 @@ mod tests {
             mode: Mode::AcceptEdits,
             title: String::new(),
             trusted: true,
+            model: None,
+            model_reset: false,
             fork_src: None,
             started: true,
             adopted: false,

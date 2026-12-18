@@ -254,11 +254,12 @@ fn start(rt: &Arc<Runner>, st: Start) {
             let v = rt.chat_new(st.service, &st.cwd, st.mode, true, false, None)?;
             let k = v["key"].as_str().unwrap_or_default().to_string();
             let mut g = rt.sessions.lock().unwrap();
-            let owner = g.get(&st.owner).is_some_and(|o| o.trusted); // 임시 대화는 본 대화의 신뢰를 물려받는다(사본과 같은 규칙)
+            let (owner, model) = g.get(&st.owner).map(|o| (o.trusted, o.model.clone())).unwrap_or_default(); // 임시 대화는 본 대화의 신뢰·모델을 물려받는다(사본과 같은 규칙)
             if let Some(s) = g.get_mut(&k) {
                 s.job_of = Some(st.rid.clone());
                 s.trusted |= owner;
-                log::debug!("예약 임시 대화 신뢰: 본 대화 {owner} → {}", s.trusted);
+                s.model = model;
+                log::debug!("예약 임시 대화 신뢰: 본 대화 {owner} → {} · 모델 {:?}", s.trusted, s.model);
             }
             drop(g);
             rt.persist(&k);

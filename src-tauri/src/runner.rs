@@ -730,6 +730,10 @@ pub struct Session {
     pub cwd: PathBuf,
     pub cwd_ok: bool,
     pub mode: Mode,
+    /// 대화창에서 고른 모델(None = 서비스 설정대로). 다음 턴부터 쓰인다.
+    pub model: Option<String>,
+    /// Codex: 스레드에 남은 모델 덮어쓰기를 다음 턴에 기본 모델로 되돌려야 함(스레드가 마지막 모델을 기억하므로 인자를 빼는 것만으로는 안 돌아간다).
+    pub model_reset: bool,
     pub state: ChatState,
     pub why: Option<String>,
     pub title: String,
@@ -796,6 +800,8 @@ impl Session {
             cwd,
             cwd_ok,
             mode,
+            model: None,
+            model_reset: false,
             state: ChatState::Idle,
             why: None,
             title,
@@ -931,6 +937,8 @@ fn session_from_saved(c: &SavedChat) -> (Session, bool) {
         Err(_) => (PathBuf::from(&c.cwd), false),
     };
     let mut s = Session::new(c.service, &c.id, cwd, ok, c.mode, c.title.clone(), c.trusted);
+    s.model = c.model.clone();
+    s.model_reset = c.model_reset;
     s.fork_src = c.fork_src.clone();
     s.started = c.started;
     s.adopted = c.adopted;
@@ -957,6 +965,8 @@ fn saved_of(s: &Session) -> Option<SavedChat> {
         id: s.id.clone(),
         cwd: s.cwd.to_string_lossy().into_owned(),
         mode: s.mode,
+        model: s.model.clone(),
+        model_reset: s.model_reset,
         title: s.title.clone(),
         trusted: s.trusted,
         fork_src: s.fork_src.clone(),
@@ -969,6 +979,15 @@ fn saved_of(s: &Session) -> Option<SavedChat> {
         job_of: s.job_of.clone(),
         slack: s.slack.clone(),
     })
+}
+
+/// 화면이 보낸 모델 이름 검사: 빈 값은 None(서비스 설정대로), 실행 인자로 들어가므로 100자 이하의 영숫자와 `-._:/[]` 만.
+fn check_model(m: Option<String>) -> Result<Option<String>, String> {
+    let m = m.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    if m.as_ref().is_some_and(|s| s.len() > 100 || s.starts_with('-') || !s.chars().all(|c| c.is_ascii_alphanumeric() || "-._:/[]".contains(c))) {
+        return Err("bad_model".into());
+    }
+    Ok(m)
 }
 
 /// 화면이 보낸 새 상시근로자 프로필: 검사·정리한 뒤 작업·기록은 비우고 rid 를 새로 매긴다.
@@ -1675,7 +1694,7 @@ impl Runner {
             "seq": s.seq,
             "meta": {
                 "key": s.key, "service": s.service, "provider": s.service.provider(), "id": s.id,
-                "cwd": s.cwd.to_string_lossy(), "project": project_of(&s.cwd), "title": s.title, "mode": s.mode,
+                "cwd": s.cwd.to_string_lossy(), "project": project_of(&s.cwd), "title": s.title, "mode": s.mode, "model": s.model,
                 "trusted": s.trusted, "can_takeover": s.service == Service::Codex && s.why.as_deref() == Some("maybe_open"),
                 "turn_active": s.state.is_active(), "started_at": s.started_at, "last_at": s.last_at,
                 "slack": s.slack.as_ref().map(|l| json!({ "dm": l.channel.starts_with('D'), "missed": s.slack_live.missed.len(), "lost": s.slack_live.lost })),
@@ -1828,10 +1847,10 @@ impl Runner {
     /// `chat_fork`: 사본 세션을 만든다(원본은 그대로 둠).
     pub fn chat_fork(self: &Arc<Self>, key: &str) -> Result<Value, String> {
         self.ensure_session(key)?;
-        let (service, id, cwd, mode, title, cwd_ok, trusted) = {
+        let (service, id, cwd, mode, title, cwd_ok, trusted, model, model_reset) = {
             let g = self.sessions.lock().unwrap();
             let s = g.get(key).ok_or("not_found")?;
-            (s.service, s.id.clone(), s.cwd.clone(), s.mode, s.title.clone(), s.cwd_ok, s.trusted)
+            (s.service, s.id.clone(), s.cwd.clone(), s.mode, s.title.clone(), s.cwd_ok, s.trusted, s.model.clone(), s.model_reset)
         };
         if !cwd_ok {
             return Err("bad_cwd".into());
@@ -1841,6 +1860,7 @@ impl Runner {
                 let nid = new_uuid();
                 let mut s = Session::new(service, &nid, cwd, true, mode, title, trusted); // 사본은 원본의 신뢰를 그대로
                 s.fork_src = Some(id);
+                s.model = model;
                 let k = s.key.clone();
                 self.sessions.lock().unwrap().insert(k.clone(), s);
                 k
@@ -1849,6 +1869,7 @@ impl Runner {
                 let nid = runner_codex::fork_thread(self, &id, mode).map_err(|e| e.as_str().to_string())?;
                 let mut s = Session::new(service, &nid, cwd, true, mode, title, true);
                 s.codex_loaded = true;
+                (s.model, s.model_reset) = (model, model_reset); // 사본 스레드도 원본의 마지막 모델을 물려받는다
                 let k = s.key.clone();
                 self.sessions.lock().unwrap().insert(k.clone(), s);
                 k
@@ -1940,6 +1961,7 @@ impl Runner {
                         fork: s.fork_src.is_some(),
                         started: s.started && has_transcript,
                         trusted: s.trusted,
+                        model: s.model.clone(),
                         turn: s.turn.clone(),
                         text: agent_text.clone(),
                         ctl,
@@ -1949,6 +1971,7 @@ impl Runner {
                         cwd: s.cwd.clone(),
                         mode: s.mode,
                         resume: (s.started && has_transcript).then(|| s.id.clone()), // 대화가 남지 않았으면 새로 시작(init 이 새 id 로 열쇠를 바꿈)
+                        model: s.model.clone(),
                         turn: s.turn.clone(),
                         text: agent_text.clone(),
                         ctl,
@@ -1989,6 +2012,25 @@ impl Runner {
             None => return Err("not_allowed".into()),
         }
         Ok(())
+    }
+
+    /// `chat_set_model`: 이 대화의 모델을 바꾼다(None = 서비스 설정대로). 다음 턴부터 쓰이고 보관함에도 남는다.
+    ///
+    /// # 반환
+    /// 지금 턴이 도는 중인지(화면이 "다음 턴부터" 안내를 띄운다).
+    pub fn chat_set_model(self: &Arc<Self>, key: &str, model: Option<String>) -> Result<bool, String> {
+        let model = check_model(model)?;
+        let active = {
+            let mut g = self.sessions.lock().unwrap();
+            let s = g.get_mut(key).ok_or("not_found")?;
+            // Codex 스레드는 마지막 모델을 기억한다 — 골랐다가 기본값으로 돌아가면 다음 턴에 기본 모델을 한 번 보내야 한다
+            s.model_reset = s.service == Service::Codex && model.is_none() && (s.model.is_some() || s.model_reset);
+            log::debug!("채팅 {} 모델 바꾸기: {:?} → {:?} · 기본값 되돌리기 {} · 턴 진행 중 {}", key8(key), s.model, model, s.model_reset, s.state.is_active());
+            s.model = model;
+            s.state.is_active()
+        };
+        self.persist(key);
+        Ok(active)
     }
 
     /// `chat_interrupt`: 진행 중 턴을 중단한다.
@@ -2396,6 +2438,25 @@ pub fn chat_send(app: AppHandle, key: String, text: String) -> Result<(), String
     rt(&app).chat_send(&key, &text)
 }
 
+/// 이 서비스에서 고를 수 있는 모델 `[{id, name}]`(기본값 항목은 화면이 따로 넣는다). 못 얻으면 빈 목록.
+/// 기본 서비스는 CLI 가 목록을 주지 않아 별칭, Codex 는 app-server `model/list`, Antigravity 는 `agy models`.
+#[tauri::command(async)]
+pub fn chat_models(app: AppHandle, service: Service) -> Vec<Value> {
+    let v = match service {
+        Service::Claude => ["fable", "opus", "sonnet", "haiku"].iter().map(|m| json!({ "id": m, "name": m })).collect(),
+        Service::Codex => runner_codex::models(&rt(&app)),
+        Service::Antigravity => runner_agy::models(),
+    };
+    log::debug!("채팅 모델 목록 {service:?}: {}개", v.len());
+    v
+}
+
+/// 대화의 모델 바꾸기(다음 턴부터). 반환 = 지금 턴이 도는 중인지.
+#[tauri::command(async)]
+pub fn chat_set_model(app: AppHandle, key: String, model: Option<String>) -> Result<bool, String> {
+    rt(&app).chat_set_model(&key, model)
+}
+
 /// 답변 중단.
 #[tauri::command(async)]
 pub fn chat_interrupt(app: AppHandle, key: String) -> Result<(), String> {
@@ -2438,6 +2499,17 @@ pub async fn pick_folder(window: tauri::WebviewWindow) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn check_model_rules() {
+        assert_eq!(check_model(None), Ok(None));
+        assert_eq!(check_model(Some("  ".into())), Ok(None));
+        assert_eq!(check_model(Some(" gpt-5.6-luna ".into())), Ok(Some("gpt-5.6-luna".into())));
+        assert_eq!(check_model(Some("claude-opus-4[1m]".into())), Ok(Some("claude-opus-4[1m]".into())));
+        for bad in ["--dangerously-skip-permissions", "a b", "a\"b", &"x".repeat(101)] {
+            assert!(check_model(Some(bad.to_string())).is_err(), "{bad}");
+        }
+    }
     use ChatState as S;
 
     /// 신뢰 판정: 앱 목록·Claude 신뢰(위 폴더 포함)만, 이름이 비슷한 다른 폴더·확인 안 된 항목은 아님.

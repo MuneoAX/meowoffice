@@ -26,6 +26,8 @@ pub struct Plan {
     pub mode: Mode,
     /// 이어갈 대화 id(첫 턴은 None — init 이 새 id 를 알려 준다)
     pub resume: Option<String>,
+    /// 고른 모델(`--model`). None = 서비스 설정대로
+    pub model: Option<String>,
     pub turn: String,
     pub text: String,
     pub ctl: Arc<TurnCtl>,
@@ -53,8 +55,37 @@ pub fn args_for(p: &Plan) -> Vec<String> {
     if p.mode == Mode::ReadOnly {
         a.extend(["--mode=plan".into(), r#"--settings={"toolPermission":"strict"}"#.into()]);
     }
+    if let Some(m) = &p.model {
+        a.push(format!("--model={m}"));
+    }
+    log::debug!("agy 턴 모델 인자: {}", p.model.as_deref().unwrap_or("(없음 — 서비스 설정)"));
     a.push("-p=".into()); // 빈 값 — 반드시 맨 끝
     a
+}
+
+/// `agy models` 출력 → 화면용 `[{id, name}]`. 줄마다 `id<탭>이름` — 탭이 없는 줄(안내 문구)은 버린다.
+fn models_of(out: &str) -> Vec<serde_json::Value> {
+    out.lines().filter_map(|l| l.split_once('\t')).map(|(id, name)| (id.trim(), name.trim())).filter(|(id, _)| !id.is_empty()).map(|(id, name)| serde_json::json!({ "id": id, "name": if name.is_empty() { id } else { name } })).collect()
+}
+
+/// 고를 수 있는 모델 목록(`agy models`, 10분 캐시 — 서버에 물어 몇 초 걸린다). 실행 파일이 없거나 실패하면 빈 목록(캐시하지 않음).
+pub fn models() -> Vec<serde_json::Value> {
+    static CACHE: std::sync::Mutex<Option<(std::time::Instant, Vec<serde_json::Value>)>> = std::sync::Mutex::new(None);
+    if let Some((at, v)) = CACHE.lock().unwrap().as_ref() {
+        if at.elapsed() < std::time::Duration::from_secs(600) {
+            return v.clone();
+        }
+    }
+    let Some(exe) = agy_exe() else { return Vec::new() };
+    let mut cmd = Command::new(exe);
+    cmd.arg("models");
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
+    let v = cmd.output().ok().filter(|o| o.status.success()).map(|o| models_of(&String::from_utf8_lossy(&o.stdout))).unwrap_or_default();
+    if !v.is_empty() {
+        *CACHE.lock().unwrap() = Some((std::time::Instant::now(), v.clone()));
+    }
+    v
 }
 
 /// 도구 이름·인자 → (종류, 제목, 상세). 상세는 명령·경로·주소(2KB 상한).
@@ -351,6 +382,7 @@ mod tests {
             cwd: PathBuf::from("."),
             mode,
             resume: resume.map(str::to_string),
+            model: None,
             turn: "t1".into(),
             text: "hi".into(),
             ctl: TurnCtl::new(),
@@ -361,6 +393,10 @@ mod tests {
     fn args_new_resume_readonly() {
         let a = args_for(&plan(Mode::Ask, None));
         assert_eq!(a, ["--input-format", "stream-json", "--output-format", "stream-json", "-p="]);
+        // 모델: 맨 끝 `-p=` 앞에
+        let a = args_for(&Plan { model: Some("gemini-x".into()), ..plan(Mode::Ask, None) });
+        assert_eq!(&a[a.len() - 2..], ["--model=gemini-x", "-p="]);
+        assert_eq!(models_of("Fetching available models...\ngemini-a\tGemini A\r\n\nb\t\n"), vec![serde_json::json!({"id": "gemini-a", "name": "Gemini A"}), serde_json::json!({"id": "b", "name": "b"})]);
         let a = args_for(&plan(Mode::ReadOnly, Some("c1")));
         assert_eq!(&a[4..6], ["--conversation", "c1"]);
         assert!(a.contains(&"--mode=plan".to_string()) && a.contains(&r#"--settings={"toolPermission":"strict"}"#.to_string()));
@@ -585,6 +621,7 @@ mod tests {
             cwd: cwd.into(),
             mode: Mode::Ask,
             resume: resume.map(str::to_string),
+            model: None,
             turn: "t".into(),
             text: text.into(),
             ctl: ctl.clone(),

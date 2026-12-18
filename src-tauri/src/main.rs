@@ -4560,6 +4560,8 @@ fn main() {
             runner::chat_send,
             runner::chat_interrupt,
             runner::chat_fork,
+            runner::chat_models,
+            runner::chat_set_model,
             runner::chat_takeover,
             runner::chat_close,
             slack::slack_status,

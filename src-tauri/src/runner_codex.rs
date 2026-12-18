@@ -111,6 +111,29 @@ pub fn unsubscribe(rt: &Arc<Runner>, id: &str) {
     }
 }
 
+/// `model/list` 응답 → 화면용 `[{id, name}]`(숨김 모델 제외).
+fn models_of(r: &Value) -> Vec<Value> {
+    let rows = r.get("data").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    rows.iter()
+        .filter(|m| m.get("hidden").and_then(Value::as_bool) != Some(true))
+        .filter_map(|m| {
+            let id = m.get("model").and_then(Value::as_str)?;
+            Some(json!({ "id": id, "name": m.get("displayName").and_then(Value::as_str).unwrap_or(id) }))
+        })
+        .collect()
+}
+
+/// 고를 수 있는 모델 목록(app-server `model/list`). 서버를 못 띄우거나 오류면 빈 목록.
+pub fn models(rt: &Arc<Runner>) -> Vec<Value> {
+    rt.codex_server(false).and_then(|srv| call(&srv, "model/list", json!({}))).map(|r| models_of(&r)).unwrap_or_default()
+}
+
+/// 기본 모델 이름: 사용자 설정(`config/read` 의 model), 없으면 목록의 기본 표시(`isDefault`).
+fn default_model(config: &Value, list: &Value) -> Option<String> {
+    let from_list = || list.get("data").and_then(Value::as_array)?.iter().find(|m| m.get("isDefault").and_then(Value::as_bool) == Some(true))?.get("model").and_then(Value::as_str);
+    config.pointer("/config/model").and_then(Value::as_str).or_else(from_list).map(str::to_string)
+}
+
 /// 상시근로자 대화의 턴별 sandbox(`turn/start` 의 `sandboxPolicy`, 다음 턴에도 이어지므로 턴마다 정해 보낸다).
 /// 무인 예약 턴은 결재할 사람이 없으니 결재 받기 = 읽기 전용, 파일 수정은 자동 = 작업 폴더 쓰기. 사람 턴은 결재 받기·파일 수정 모두 작업 폴더 쓰기(결재는 카드).
 pub fn turn_sandbox(mode: Mode, unattended: bool) -> Option<Value> {
@@ -123,10 +146,10 @@ pub fn turn_sandbox(mode: Mode, unattended: bool) -> Option<Value> {
 
 /// 턴 시작(별도 스레드에서 호출): 필요하면 스레드를 올리고 `turn/start`(`sandbox` 가 있으면 `sandboxPolicy` 로). 실패는 `fail_start`.
 pub fn send(rt: &Arc<Runner>, key: &str, text: &str, sandbox: Option<Value>) {
-    let (id, mode, loaded) = {
+    let (id, mode, loaded, model, reset) = {
         let g = rt.sessions.lock().unwrap();
         let Some(s) = g.get(key) else { return };
-        (s.id.clone(), s.mode, s.codex_loaded)
+        (s.id.clone(), s.mode, s.codex_loaded, s.model.clone(), s.model_reset)
     };
     let run = || -> Result<(), ErrCode> {
         let srv = rt.codex_server(true)?;
@@ -140,7 +163,19 @@ pub fn send(rt: &Arc<Runner>, key: &str, text: &str, sandbox: Option<Value>) {
         if let Some(sb) = &sandbox {
             p["sandboxPolicy"] = sb.clone();
         }
+        // 고른 모델, 없으면(기본값으로 되돌리는 턴만) 기본 모델 이름 — 스레드가 마지막 모델을 기억하므로 빼는 것만으로는 안 돌아간다
+        let model = model.or_else(|| reset.then(|| default_model(&call(&srv, "config/read", json!({})).unwrap_or_default(), &call(&srv, "model/list", json!({})).unwrap_or_default())).flatten());
+        log::debug!("codex 턴 모델 인자: {} · 기본값 되돌리기 {reset}", model.as_deref().unwrap_or("(없음 — 스레드 설정)"));
+        if let Some(m) = &model {
+            p["model"] = json!(m);
+        }
         let r = call(&srv, "turn/start", p)?;
+        if reset && model.is_some() {
+            if let Some(s) = rt.sessions.lock().unwrap().get_mut(key) {
+                s.model_reset = false; // 스레드가 기본 모델로 돌아갔다
+            }
+            rt.persist(key);
+        }
         if let Some(t) = r.pointer("/turn/id").and_then(Value::as_str) {
             if let Some(s) = rt.sessions.lock().unwrap().get_mut(key) {
                 s.codex_turn = Some(t.to_string());
@@ -661,6 +696,13 @@ mod tests {
     fn notifications_map_to_events() {
         let mut f = HashMap::new();
         assert_eq!(map_notification("turn/started", &json!({"threadId": "t", "turn": {"id": "turn1"}}), &mut f), vec![AgentEvent::TurnStart { turn: "turn1".into() }]);
+        // 모델 목록·기본 모델
+        let list = json!({"data": [{"model": "a", "displayName": "A", "isDefault": false}, {"model": "b", "isDefault": true}, {"model": "c", "hidden": true}]});
+        assert_eq!(models_of(&list), vec![json!({"id": "a", "name": "A"}), json!({"id": "b", "name": "b"})]);
+        assert!(models_of(&json!({})).is_empty());
+        assert_eq!(default_model(&json!({"config": {"model": "mine"}}), &list).as_deref(), Some("mine"));
+        assert_eq!(default_model(&json!({"config": {"model": null}}), &list).as_deref(), Some("b"));
+        assert_eq!(default_model(&json!({}), &json!({})), None);
         assert_eq!(
             map_notification("item/agentMessage/delta", &json!({"itemId": "m1", "delta": "안"}), &mut f),
             vec![AgentEvent::Delta { item: "m1".into(), text: "안".into() }]
