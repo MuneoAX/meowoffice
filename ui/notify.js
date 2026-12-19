@@ -571,6 +571,7 @@ function setPermits(list) {
  * @see Tauri 명령 notify_resize
  */
 function fit() {
+  hints(); // [더보기] 단추를 먼저 보이게 해야 그 높이까지 잰다(안 그러면 긴 카드의 수락·거절 줄이 창 밖으로 잘림 — 맥 실측)
   // 목록의 전체 높이로 잰다(목록은 창보다 길면 안에서 스크롤). 창은 화면 높이(가장자리 여백 24px 제외)와 notify_resize 의 상한 900 까지만 — 미리보기는 지금 창 높이.
   const need = Math.ceil(document.body.scrollHeight - listEl.clientHeight + listEl.scrollHeight);
   const cap = invoke ? Math.min(900, screen.availHeight - 24) : innerHeight;
