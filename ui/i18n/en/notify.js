@@ -41,6 +41,7 @@ I18N.add('en', {
   "notify.pill.permit": "Permission request",
   "notify.pill.question": "Question",
   "notify.title.question": "A question from Claude",
+  "notify.demo.perm.desc_long": "To see what kinds of data the ~8 GB work folder holds apart from caches, this walks every subfolder, counts size and number of files per extension, and lists the 20 largest files by size. It only reads files and never changes or deletes them.",
   "notify.demo.perm.desc": "Run the release build",
   "notify.demo.q1.header": "Approach",
   "notify.demo.q1.text": "How should we handle the next step?",

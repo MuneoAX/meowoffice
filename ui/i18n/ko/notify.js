@@ -41,6 +41,7 @@ I18N.add('ko', {
   "notify.pill.permit": "권한 요청",
   "notify.pill.question": "질문",
   "notify.title.question": "Claude 의 질문",
+  "notify.demo.perm.desc_long": "약 8GB인 작업 폴더에서 캐시를 제외한 자료가 어떤 종류인지 확인하려고, 하위 폴더를 모두 훑어 확장자별 크기와 개수를 세고 가장 큰 파일 20개를 크기순으로 보여 주는 명령을 실행합니다. 파일은 바꾸거나 지우지 않고 읽기만 합니다.",
   "notify.demo.perm.desc": "릴리스 빌드 실행",
   "notify.demo.q1.header": "진행 방식",
   "notify.demo.q1.text": "다음 단계를 어떻게 진행할까요?",

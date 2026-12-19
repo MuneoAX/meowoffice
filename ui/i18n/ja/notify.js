@@ -41,6 +41,7 @@ I18N.add('ja', {
   "notify.pill.permit": "権限リクエスト",
   "notify.pill.question": "質問",
   "notify.title.question": "Claude からの質問",
+  "notify.demo.perm.desc_long": "約 8GB の作業フォルダーでキャッシュ以外にどんなデータがあるかを確かめるため、すべてのサブフォルダーをたどって拡張子ごとのサイズと件数を数え、最大のファイル 20 件をサイズ順に表示します。ファイルは読むだけで、変更や削除はしません。",
   "notify.demo.perm.desc": "リリースビルドを実行",
   "notify.demo.q1.header": "進め方",
   "notify.demo.q1.text": "次のステップをどのように進めますか？",

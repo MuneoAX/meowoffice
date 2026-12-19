@@ -384,6 +384,7 @@ function questionBody(p) {
  */
 // 명령 상자를 [더보기] 로 펼친 권한 요청 id(재렌더에도 유지).
 const wideCmd = {};
+const wideTitle = {}; // 권한 요청 id → 설명(제목 줄)을 펼쳤는지
 const FORMATS = {
   tool: {
     /**
@@ -470,7 +471,7 @@ function permitCard(p) {
           ${sourceBadges({ env: "local" })}
         </div>
         ${subLine(p.project, "", p.created_at)}
-        <div class="a-title">${escapeHtml(f.title(p))}</div>
+        <div class="a-title a-ptitle${wideTitle[p.id] ? " open" : ""}">${escapeHtml(f.title(p))}</div><button class="a-more" data-act="title-more" aria-expanded="${!!wideTitle[p.id]}" hidden>${escapeHtml(t(wideTitle[p.id] ? "notify.btn.less" : "notify.btn.more"))}<i class="q-caret"></i></button>
         ${f.body(p)}
         <div class="a-foot two">
           <button class="btn btn-deny" data-act="deny">${escapeHtml(t("notify.btn.deny"))}</button>
@@ -585,6 +586,8 @@ function fit() {
  * @see fit
  */
 function hints() {
+  // 권한 요청 설명(제목 줄): 4줄을 넘쳐 잘릴 때만 [더보기] (펼친 뒤에는 [접기])
+  for (const el of listEl.querySelectorAll(".a-ptitle")) el.nextElementSibling.hidden = !el.classList.contains("open") && el.scrollHeight <= el.clientHeight + 1;
   for (const el of [listEl, ...listEl.querySelectorAll(".a-cmd")]) {
     el.classList.toggle("more", (el !== listEl || el.classList.contains("over")) && el.scrollTop + el.clientHeight < el.scrollHeight - 1);
     // 접힌 높이(120px)를 넘는 명령만 단추를 보임
@@ -629,6 +632,7 @@ listEl.addEventListener("click", async (e) => {
     const p = permits.find((x) => x.id === id);
     // 카드 안에서만 끝나는 단추(미리보기에서도 동작): 명령 상자 펼치기, 아코디언 칸 펼치기·다음
     if (btn.dataset.act === "cmd-more") { wideCmd[id] = !wideCmd[id]; return render(); }
+    if (btn.dataset.act === "title-more") { wideTitle[id] = !wideTitle[id]; return render(); }
     if (btn.dataset.act.startsWith("q-")) {
       const qi = +btn.closest(".q").dataset.q;
       if (p) openAcc(card, p, btn.dataset.act === "q-next" ? nextOpen(p, qi) : btn.closest(".q").classList.contains("open") ? -1 : qi);
@@ -811,7 +815,7 @@ function demo() {
   const now = () => new Date().toISOString();
   setPermits([
     { id: "preview", kind: "tool", provider: "claude", project: "meowoffice", tool: "Bash", detail: "npm run build", description: t("notify.demo.perm.desc"), created_at: now() },
-    { id: "preview-long", kind: "tool", provider: "claude", project: "meowoffice", tool: "PowerShell", detail: Array.from({ length: 14 }, (_, i) => `Get-ChildItem -Path "C:\\dev\\meowffice\\src-tauri\\target\\release\\bundle" -Recurse -Filter "*.msi" | Where-Object { $_.Length -gt ${i + 1}MB } | Select-Object -First 1 FullName, Length`).join(";\n"), description: t("notify.demo.perm.desc"), created_at: now() },
+    { id: "preview-long", kind: "tool", provider: "claude", project: "meowoffice", tool: "PowerShell", detail: Array.from({ length: 14 }, (_, i) => `Get-ChildItem -Path "C:\\dev\\meowffice\\src-tauri\\target\\release\\bundle" -Recurse -Filter "*.msi" | Where-Object { $_.Length -gt ${i + 1}MB } | Select-Object -First 1 FullName, Length`).join(";\n"), description: t("notify.demo.perm.desc_long"), created_at: now() },
     { id: "preview-q", kind: "question", provider: "claude", project: "meowoffice", tool: "AskUserQuestion", detail: "", description: "", created_at: now(),
       questions: [
         { header: t("notify.demo.q1.header"), question: t("notify.demo.q1.text"), multiSelect: false, options: [{ label: t("notify.demo.q1.o1"), description: t("notify.demo.q1.o1d") }, { label: t("notify.demo.q1.o2"), description: t("notify.demo.q1.o2d") }] },
